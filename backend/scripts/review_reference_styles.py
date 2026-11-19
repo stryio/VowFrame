@@ -37,7 +37,8 @@ REFERENCE_IMAGES = dict(zip(REFERENCE_STYLE_IDS, (
     '37facae60fdacf3fc6081107f82408a3.jpg', '272df287c3825e7417dcbb9f6e02e483.jpg',
     '2977ceb20dfefae08457128d62c011ab.jpg', 'd1a065aa27b6edf946388cb0dd745994.jpg',
     'b82a174e117cab7c4d1db8636db9d024.jpg', '参考照/森系草坪/0f0fb467abed8d6f77c2b75d20b31ca9.jpg',
-    '参考照/花房/7010f2ceacc138665ed3e567ae743bf8.jpg',
+    '参考照/花房/7010f2ceacc138665ed3e567ae743bf8.jpg', '参考照/韩系清新/b30351087defaee0ada1462107714fd7.jpeg',
+    '参考照/夜景/c1d75910e761850af4f0e5c207571fa3.jpg',
 ), strict=True))
 
 

@@ -36,6 +36,7 @@ def test_each_reference_theme_can_make_looks_sample_and_set(client_app, style_id
         def write_moments(self, *args, **kwargs):
             self.requirement = args[3]
             self.scene = args[1]
+            self.unbounded = kwargs.get('unbounded', False)
             return previous.write_moments(*args, **kwargs)
 
     previous = app.state.director
@@ -47,6 +48,7 @@ def test_each_reference_theme_can_make_looks_sample_and_set(client_app, style_id
     tasks = batch_tasks(client, photos.json()['id'])
     assert len(tasks) == 4 and all(outfit_text(outfit) in item['prompt'] for item in tasks)
     assert STYLE_BY_ID[style_id]['shooting'] in recorder.scene
+    assert recorder.unbounded == STYLE_BY_ID[style_id].get('director_unbounded', False)  # V7.164: 街拍 only
     if STYLE_BY_ID[style_id]['atmospheric']:
         assert '氛围镜头 1 张' in recorder.requirement
         assert '互动 2 张' in recorder.requirement
@@ -54,8 +56,8 @@ def test_each_reference_theme_can_make_looks_sample_and_set(client_app, style_id
         assert '这组不安排氛围镜头' in recorder.requirement
 
 
-def test_eleven_themes_are_distinct_and_keep_the_original_catalogue():
-    assert len(REFERENCE_STYLE_IDS) == len(set(REFERENCE_STYLE_IDS)) == 11
+def test_twelve_themes_are_distinct_and_keep_the_original_catalogue():
+    assert len(REFERENCE_STYLE_IDS) == len(set(REFERENCE_STYLE_IDS)) == 13  # V7.132: 韩系清新; V7.156: 夜景仪式
     for old in ('korean_minimal', 'forest_natural', 'french_vintage', 'luxury_interior', 'chinese_traditional'):
         assert old in STYLE_BY_ID and old not in REFERENCE_STYLE_IDS
     assert '香槟金' in OUTFIT_BY_ID['champagne_couture'].bride

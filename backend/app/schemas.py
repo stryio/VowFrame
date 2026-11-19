@@ -24,6 +24,7 @@ class ProjectCreate(InputModel):
 MakeupLevel = Literal['light', 'natural', 'refined']
 BrideHairLength = Literal['long', 'medium', 'short']
 GroomHairLength = Literal['buzz', 'short', 'medium']
+HeightGap = Literal['similar', 'slightly', 'half_head', 'one_head', 'bride_taller']  # V7.180, prompts.HEIGHT_GAPS
 
 
 class ProjectPatch(InputModel):
@@ -33,11 +34,15 @@ class ProjectPatch(InputModel):
     groom_makeup_level: MakeupLevel | None = None
     bride_retouch_settings: RetouchSettings | None = None
     groom_retouch_settings: RetouchSettings | None = None
+    # V7.125: take off this person's glasses in their next makeup / retouched photos (and so their looks).
+    bride_remove_glasses: bool | None = None
+    groom_remove_glasses: bool | None = None
     bride_hair_length: BrideHairLength | None = None
     groom_hair_length: GroomHairLength | None = None
+    height_gap: HeightGap | None = None
 
     @field_validator('name', 'person_a_role', 'makeup_level', 'groom_makeup_level', 'bride_hair_length', 'groom_hair_length',
-                     'bride_retouch_settings', 'groom_retouch_settings')
+                     'height_gap', 'bride_retouch_settings', 'groom_retouch_settings', 'bride_remove_glasses', 'groom_remove_glasses')
     @classmethod
     def reject_null(cls, value):
         if value is None:
@@ -55,6 +60,8 @@ class PreviewCreate(InputModel):
     # V7.37: the outfit each style is shot in ({style_id: outfit_id}), picked with the room; it also becomes the
     # project's choice for the style. A style left out wears the project's choice.
     outfits: dict[str, str] | None = None
+    # V7.115: or the samples to make again, by id, each in its own style, room and outfit (instead of the three above).
+    slot_ids: list[str] | None = None
     # Each sample is shot from its style's selected bride look and the selected groom look (V7.0).
 
     @field_validator('model')
@@ -81,6 +88,12 @@ class PhotoBatchCreate(InputModel):
 class MomentDraftCreate(InputModel):
     preview_slot_id: str
     count: int
+    # V7.122: 'welcome' asks the director for photos for the welcome board at the banquet door.
+    purpose: Literal['album', 'welcome'] = 'album'
+    # V7.134: the user's own actions; the first shots follow them in order, one each, at most `count`.
+    actions: list[str] = Field(default_factory=list)
+    # V7.187: 强制正脸, every clearly visible face looks into the lens; album sets only.
+    front_faces: bool = False
 
 
 class RegenerateCreate(InputModel):
@@ -145,6 +158,15 @@ class MakeupCreate(InputModel):
     person: Literal['a', 'b']
     style_id: str | None = None
     count: int = Field(ge=1, le=4)
+    # V7.162: the bride's colour family, one of the style's (recommended first); None for the recommended one.
+    makeup_color: str | None = None
+
+
+class StepSkip(InputModel):
+    """Skip the makeup (retouch) step or the hair step of one person's look (V7.126): the photo before the step is
+    used as it is, with no edit. style_id: as MakeupCreate / LookCreate."""
+    person: Literal['a', 'b']
+    style_id: str | None = None
 
 
 class MakeupReuse(InputModel):
@@ -158,6 +180,26 @@ class RestoreCreate(InputModel):
 
 class ExportCreate(InputModel):
     slot_ids: list[str] | None = None
+
+
+class ProofExportCreate(InputModel):
+    # 2026-11-17: the samples and photos the customer may pick from; the proof folder then holds exactly these.
+    slot_ids: list[str]
+    # 2026-11-17 (user: 我希望导出可以选择原图导出，也可以选择带不带水印，编号): full size instead of 1600 px, the
+    # watermark text of the settings, and the number drawn on the picture (the file is named by it either way).
+    original: bool = False
+    watermark: bool = False
+    number: bool = True
+
+
+class ProofExport(BaseModel):
+    """A proof sheet written to the proof folder (2026-11-16)."""
+    folder: str
+    count: int
+    # Pictures written this time (new or changed); the others were already there unchanged.
+    written: int
+    # Files of photos not picked this time (or deleted), taken out of the folder.
+    removed: list[str]
 
 
 class SettingsPatch(InputModel):
@@ -187,12 +229,28 @@ class SettingsPatch(InputModel):
     look_provider: Literal['88api', 'pptoken', 'ark'] | None = None
     style_art_model: str | None = None
     style_art_provider: Literal['88api', 'pptoken', 'ark'] | None = None
+    style_art_combine_model: str | None = None
+    style_art_combine_provider: Literal['88api', 'pptoken', 'ark'] | None = None
+    # 2026-11-18: previews (样片) and photos (成片).
+    preview_model: str | None = None
+    preview_provider: Literal['88api', 'pptoken', 'ark'] | None = None
+    photo_model: str | None = None
+    photo_provider: Literal['88api', 'pptoken', 'ark'] | None = None
     # V7.11: the image service, '88api', 'pptoken' or 'ark' (2026-11-13).
     image_provider: Literal['88api', 'pptoken', 'ark'] | None = None
     # The service the AI director uses; director_model is that service's model.
     director_provider: Literal['88api', 'pptoken'] | None = None
     # V7.33: whether new shots of a live style copy the clothes and the place from its style art.
     style_art_mode: Literal['on', 'off'] | None = None
+    # 2026-11-16: the proof folder; '' or null clears it.
+    proof_dir: str | None = None
+    # 2026-11-17: the watermark text proof pictures may carry; '' or null clears it.
+    proof_watermark: str | None = Field(default=None, max_length=30)
+    # 2026-11-16: the quality of GPT image requests, one setting for every service.
+    gpt_quality: Literal['medium', 'high', 'xhigh', 'max'] | None = None
+    photo_prompt_language: Literal['zh', 'en'] | None = None
+    style_art_prompt_language: Literal['zh', 'en'] | None = None
+    styling_prompt_language: Literal['zh', 'en'] | None = None
 
     @field_validator('default_model', 'batch_reference_mode', 'portrait_ratio', 'auto_face_fix')
     @classmethod
@@ -238,12 +296,28 @@ class Settings(BaseModel):
     look_provider: Literal['88api', 'pptoken', 'ark'] | None
     style_art_model: str | None
     style_art_provider: Literal['88api', 'pptoken', 'ark'] | None
+    style_art_combine_model: str | None
+    style_art_combine_provider: Literal['88api', 'pptoken', 'ark'] | None
+    # 2026-11-18: previews (样片) and photos (成片).
+    preview_model: str | None
+    preview_provider: Literal['88api', 'pptoken', 'ark'] | None
+    photo_model: str | None
+    photo_provider: Literal['88api', 'pptoken', 'ark'] | None
     # V7.11: the image service models both services offer go to, and whether each one can be selected.
     image_provider: Literal['88api', 'pptoken', 'ark']
     image_providers: list[ImageProvider]
     director_provider: Literal['88api', 'pptoken']
     director_providers: list[ImageProvider]
     style_art_mode: Literal['on', 'off']
+    # 2026-11-16: the folder proof sheets go to (as typed, a Windows path is fine); null when not set.
+    proof_dir: str | None = None
+    # 2026-11-17: the watermark text proof pictures may carry; null when not set.
+    proof_watermark: str | None = None
+    # 2026-11-16: the quality of GPT image requests (models.GPT_QUALITIES); new tasks record it.
+    gpt_quality: Literal['medium', 'high', 'xhigh', 'max']
+    photo_prompt_language: Literal['zh', 'en']
+    style_art_prompt_language: Literal['zh', 'en']
+    styling_prompt_language: Literal['zh', 'en']
 
 
 class StyleArt(BaseModel):
@@ -310,6 +384,12 @@ class Style(BaseModel):
     rooms: list[RoomBrief] = []
 
 
+class SlotOutfit(BaseModel):
+    """The fixed outfit a sample is shot in (V7.115)."""
+    id: str
+    name: str
+
+
 class ShotRoom(BaseModel):
     """The room (V7.34) a picture was shot in, and the area (1 is the room's main picture)."""
     id: str
@@ -326,6 +406,8 @@ class Person(BaseModel):
     left_full_asset_id: str | None = None
     right_full_asset_id: str | None = None
     role: Role
+    # Every photo uploaded for each facing ('front', 'left', ...), oldest first; replacing one keeps the old one.
+    photo_history: dict[str, list[str]] = {}
 
 
 class FaceScores(BaseModel):
@@ -342,7 +424,7 @@ class VersionRef(BaseModel):
     model: str | None
     source_version_id: str | None
     # V7.25: how this version was made ('face_swap', 'face_fix', 'hand_fix', …); null for a first generation.
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'regional_edit'] | None = None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None = None
     face_scores: FaceScores | None = None
     # The service returned another size than requested, e.g. '要求 1536×2048，实际 1086×1448'; null when it did not.
     size_warning: str | None = None
@@ -357,7 +439,7 @@ class VersionDetail(BaseModel):
     pose_id: str | None
     pose_name: str | None
     shot_size: StoredShotSize | None = None
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'regional_edit'] | None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None
     source_version_id: str | None
     is_current: bool
     face_scores: FaceScores | None = None
@@ -371,7 +453,7 @@ class TaskBrief(BaseModel):
     error_code: str | None
     error_message: str | None
     model: str | None
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'regional_edit'] | None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None
 
 
 class Slot(BaseModel):
@@ -395,6 +477,12 @@ class Slot(BaseModel):
     room: ShotRoom | None = None
     # The style art the current version was shot from (V7.35): its image asset; null without one.
     style_art_asset_id: str | None = None
+    # V7.115: the outfit a sample's card is for, or a set photo's; null for pictures from before outfits.
+    outfit: SlotOutfit | None = None
+    # 2026-11-16: its number in the customer's proof sheet; null until it is first exported there.
+    proof_number: int | None = None
+    # 2026-11-17: whether its picture is in the proof folder now (picked at the last export).
+    proof_shown: bool = False
 
 
 class Look(BaseModel):
@@ -413,7 +501,10 @@ class Look(BaseModel):
     makeup_level: MakeupLevel
     hair_length: str
     retouch_settings: RetouchSettings
+    # V7.125: the glasses were taken off in the makeup / retouch edit this look was made on (or in this side look).
+    remove_glasses: bool = False
     status: Literal['waiting', 'running', 'ready', 'failed', 'interrupted']
+    model: str | None = None
     error_code: str | None
     error_message: str | None
     asset_id: str | None
@@ -435,6 +526,10 @@ class Look(BaseModel):
     # V7.21: the style whose colour family and finish the bride's makeup was painted in (style_id unless the look
     # was reused from another style); null for the groom's.
     makeup_style_id: str | None
+    # V7.126: the makeup step was skipped (the person wears their own makeup from the photo) / the hair step was
+    # skipped (the look is the makeup's picture itself).
+    makeup_skipped: bool = False
+    hair_skipped: bool = False
 
 
 class Makeup(BaseModel):
@@ -452,7 +547,10 @@ class Makeup(BaseModel):
     makeup_color_name: str | None
     makeup_level: MakeupLevel
     status: Literal['waiting', 'running', 'ready', 'failed', 'interrupted']
+    model: str | None = None
     retouch_settings: RetouchSettings
+    # V7.125: this edit took off the person's glasses.
+    remove_glasses: bool = False
     error_code: str | None
     error_message: str | None
     asset_id: str | None
@@ -465,6 +563,8 @@ class Makeup(BaseModel):
     # Likeness to the uploaded photo, as Look.face_score.
     face_score: float | None
     created_at: str
+    # V7.126: the step was skipped: this is the uploaded photo itself, with no edit.
+    skipped: bool = False
 
 
 class HairstyleOption(BaseModel):
@@ -521,6 +621,11 @@ class OutfitChoice(InputModel):
     outfit_id: str
 
 
+class PhotoChoice(InputModel):
+    """An earlier uploaded photo of a person and angle to use again."""
+    asset_id: str
+
+
 class PhotoSet(BaseModel):
     style_id: str
     style_name: str
@@ -547,8 +652,11 @@ class ProjectDetail(ProjectSummary):
     groom_makeup_level: MakeupLevel
     bride_retouch_settings: RetouchSettings
     groom_retouch_settings: RetouchSettings
+    bride_remove_glasses: bool = False
+    groom_remove_glasses: bool = False
     bride_hair_length: BrideHairLength
     groom_hair_length: GroomHairLength
+    height_gap: HeightGap | None = None  # V7.180: None until the user picks one
     person_a: Person
     person_b: Person
     previews: list[Slot]
@@ -620,7 +728,7 @@ class Task(BaseModel):
     error_message: str | None
     auto_retry_count: int
     retry_of_task_id: str | None
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'regional_edit'] | None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None
     source_version_id: str | None
     model: str | None
     created_at: str
@@ -637,6 +745,8 @@ class Moment(BaseModel):
     text: str
     scene: int | None = None
     faces_clear: bool = True
+    # V7.134: the user's action this shot was written from; null for the director's own shots.
+    requested_action: str | None = None
 
 
 class MomentDraft(BaseModel):
@@ -646,6 +756,8 @@ class MomentDraft(BaseModel):
     style_id: str
     style_name: str
     director_model: str | None
+    purpose: Literal['album', 'welcome']
+    front_faces: bool = False
     moments: list[Moment]
     used_by_batch_id: str | None
     created_at: str
@@ -664,6 +776,8 @@ class MomentPatch(InputModel):
 
 class MomentRewrite(InputModel):
     shot_size: ShotSize | None = None
+    # V7.134: rewrite the shot from the user's own action, keeping its shot size and orientation.
+    action: str | None = None
 
 
 class ChangeShotCreate(InputModel):
@@ -683,6 +797,18 @@ class FaceFixCreate(InputModel):
     client_request_id: str = Field(min_length=1)
     # The image model for the edits; the default model when omitted.
     model: str | None = None
+
+
+class GradeCreate(InputModel):
+    """V7.146: a film-look colour grade of the current picture, done locally; the style's grade when omitted."""
+    client_request_id: str = Field(min_length=1)
+    grade: Literal['ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'city_portra', 'xijia_velvet', 'xijia_portra'] | None = None
+
+
+class GradeOption(BaseModel):
+    id: str
+    name: str
+    note: str
 
 
 class FaceSwapCreate(InputModel):

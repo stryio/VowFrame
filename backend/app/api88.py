@@ -19,7 +19,7 @@ from PIL import Image
 
 from .config import Config
 from .generator import GeneratorError, ImageGenerator, OutcomeKind
-from .models import get_model
+from .models import DEFAULT_GPT_QUALITY, get_model
 from .regional_edit import MARKUP_MODELS, RegionalEdit, annotated_reference, oriented_size, validate_annotation
 from .storage import outgoing_image
 
@@ -40,10 +40,10 @@ OPENAI_SIZES = {
 }
 # Asked by the user on 2026-11-03 (was 'high'). 88API's own docs list xhigh only for its az-gpt-image-2.5 models;
 # a service that refuses it answers 4xx and the task fails as rejected.
-OPENAI_QUALITY = 'xhigh'
-# 2026-11-05, user: 改成max吧. PPTOKEN takes 'max' (used for the room pictures on 2026-11-04); 88API keeps 'xhigh',
-# since its docs list the higher levels only for its az models.
-PROVIDER_QUALITY = {'PPTOKEN': 'max'}
+OPENAI_QUALITY = DEFAULT_GPT_QUALITY
+# 2026-11-16, user: GPT Image 2.6 Sunburst 挡位从max改成xhigh, then 挡位在设置中可以变: the tier is the Settings
+# 'gpt_quality' (models.GPT_QUALITIES), the same for every service; PPTOKEN's own 'max' (2026-11-05) is gone. This is
+# only the fallback of a request that names none (tools that use this client directly).
 GEMINI_RATIOS = {'1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'}
 SUPPORTED_RATIOS = set(OPENAI_SIZES) & GEMINI_RATIOS
 
@@ -192,14 +192,11 @@ class Api88Generator(ImageGenerator):
             raise GeneratorError(OutcomeKind.REJECTED, message)
         return response
 
-    @property
-    def _quality(self) -> str:
-        """The GPT image quality this service is asked for."""
-        return PROVIDER_QUALITY.get(self.provider, OPENAI_QUALITY)
-
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
-                       resolution: str | None = None, edit: RegionalEdit | None = None) -> bytes:
-        """An edit of the given images; with no images, a picture from the prompt alone (V7.33, the style art)."""
+                       resolution: str | None = None, edit: RegionalEdit | None = None,
+                       quality: str | None = None, provider: str | None = None) -> bytes:
+        """An edit of the given images; with no images, a picture from the prompt alone (V7.33, the style art).
+        quality: the GPT tier (Settings 'gpt_quality'); a marked regional edit always asks for 'medium'."""
         if aspect_ratio not in SUPPORTED_RATIOS:
             raise ValueError(f'unsupported aspect_ratio {aspect_ratio}')
         resolution = resolution or self._config.resolution
@@ -242,11 +239,11 @@ class Api88Generator(ImageGenerator):
                 response = self._request(
                     client, 'POST', base_url + '/v1/images/generations', headers=headers, model=model_id,
                     json={'model': model_id, 'prompt': prompt, 'size': OPENAI_SIZES[aspect_ratio][resolution],
-                          'quality': self._quality, 'n': 1},
+                          'quality': quality or OPENAI_QUALITY, 'n': 1},
                 )
             elif family == 'openai':
                 data = {'model': model_id, 'prompt': prompt,
-                        'size': OPENAI_SIZES[aspect_ratio][resolution], 'quality': self._quality, 'n': '1'}
+                        'size': OPENAI_SIZES[aspect_ratio][resolution], 'quality': quality or OPENAI_QUALITY, 'n': '1'}
                 image_field = 'image' if edit is not None and len(references) == 1 else 'image[]'
                 files = [(image_field, reference) for reference in references]
                 if edit is not None:

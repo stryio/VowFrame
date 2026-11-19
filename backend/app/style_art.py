@@ -52,7 +52,7 @@ def art_area(room: str | None, area: int | None) -> int | None:
 def _key(style_id, outfit_id, room, area):
     """V7.38: a room area's art also belongs to the room's pictures it was made from (ROOM_IMAGE_VERSION; V7.57: per room, room_image_version). V7.49: and
     has its shape; arts from before had none and were all STYLE_ART_ASPECT_RATIO. V7.52: every new art is
-    STYLE_ART_COMBINE_ASPECT_RATIO, so the 16:9 and 4:3 arts of before are made again."""
+    STYLE_ART_COMBINE_ASPECT_RATIO (4:3 since V7.141), so arts of another shape are made again."""
     area = art_area(room, area)
     return (style_id, outfit_id, style_art_version(outfit_id), room, area, room_image_version(style_id, room) if room is not None else None,
             STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO)

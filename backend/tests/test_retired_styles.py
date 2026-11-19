@@ -16,7 +16,7 @@ def test_styles_endpoint_flags_retired_styles_and_defaults_skip_them(client_app)
     assert not RETIRED_STYLE_IDS & set(DEFAULT_PREVIEW_STYLE_IDS) and len(DEFAULT_PREVIEW_STYLE_IDS) == 6
     assert all(sid in STYLE_BY_ID for sid in RETIRED_STYLE_IDS)
     assert all(styles[style_id]['retired'] and not styles[style_id]['default_preview'] for style_id in REMOVED_STYLE_IDS)
-    assert sum(not style['retired'] for style in styles.values()) == 8
+    assert sum(not style['retired'] for style in styles.values()) == 10  # V7.132: 韩系清新; V7.156: 夜景仪式
 
 
 @pytest.mark.parametrize('style_id', ('korean_minimal', 'black_white', *REMOVED_STYLE_IDS))

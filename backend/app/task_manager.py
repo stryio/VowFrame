@@ -9,8 +9,13 @@ import tempfile
 import time
 from pathlib import Path
 
+from PIL import Image
+
+from .color_grade import grade_file
+from .color_restore import COLOR_RESTORE_MODES, restore_colors
 from .config import Config
 from .db import Database, new_id, utc_now
+from .director import Director, DirectorFailed
 from .facings import direction
 from .face_fix import face_fix_snapshot, fix_prompt, fix_roles, follow_up_swap_roles
 from .generator import GeneratorError, ImageGenerator, OutcomeKind
@@ -18,17 +23,19 @@ from .face_swap import (FaceSources, FaceSwapError, FaceSwapper, ScoreItem, crea
                         face_swap_applied_snapshot, face_swap_snapshot, FACE_SWAP_WEIGHT)
 from .api88 import size_problem
 from .models import DEFAULT_MODEL
-from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, STYLE_ART_COMBINE_PROMPT, STYLE_ART_GRAY_PROMPT,
+from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, style_art_combine_prompt,
                       style_art_version,
                       STYLING_ASPECT_RATIO, compose_look_prompt, is_faceless_shot, style_art_product_prompt,
                       style_art_scene_prompt)
-from .storage import asset_path, reference_copy, save_image, save_room_area_image, save_style_art_image
+from .storage import asset_path, jpeg_copy, save_image, save_room_area_image, save_style_art_image
 from .rooms import main_image, room_image_version
 from .style_art import (art_area, art_files_present, art_pending, current_style_art, failed_style_art, outfit_product_image,
                         project_art_asset, shared_product)
-from .styling import (side_by_side, auto_select, auto_select_makeup, find_side_look, side_look_key, makeup_style_of, task_face_swap_reference_ids)
+from .styling import (side_by_side, auto_select, auto_select_makeup, find_side_look, side_look_key, makeup_style_of, task_face_swap_reference_ids,
+                      uploaded_asset_id)
 from .retouch import candidate_retouch_settings
-from .regional_edit import RegionalEdit, crop_edit_inputs, crop_edit_prompt, paste_crop_result, png_result, regional_edit_prompt
+from .regional_edit import (MARKUP_MODELS, RegionalEdit, annotated_reference, crop_edit_inputs, crop_edit_prompt, paste_crop_result,
+                             png_result, regional_edit_prompt)
 
 logger = logging.getLogger(__name__)
 # Pictures per face-scoring run.
@@ -44,10 +51,11 @@ class TaskStopped(Exception):
 
 class TaskManager:
     def __init__(self, config: Config, db: Database, generator: ImageGenerator, swapper: FaceSwapper | None = None,
-                 stylist: ImageGenerator | None = None):
+                 stylist: ImageGenerator | None = None, *, director: Director | None = None):
         self.config = config
         self.db = db
         self.generator = generator
+        self.director = director
         # Edits uploaded photos into looks (V5.0); the same image model unless a test injects another.
         self.stylist = stylist or generator
         self.swapper = swapper or create_face_swapper(config)
@@ -108,7 +116,8 @@ class TaskManager:
                 self._score_queue = [row['id'] for row in conn.execute(
                     'SELECT version.id FROM photo_versions version '
                     'JOIN generation_tasks task ON task.id=version.generation_task_id '
-                    'WHERE version.face_scores IS NULL AND (task.moment_shot_size IS NULL OR task.moment_shot_size<>?) '
+                    "WHERE (version.face_scores IS NULL OR version.face_scores_basis IS NULL OR version.face_scores_basis<>'upload') "
+                    'AND (task.moment_shot_size IS NULL OR task.moment_shot_size<>?) '
                     'ORDER BY version.created_at DESC', (DETAIL_SHOT,))]
                 self._look_score_queue = [row['id'] for row in conn.execute(
                     "SELECT id FROM looks WHERE status='ready' AND face_score IS NULL "
@@ -127,6 +136,8 @@ class TaskManager:
             return
         queue = {'photo_versions': self._score_queue, 'looks': self._look_score_queue,
                  'makeups': self._makeup_score_queue}[table]
+        if item_id in queue:
+            return  # already waiting (e.g. a swap's source queued with it)
         conn.execute(f'UPDATE {table} SET face_score_pending=1 WHERE id=?', (item_id,))
         queue.append(item_id)
         self._wake.set()
@@ -248,6 +259,9 @@ class TaskManager:
         if task['regenerate_mode'] in ('face_fix', 'hand_fix', 'wash', 'regional_edit'):
             await self._execute_face_fix(task)
             return
+        if task['regenerate_mode'] == 'grade':
+            await self._execute_grade(task)
+            return
         snapshot = self._snapshot(task)
         model = snapshot.get('model') or self.db.get_default_model() or DEFAULT_MODEL
         references = json.loads(task['reference_image_ids'])
@@ -255,6 +269,21 @@ class TaskManager:
             # A V4.0 task that never got its styled photos: that automatic per-style styling is retired (V5.0).
             self._fail(task, 'styling_retired', '旧版造型流程已停用，请先选好造型，再重新生成样片')
             return
+        generation_prompt = task['prompt']
+        if snapshot.get('photo_prompt_language') == 'en':
+            try:
+                if not snapshot.get('english_prompt'):
+                    snapshot['english_prompt'] = await self._translate_image_prompt(generation_prompt)
+                    task = {**task, 'model_config_snapshot': json.dumps(snapshot, ensure_ascii=False)}
+                    with self.db.connect(write=True) as conn:
+                        updated = conn.execute("UPDATE generation_tasks SET model_config_snapshot=? WHERE id=? AND status='running'",
+                                               (task['model_config_snapshot'], task['id']))
+                        if not updated.rowcount:
+                            return
+                generation_prompt = snapshot['english_prompt']
+            except DirectorFailed as error:
+                self._fail(task, 'prompt_translation_failed', f'生图提示词翻译失败。{error.reason}')
+                return
         if snapshot.get('looks'):
             try:
                 references = await self._side_looks(task, references, snapshot, model)
@@ -299,10 +328,10 @@ class TaskManager:
                 if snapshot.get('paired_sides') else []
             try:
                 self.config.temp_dir.mkdir(parents=True, exist_ok=True)
-                merged = [await asyncio.to_thread(side_by_side, images[:2], self.config.temp_dir / f"{task['id']}-looks.png")]
+                merged = [await asyncio.to_thread(side_by_side, images[:2], self.config.temp_dir / f"{task['id']}-looks.jpg")]
                 if len(sides) >= 2:
                     merged.append(await asyncio.to_thread(side_by_side, [images[index] for index in sides],
-                                                          self.config.temp_dir / f"{task['id']}-sides.png"))
+                                                          self.config.temp_dir / f"{task['id']}-sides.jpg"))
                     sides_set = set(sides)
                     images = [*merged, *(image for index, image in enumerate(images[2:], 2) if index not in sides_set)]
                 else:
@@ -322,11 +351,17 @@ class TaskManager:
             started = time.monotonic()
             logger.info('Generation request started model=%s task_id=%s', model, task['id'])
             try:
-                content = await asyncio.to_thread(self.generator.generate_image, images, task['prompt'], model, aspect_ratio)
+                # 2026-11-16: the GPT tier recorded when the task was made; older tasks use the Settings one.
+                tier = {'quality': snapshot['gpt_quality']} if snapshot.get('gpt_quality') else {}
+                # 2026-11-18: the service recorded when the task was made (the preview's or photo's in Settings).
+                if snapshot.get('provider'):
+                    tier['provider'] = snapshot['provider']
+                content = await asyncio.to_thread(self.generator.generate_image, images, generation_prompt, model,
+                                                  aspect_ratio, **tier)
             finally:
                 if snapshot.get('paired_looks'):
-                    (self.config.temp_dir / f"{task['id']}-looks.png").unlink(missing_ok=True)
-                    (self.config.temp_dir / f"{task['id']}-sides.png").unlink(missing_ok=True)
+                    (self.config.temp_dir / f"{task['id']}-looks.jpg").unlink(missing_ok=True)
+                    (self.config.temp_dir / f"{task['id']}-sides.jpg").unlink(missing_ok=True)
             size_warning = self._size_warning(content, model, aspect_ratio, f"task_id={task['id']}")
             logger.info('Generation request succeeded model=%s task_id=%s elapsed_seconds=%.3f',
                         model, task['id'], time.monotonic() - started)
@@ -360,6 +395,21 @@ class TaskManager:
             return {}
         return snapshot if isinstance(snapshot, dict) else {}
 
+    async def _translate_image_prompt(self, prompt: str, target_language: str = 'en') -> str:
+        if self.director is None:
+            raise DirectorFailed('请先配置 AI 导演的文字服务')
+        options = {'target_language': target_language} if target_language != 'en' else {}
+        return await asyncio.to_thread(self.director.translate_image_prompt, prompt, **options)
+
+    async def _localized_edit_prompt(self, prompt: str, language: str, label: str, *, source_language: str = 'zh') -> str:
+        if language in ('default', source_language):
+            return prompt
+        try:
+            return await self._translate_image_prompt(prompt, language)
+        except DirectorFailed as error:
+            raise GeneratorError(OutcomeKind.REJECTED, f'{label}提示词翻译失败。{error.reason}',
+                                 error_code='prompt_translation_failed') from error
+
     def _styling_done(self, references: list, snapshot: dict) -> bool:
         """Whether a V4.0 task already holds styled photos for all its people's photos."""
         with self.db.connect() as conn:
@@ -389,13 +439,14 @@ class TaskManager:
             if asset['asset_type'] != 'styled':
                 # 2026-11-13: a side look is a look: the look step's model, not the shot's.
                 result[index] = await self._side_look(task, looks[slot[0]], slot[1], asset_id,
-                                                      self.db.get_edit_choice('look')[1])
+                                                      self.db.get_edit_choice('look')[1],
+                                                      snapshot.get('styling_prompt_language', 'default'))
         if result != references:
             with self.db.connect(write=True) as conn:
                 conn.execute('UPDATE generation_tasks SET reference_image_ids=? WHERE id=?', (json.dumps(result), task['id']))
         return result
 
-    async def _side_look(self, task: dict, parent_id: str, facing: str, source_id: str, model: str) -> str:
+    async def _side_look(self, task: dict, parent_id: str, facing: str, source_id: str, model: str, language: str) -> str:
         """The side look made from this side photo and front look; edited now when there is none yet.
         facing: the slot's side facing (V7.48: a full side too); the row keeps its direction."""
         angle = direction(facing)
@@ -423,8 +474,9 @@ class TaskManager:
             prompt = compose_look_prompt(parent['role'], parent['hairstyle_id'], parent['makeup_level'],
                                          style_id=makeup_style_of(parent), facing=facing, jewelry_id=parent['jewelry_id'],
                                          retouch_settings=candidate_retouch_settings(parent) if parent['retouch_settings'] is not None else None,
-                                         model_id=model)
-            content = await self._edit_side_look(paths, prompt, model, f"task_id={task['id']} angle={angle}")
+                                         model_id=model, remove_glasses=bool(parent['remove_glasses']),
+                                         keep_makeup=bool(parent['makeup_skipped']), color_id=parent['makeup_color'])
+            content = await self._edit_side_look(paths, prompt, model, f"task_id={task['id']} angle={angle}", language)
             asset_id, side_id = new_id(), new_id()
             relative_path = await asyncio.to_thread(save_image, self.config, task['project_id'], asset_id, content)
             now = utc_now()
@@ -433,11 +485,13 @@ class TaskManager:
                              "VALUES (?,?,?,'styled',?,?)", (asset_id, task['project_id'], relative_path, now, source_id))
                 conn.execute(
                     'INSERT INTO looks (id,project_id,person,role,style_id,angle,parent_look_id,hairstyle_id,hair_length,makeup_color,'
-                    'makeup_level,source_asset_id,styling_version,status,model,prompt,image_asset_id,created_at,finished_at,makeup_style_id,retouch_settings) '
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?,?,?,?,?)",
+                    'makeup_level,source_asset_id,styling_version,status,model,prompt,image_asset_id,created_at,finished_at,makeup_style_id,retouch_settings,'
+                    'remove_glasses,makeup_skipped,hair_skipped,prompt_language) '
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?,?,?,?,?,?,?,?,?)",
                     (side_id, task['project_id'], parent['person'], parent['role'], parent['style_id'], angle, parent_id, parent['hairstyle_id'],
                      parent['hair_length'], parent['makeup_color'], parent['makeup_level'], source_id, parent['styling_version'],
-                     model, prompt, asset_id, now, now, parent['makeup_style_id'], parent['retouch_settings']))
+                     model, prompt, asset_id, now, now, parent['makeup_style_id'], parent['retouch_settings'], parent['remove_glasses'],
+                     parent['makeup_skipped'], parent['hair_skipped'], language))
                 self._queue_face_score(conn, 'looks', side_id)
             return asset_id
 
@@ -447,23 +501,23 @@ class TaskManager:
         if not art_pending(references, snapshot):
             return references
         wanted = snapshot['style_art']
-        art = await self.ensure_style_art(wanted['style'], wanted['outfit'], self.db.get_edit_choice('style_art')[1],
-                                          room=wanted.get('room'), area=wanted.get('area'))
+        art = await self.ensure_style_art(wanted['style'], wanted['outfit'],
+                                          room=wanted.get('room'), area=wanted.get('area'),
+                                          prompt_language=snapshot.get('style_art_prompt_language',
+                                                                       snapshot.get('photo_prompt_language', 'zh')))
         with self.db.connect(write=True) as conn:
             asset_id = project_art_asset(conn, task['project_id'], art, utc_now())
             result = [*references, asset_id]
             conn.execute('UPDATE generation_tasks SET reference_image_ids=? WHERE id=?', (json.dumps(result), task['id']))
         return result
 
-    async def ensure_style_art(self, style_id: str, outfit_id: str, model: str, *, room: str | None = None,
-                               area: int | None = None, fresh: bool = False) -> dict:
-        """The style's ready art, made now when there is none: the outfit on white and the empty scene from words,
-        then the two put together (docs/prompts.md section 12). One at a time per style and outfit; shots waiting
-        for it share it. A failed attempt keeps the steps it finished, and the next attempt starts from them.
-        room: the art of a room (V7.34; one per room since V7.50, area is ignored): its empty scene is the room's main
-        picture, and the outfit on white is the one the outfit's other arts use (made here when there is none), so
-        making it is one edit. fresh: a new art even when one is ready (the user asked to make it again); a room's
-        art still keeps the shared outfit picture, so that every room wears the same clothes."""
+    async def ensure_style_art(self, style_id: str, outfit_id: str, *, room: str | None = None,
+                               area: int | None = None, fresh: bool = False, prompt_language: str) -> dict:
+        """Combine the outfit picture and empty scene, generating missing inputs if needed.
+
+        Waiting shots share one result, and retries reuse inputs saved before the failure.
+        A room uses its main picture and shares the outfit picture with other rooms even on a fresh combine.
+        """
         area = art_area(room, area)  # V7.50: one art per room, of its main picture
         what = f'{style_id} {room}' if room is not None else style_id
         lock = self._styling_locks.setdefault(('style_art', style_id, outfit_id, room, area), asyncio.Lock())
@@ -482,10 +536,12 @@ class TaskManager:
                         for column in ('product_path', 'scene_path')}
                 if room is not None:
                     kept['product_path'] = shared_product(conn, self.config, outfit_id)
+                source_choice = self.db.get_edit_choice('style_art')
+                combine_choice = self.db.get_edit_choice('style_art_combine')
                 aspect = STYLE_ART_COMBINE_ASPECT_RATIO
                 conn.execute("INSERT INTO style_arts (id,style_id,outfit_id,art_version,status,model,product_path,scene_path,created_at,"
                              "room_id,area,scene_version,aspect_ratio) VALUES (?,?,?,?,'running',?,?,?,?,?,?,?,?)",
-                             (art_id, style_id, outfit_id, style_art_version(outfit_id), model, kept['product_path'], kept['scene_path'], utc_now(),
+                             (art_id, style_id, outfit_id, style_art_version(outfit_id), combine_choice[1], kept['product_path'], kept['scene_path'], utc_now(),
                               room, area, room_image_version(style_id, room) if room is not None else None, aspect))
             try:
                 paths = {}
@@ -503,7 +559,7 @@ class TaskManager:
                             with self.db.connect() as conn:
                                 kept['product_path'] = shared_product(conn, self.config, outfit_id)
                         if not kept['product_path']:
-                            content = await self._outfit_picture(outfit_id, model, what)
+                            content = await self._outfit_picture(outfit_id, source_choice, what, prompt_language)
                             kept['product_path'] = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'product', content)
                         with self.db.connect(write=True) as conn:
                             conn.execute('UPDATE style_arts SET product_path=? WHERE id=?', (kept['product_path'], art_id))
@@ -511,20 +567,22 @@ class TaskManager:
                 if kept['scene_path']:
                     paths['scene_path'] = kept['scene_path']
                 else:
-                    content = await self._style_art_request([], style_art_scene_prompt(style_id), model, f'{what} scene')
+                    content = await self._style_art_request([], style_art_scene_prompt(style_id), source_choice, f'{what} scene',
+                                                            prompt_language=prompt_language)
                     paths['scene_path'] = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'scene', content)
                     with self.db.connect(write=True) as conn:
                         conn.execute('UPDATE style_arts SET scene_path=? WHERE id=?', (paths['scene_path'], art_id))
-                # The two pictures go in as smaller copies, as the art was tested.
                 inputs = []
-                for column, name in (('product_path', 'product_ref'), ('scene_path', 'scene_ref')):
+                for column, name, scale in (('product_path', 'product_ref', None), ('scene_path', 'scene_ref', 0.6)):
                     content = await asyncio.to_thread(asset_path(self.config, paths[column]).read_bytes)
-                    copy = await asyncio.to_thread(reference_copy, content)
+                    copy = await asyncio.to_thread(jpeg_copy, content, scale=scale)
                     inputs.append(asset_path(self.config, await asyncio.to_thread(save_style_art_image, self.config, art_id, name, copy)))
-                # V7.52: the art is always 3:2 (V7.49 gave it the scene's shape, 16:9 for a room).
-                combined = await self._style_art_request(inputs, STYLE_ART_COMBINE_PROMPT, model, f'{what} combine', aspect)
+                # V7.52: the art has one shape, whatever the scene's (V7.49 gave it the scene's, 16:9 for a room); 4:3 since V7.141.
+                combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1])
+                combined = await self._style_art_request(inputs, combine_prompt, combine_choice, f'{what} combine',
+                                                         aspect, prompt_language=prompt_language)
                 image_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'art',
-                                                     await asyncio.to_thread(reference_copy, combined))
+                                                     await asyncio.to_thread(jpeg_copy, combined))
             except GeneratorError as error:
                 self._style_art_failed(art_id, error.error_code, error.message)
                 raise
@@ -539,21 +597,20 @@ class TaskManager:
                                  'AND id<>? AND discarded_at IS NULL', (utc_now(), style_id, outfit_id, room, area, art_id))
                 return dict(conn.execute('SELECT * FROM style_arts WHERE id=?', (art_id,)).fetchone())
 
-    async def _outfit_picture(self, outfit_id: str, model: str, what: str) -> bytes:
-        """The outfit on light gray (V7.109): an outfit with a checked picture in the repository (V7.35, on white) has
-        it turned gray by one edit, so the checked clothes stay; any other outfit is made from words."""
+    async def _outfit_picture(self, outfit_id: str, choice: tuple[str, str], what: str, prompt_language: str) -> bytes:
         checked = outfit_product_image(outfit_id)
         if checked is not None:
-            return await self._style_art_request([checked], STYLE_ART_GRAY_PROMPT, model, f'{what} product gray')
-        return await self._style_art_request([], style_art_product_prompt(outfit_id), model, f'{what} product')
+            return await asyncio.to_thread(checked.read_bytes)
+        return await self._style_art_request([], style_art_product_prompt(outfit_id), choice, f'{what} product',
+                                             prompt_language=prompt_language)
 
-    async def _style_art_request(self, images: list, prompt: str, model: str, what: str,
-                                 aspect_ratio: str = STYLE_ART_ASPECT_RATIO) -> bytes:
+    async def _style_art_request(self, images: list, prompt: str, choice: tuple[str, str], what: str,
+                                 aspect_ratio: str = STYLE_ART_ASPECT_RATIO, *, prompt_language: str) -> bytes:
+        prompt = await self._localized_edit_prompt(prompt, prompt_language, '服饰场景图')
+        provider, model = choice
         started = time.monotonic()
-        logger.info('Style art request started model=%s %s aspect=%s', model, what, aspect_ratio)
-        provider = self.db.get_edit_provider('style_art')
-        content = await asyncio.to_thread(self.stylist.generate_image, images, prompt, model, aspect_ratio,
-                                          **({'provider': provider} if provider else {}))
+        logger.info('Style art request started model=%s %s aspect=%s provider=%s', model, what, aspect_ratio, provider)
+        content = await asyncio.to_thread(self.stylist.generate_image, images, prompt, model, aspect_ratio, provider=provider)
         logger.info('Style art request succeeded model=%s %s elapsed_seconds=%.3f', model, what, time.monotonic() - started)
         return content
 
@@ -562,12 +619,15 @@ class TaskManager:
             conn.execute("UPDATE style_arts SET status='failed',error_code=?,error_message=?,finished_at=? WHERE id=?",
                          (code, message, utc_now(), art_id))
 
-    def request_style_art(self, style_id: str, outfit_id: str, model: str, room: str | None = None, area: int | None = None):
+    def request_style_art(self, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None):
         """Make the style's art (of a room area, V7.34) again in the background (the user asked for it); a failure
         stays on its row."""
+        prompt_language = self.db.get_prompt_language('style_art_prompt_language')
+
         async def run():
             try:
-                await self.ensure_style_art(style_id, outfit_id, model, room=room, area=area, fresh=True)
+                await self.ensure_style_art(style_id, outfit_id, room=room, area=area, fresh=True,
+                                            prompt_language=prompt_language)
             except Exception:
                 logger.warning('Style art failed style_id=%s', style_id, exc_info=True)
         future = asyncio.run_coroutine_threadsafe(run(), self._loop)
@@ -585,6 +645,8 @@ class TaskManager:
 
     async def _look_edit(self, look: dict, images: list, prompt: str, model: str, step: str, kind: str = 'look') -> bytes:
         """An edit of a look, or of a makeup (kind 'makeup'), sent to that step's service in Settings (2026-11-13)."""
+        prompt = await self._localized_edit_prompt(prompt, look['prompt_language'], '造型',
+                                                   source_language='en' if step == 'hair' else 'zh')
         started = time.monotonic()
         logger.info('Look request started model=%s look_id=%s step=%s', model, look['id'], step)
         provider = self.db.get_edit_provider(kind)
@@ -690,7 +752,8 @@ class TaskManager:
                 self._fail_look(look, 'reference_missing', '侧脸照的文件缺失，请重新上传后再试')
                 return
             try:
-                content = await self._edit_side_look(paths, look['prompt'], model, f"look_id={look['id']} angle={look['angle']}")
+                content = await self._edit_side_look(paths, look['prompt'], model, f"look_id={look['id']} angle={look['angle']}",
+                                                     look['prompt_language'])
             except GeneratorError as error:
                 self._candidate_edit_failed('looks', look, error)
                 return
@@ -714,8 +777,9 @@ class TaskManager:
                 logger.exception('Side look persistence failed for look %s', look['id'])
                 self._fail_look(look, 'save_failed', '侧面造型保存失败，请检查本地数据后重试')
 
-    async def _edit_side_look(self, paths: list, prompt: str, model: str, context: str) -> bytes:
+    async def _edit_side_look(self, paths: list, prompt: str, model: str, context: str, language: str) -> bytes:
         """Edit a side photo into its front look's styling (V5.0), from words only since V7.46."""
+        prompt = await self._localized_edit_prompt(prompt, language, '侧面造型', source_language='mixed')
         started = time.monotonic()
         logger.info('Side look request started model=%s %s', model, context)
         provider = self.db.get_edit_provider('look')
@@ -927,9 +991,9 @@ class TaskManager:
         try:
             asset_id = new_id()
             relative_path = await asyncio.to_thread(save_image, self.config, task['project_id'], asset_id, content)
-            # The swap measures likeness against its own fronts, the picture's looks: the same as every picture's
-            # score (V7.33), so it keeps what it measured before and after.
-            self._commit_result(task, asset_id, relative_path, result.scores)
+            # The swap measures likeness against its own fronts, the looks; since V7.127 a picture's score is against the
+            # uploaded photos, so the swapped picture is scored like any other (and its source, if not yet).
+            self._commit_result(task, asset_id, relative_path)
         except TaskStopped:
             logger.info('Result discarded for stopped task %s', task['id'])
         except OSError:
@@ -958,10 +1022,12 @@ class TaskManager:
                 source_version = conn.execute('SELECT image_asset_id FROM photo_versions WHERE id=? AND photo_slot_id=?',
                                               (task['source_version_id'], task['target_slot_id'])).fetchone()
                 target_path = self._asset_file(conn, source_version['image_asset_id']) if source_version else None
-                annotation_path = self._asset_file(conn, snapshot['annotation_asset_id']) if mode == 'regional_edit' else None
+                # V7.120: a 'text' edit has no mark.
+                marked = mode == 'regional_edit' and snapshot['annotation_kind'] != 'text'
+                annotation_path = self._asset_file(conn, snapshot['annotation_asset_id']) if marked else None
             if target_path is None or len(photos) < count or None in photos:
                 raise FileNotFoundError('Face-fix inputs are incomplete')
-            if mode == 'regional_edit' and annotation_path is None:
+            if marked and annotation_path is None:
                 raise FileNotFoundError('Annotation is missing')
         except Exception:
             logger.warning('Face-fix inputs unavailable for task %s', task['id'])
@@ -974,21 +1040,29 @@ class TaskManager:
             extra = {'resolution': resolution} if resolution else {}
             if snapshot.get('provider'):
                 extra['provider'] = snapshot['provider']  # V7.27: the service chosen for this kind of edit
+            if snapshot.get('gpt_quality'):
+                extra['quality'] = snapshot['gpt_quality']  # 2026-11-16: the GPT tier recorded with the task
             # V7.79: a wash keeps the prompt written for its picture; washes before it have none and use V7.26's.
             prompt = task['prompt'] if mode == 'wash' and task['prompt'] else fix_prompt(mode, snapshot)
-            if mode == 'regional_edit' and snapshot['annotation_kind'] == 'crop':
+            kind = snapshot['annotation_kind'] if mode == 'regional_edit' else None
+            if kind == 'crop':
                 content = await self._crop_edit(task, target_path, annotation_path, model, extra.get('provider'))
+            elif kind == 'text' or (kind == 'reference' and model not in MARKUP_MODELS):
+                content = await self._whole_picture_edit(task, target_path, annotation_path, model, aspect_ratio, extra)
             else:
                 if mode == 'regional_edit':
                     extra['edit'] = RegionalEdit(annotation_path, snapshot['annotation_kind'])
                     prompt = regional_edit_prompt(task['prompt'], snapshot['annotation_kind'])
                 content = await asyncio.to_thread(self.generator.generate_image, [target_path, *photos], prompt,
                                                   model, aspect_ratio, **extra)
-            if mode == 'regional_edit' and snapshot['annotation_kind'] != 'crop':
+            if mode == 'regional_edit' and kind != 'crop':
                 try:
                     content = await asyncio.to_thread(png_result, content)
                 except ValueError as exc:
                     raise GeneratorError(OutcomeKind.REJECTED, str(exc), error_code='invalid_edit_result') from None
+            # V7.135: whole-picture edits push the colours toward magenta; put the source's colour balance back.
+            if mode in COLOR_RESTORE_MODES:
+                content = await asyncio.to_thread(restore_colors, target_path, content)
             # Auto-sized regional edits did not request the normal generation dimensions.
             size_warning = None if mode == 'regional_edit' else self._size_warning(
                 content, model, aspect_ratio, f"task_id={task['id']}", resolution)
@@ -1014,6 +1088,54 @@ class TaskManager:
         except Exception:
             logger.exception('Face-fix result persistence failed for task %s', task['id'])
             self._fail(task, 'save_failed', f'{what}结果保存失败，请检查本地数据后重试', hold=True)
+
+    async def _execute_grade(self, task: dict):
+        """V7.146: a film-look colour grade of the source version, done here with a lookup table; no model."""
+        try:
+            grade = self._snapshot(task)['grade']
+            with self.db.connect() as conn:
+                source = conn.execute('SELECT image_asset_id FROM photo_versions WHERE id=? AND photo_slot_id=?',
+                                      (task['source_version_id'], task['target_slot_id'])).fetchone()
+                path = self._asset_file(conn, source['image_asset_id']) if source else None
+            if path is None:
+                raise FileNotFoundError('Grade source is missing')
+        except Exception:
+            logger.warning('Grade inputs unavailable for task %s', task['id'])
+            self._fail(task, 'reference_missing', '原图文件缺失或无法读取，暂时无法调色')
+            return
+        try:
+            content = await asyncio.to_thread(grade_file, path, grade)
+        except Exception:
+            logger.exception('Grade failed for task %s', task['id'])
+            self._fail(task, 'grade_failed', '调色失败，已保留原图，请稍后重试')
+            return
+        try:
+            asset_id = new_id()
+            relative_path = await asyncio.to_thread(save_image, self.config, task['project_id'], asset_id, content)
+            self._commit_result(task, asset_id, relative_path, size_warning=None)
+        except TaskStopped:
+            logger.info('Result discarded for stopped task %s', task['id'])
+        except OSError:
+            logger.exception('Grade storage failed for task %s', task['id'])
+            self._fail(task, 'storage_error', f'图片保存失败，请检查存储空间及目录权限：{self.config.data_dir}', hold=True)
+
+    async def _whole_picture_edit(self, task: dict, source: Path, annotation: Path | None, model: str,
+                                  aspect_ratio: str, extra: dict) -> bytes:
+        """V7.120: the whole picture as plain pictures, for any model: the clean picture, then (with a mark) the same
+        picture with the red mark drawn on it. The whole edited picture comes back as the new version."""
+        kind = 'text' if annotation is None else 'reference'
+        with tempfile.TemporaryDirectory(prefix='vowframe-edit-') as folder:
+            images = [source]
+            if annotation is not None:
+                try:
+                    _, data, _ = await asyncio.to_thread(annotated_reference, source, annotation.read_bytes())
+                except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                    raise GeneratorError(OutcomeKind.REJECTED, '无法创建带圈参考图，请检查原图和标记后重试',
+                                         error_code='invalid_annotation') from exc
+                images.append(Path(folder) / 'marked.png')
+                images[1].write_bytes(data)
+            return await asyncio.to_thread(self.generator.generate_image, images,
+                                           regional_edit_prompt(task['prompt'], kind), model, aspect_ratio, **extra)
 
     async def _crop_edit(self, task: dict, source: Path, annotation: Path, model: str, provider: str | None) -> bytes:
         """V7.79: edit the enlarged marked area (a 1024x1024 square, '1:1' at 1K) and lay only the marked area back."""
@@ -1048,7 +1170,7 @@ class TaskManager:
         """What to queue after this task (V7.29, per person): (people the AI face fix corrects, people FaceFusion
         swaps), or None when nothing automatic applies. The AI fix goes first and FaceFusion after it: the AI fix
         redraws the whole picture and would redraw a swapped face too. Without FaceFusion nobody is swapped."""
-        if task['regenerate_mode'] in ('face_swap', 'face_fix', 'hand_fix', 'wash', 'regional_edit') or task['moment_shot_size'] == DETAIL_SHOT:
+        if task['regenerate_mode'] in ('face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit') or task['moment_shot_size'] == DETAIL_SHOT:
             return None  # never fix a fix; detail shots have no faces
         if task['moment_shot_size'] and is_faceless_shot(task['prompt']):
             return None  # back views and silhouettes show no faces; a manual fix is still available
@@ -1060,22 +1182,26 @@ class TaskManager:
 
     async def _execute_scoring(self, version_ids: list[str]):
         try:
-            items, scored = [], []
+            items, scored, first = [], [], set()
             with self.db.connect() as conn:
                 for version_id in version_ids:
                     row = conn.execute(
-                        'SELECT asset.file_path,task.reference_image_ids FROM photo_versions version '
+                        'SELECT asset.file_path,task.reference_image_ids,version.face_scores FROM photo_versions version '
                         'JOIN image_assets asset ON asset.id=version.image_asset_id '
                         'JOIN generation_tasks task ON task.id=version.generation_task_id '
-                        'WHERE version.id=? AND version.face_scores IS NULL',
+                        "WHERE version.id=? AND (version.face_scores IS NULL OR version.face_scores_basis IS NULL "
+                        "OR version.face_scores_basis<>'upload')",
                         (version_id,),
                     ).fetchone()
                     if row is None:
                         continue  # already scored, or deleted while waiting
+                    if row['face_scores'] is None:
+                        first.add(version_id)
                     # Every task keeps [bride front, groom front] first: the looks the picture was made from, or the
-                    # uploaded photos before looks existed. A picture is compared with them (V7.33; the uploaded
-                    # photos V4.0-V7.32): how far each look is from the person is the look's own score.
-                    references = json.loads(row['reference_image_ids'])[:2]
+                    # uploaded photos before looks existed. V7.127 (user: 样片和成片的相似度改成最开始的单人正面照):
+                    # a picture is compared with the uploaded photos behind them, how alike it is to the person, as the
+                    # makeup and look candidates are (V7.33-V7.126 compared it with the looks).
+                    references = [uploaded_asset_id(conn, asset_id) for asset_id in json.loads(row['reference_image_ids'])[:2]]
                     paths = [conn.execute('SELECT file_path FROM image_assets WHERE id=?', (asset_id,)).fetchone()
                              for asset_id in references]
                     if len(paths) < 2 or None in paths:
@@ -1089,11 +1215,13 @@ class TaskManager:
                 with self.db.connect(write=True) as conn:
                     for version_id, value in zip(scored, scores):
                         if value is not None:
-                            conn.execute('UPDATE photo_versions SET face_scores=? WHERE id=? AND face_scores IS NULL',
+                            conn.execute("UPDATE photo_versions SET face_scores=?,face_scores_basis='upload' WHERE id=?",
                                          (json.dumps(value), version_id))
             with self.db.connect(write=True) as conn:
+                # Only a first score judges a fix: scores measured again (V7.127) never undo a decision made before.
                 for version_id in version_ids:
-                    self._accept_face_fix(conn, version_id)
+                    if version_id in first:
+                        self._accept_face_fix(conn, version_id)
         except Exception:
             # A score is only shown to help judge the picture; never retried in a loop, the next start tries again.
             logger.warning('Face scoring failed for %s versions', len(version_ids), exc_info=True)
@@ -1204,13 +1332,12 @@ class TaskManager:
                          (json.dumps(snapshot, ensure_ascii=False), row['task_id']))
             logger.info('Fix made %s less alike; kept the original version slot_id=%s', '/'.join(worse), row['photo_slot_id'])
 
-    def _commit_result(self, task: dict, asset_id: str, relative_path: str, scores: dict | None = None,
+    def _commit_result(self, task: dict, asset_id: str, relative_path: str,
                        size_warning: str | None = None):
         now = utc_now()
         version_id = new_id()
         plan = self._auto_face_fix_plan(task)
         follow_up = None if plan is None else 'face_fix' if plan[0] else 'face_swap'
-        groom_swap_queued = False
         with self.db.connect(write=True) as conn:
             current = conn.execute('SELECT status FROM generation_tasks WHERE id=?', (task['id'],)).fetchone()
             if current is None or current['status'] != 'running':
@@ -1230,19 +1357,13 @@ class TaskManager:
             asset_type = 'preview' if task['pose_id'] is None and task['moment_title'] is None else 'photo'
             conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
                          (asset_id, task['project_id'], relative_path, asset_type, now))
-            scores = scores or {}
             if task['regenerate_mode'] == 'face_swap' and task['source_version_id']:
                 # A swap keeps its source's pixels, and with them what is wrong with its size.
                 source = conn.execute('SELECT size_warning FROM photo_versions WHERE id=?', (task['source_version_id'],)).fetchone()
                 size_warning = source['size_warning'] if source else None
             conn.execute('INSERT INTO photo_versions (id,photo_slot_id,image_asset_id,generation_task_id,version_number,'
-                         'created_at,face_scores,size_warning) VALUES (?,?,?,?,?,?,?,?)',
-                         (version_id, task['target_slot_id'], asset_id, task['id'], number, now,
-                          json.dumps(scores['after']) if scores.get('after') else None, size_warning))
-            if scores.get('before'):
-                # The swap measured the picture it started from too; keep a score made earlier.
-                conn.execute('UPDATE photo_versions SET face_scores=? WHERE id=? AND face_scores IS NULL',
-                             (json.dumps(scores['before']), task['source_version_id']))
+                         'created_at,size_warning) VALUES (?,?,?,?,?,?,?)',
+                         (version_id, task['target_slot_id'], asset_id, task['id'], number, now, size_warning))
             pose_name = task['moment_title'] or (POSE_BY_ID.get(task['pose_id'], {}).get('name') if task['pose_id'] else None)
             update = 'UPDATE photo_slots SET current_version_id=?,pose_id=?,pose_name=?,shot_size=? WHERE id=?'
             values = (version_id, task['pose_id'], pose_name, task['moment_shot_size'], task['target_slot_id'])
@@ -1266,7 +1387,8 @@ class TaskManager:
                      json.dumps(json.loads(task['reference_image_ids'])[:2]),
                      task['style_id'], task['pose_id'], task['moment_title'], task['moment_shot_size'],
                      face_fix_snapshot(fix_model, self._snapshot(task).get('aspect_ratio') or self.config.aspect_ratio,
-                                       roles=plan[0], swap_roles=plan[1], provider=fix_provider),
+                                       roles=plan[0], swap_roles=plan[1], provider=fix_provider,
+                                       quality=self.db.gpt_quality_for(fix_model)),
                      version_id, now),
                 )
             elif follow_up == 'face_swap':
@@ -1285,12 +1407,15 @@ class TaskManager:
                                         tuple(plan[1]) if len(plan[1]) == 1 else None), version_id, now),
                 )
             if task['regenerate_mode'] == 'face_fix':
-                groom_swap_queued = self._queue_groom_swap(conn, version_id)
+                self._queue_groom_swap(conn, version_id)
             conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, task['project_id']))
-            if (not groom_swap_queued and follow_up != 'face_swap' and task['regenerate_mode'] != 'face_swap'
-                    and task['moment_shot_size'] != DETAIL_SHOT):
-                # A queued swap measures its source; otherwise score the picture in the background.
+            if task['moment_shot_size'] != DETAIL_SHOT:
+                # V7.127: every picture is scored here against the uploaded photos, a swap's too (its own scores were
+                # against the looks).
                 self._queue_face_score(conn, 'photo_versions', version_id)
+                if task['regenerate_mode'] == 'face_swap' and task['source_version_id'] and conn.execute(
+                        'SELECT 1 FROM photo_versions WHERE id=? AND face_scores IS NULL', (task['source_version_id'],)).fetchone():
+                    self._queue_face_score(conn, 'photo_versions', task['source_version_id'])  # to compare the two
 
     def _fail(self, task: dict, code: str, message: str, *, hold: bool = False, status: str = 'failed'):
         with self.db.connect(write=True) as conn:

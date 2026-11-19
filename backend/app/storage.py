@@ -73,13 +73,22 @@ def save_room_area_image(config: Config, area_id: str, content: bytes) -> str:
     return _write(config, Path('room_area') / area_id / f'area{extension}', content)
 
 
-def reference_copy(content: bytes, longest: int = 1024) -> bytes:
-    """A smaller JPEG of a picture that is only sent as a reference (V7.33: what the style art was tested with)."""
+def jpeg_copy(content: bytes, quality: int = 100, *, scale: float | None = None) -> bytes:
+    """Copy a picture as JPEG, optionally scaling both dimensions by the same factor."""
+    if scale is None and image_format(content)[0] == '.jpg':
+        return content
+    icc_profile = None
     with Image.open(io.BytesIO(content)) as source:
-        image = source.convert('RGB')
-    image.thumbnail((longest, longest))
+        if scale is None:
+            image = source.convert('RGB')
+        else:
+            upright = ImageOps.exif_transpose(source)
+            icc_profile = upright.info.get('icc_profile')
+            image = upright.convert('RGB')
+            dimensions = tuple(max(1, round(dimension * scale)) for dimension in image.size)
+            image = image.resize(dimensions, Image.Resampling.LANCZOS)
     output = io.BytesIO()
-    image.save(output, 'JPEG', quality=92)
+    image.save(output, 'JPEG', quality=quality, icc_profile=icc_profile)
     return output.getvalue()
 
 

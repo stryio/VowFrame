@@ -23,6 +23,7 @@ from app.api88 import (
     SERVICE_MESSAGE, Api88Generator, retry_after_seconds,
 )
 from app.config import Config, load_config
+from app.director import Api88Director
 from app.generator import GeneratorError, MockGenerator, OutcomeKind, ProviderGenerator
 from app.main import create_app
 from app.photo_prep import PassthroughPhotoPreparer
@@ -35,7 +36,8 @@ PROMPT = '第一张图是新娘，第二张图是新郎'
 
 
 @pytest.fixture
-def config(tmp_path):
+def config(tmp_path, monkeypatch):
+    monkeypatch.setattr(Api88Director, 'translate_image_prompt', lambda self, prompt, target_language='en': prompt)
     return Config(tmp_path / 'data', 1, '88api', 0, api_key=TEST_KEY)
 
 
@@ -514,7 +516,8 @@ def test_real_adapter_task_snapshot_health_and_logs_never_contain_key(config, ro
                 row = conn.execute('SELECT * FROM generation_tasks WHERE batch_id=?', (batch['id'],)).fetchone()
                 assert json.loads(row['model_config_snapshot']) == {
                     'generator': '88api', 'model': 'gpt-image-2', 'base_url': 'https://api.88api.ai',
-                    'aspect_ratio': '3:4', 'resolution': '2K', 'provider': '88api',
+                    'aspect_ratio': '3:4', 'resolution': '2K', 'provider': '88api', 'gpt_quality': 'xhigh',
+                    'photo_prompt_language': 'zh', 'styling_prompt_language': 'en',
                     # V5.0: the looks the sample was shot from and what each reference image is.
                     'outfit': 'city_halter_satin', 'room': {'area': 1, 'id': 'brick_street'},
                     'looks': {'version': STYLING_VERSION, 'bride': looks['bride'], 'groom': looks['groom']},

@@ -26,7 +26,7 @@ ROLES = ('bride', 'groom')
 
 
 def face_fix_snapshot(model: str, aspect_ratio: str, *, roles: list[str] | None = None, swap_roles: list[str] | None = None,
-                      provider: str | None = None) -> str:
+                      provider: str | None = None, quality: str | None = None) -> str:
     """Model record stored on face-fix tasks: the edit keeps the picture's frame. bride_reference: 'look' (V7.14);
     tasks from V7.9–V7.13 may say 'makeup', and tasks older than V7.9 have no key and used the look.
     roles: who the edit corrects, recorded only when it is one person (V7.13 the bride, V7.29 either). swap_roles
@@ -36,6 +36,8 @@ def face_fix_snapshot(model: str, aspect_ratio: str, *, roles: list[str] | None 
     snapshot = {'generator': 'face_fix', 'model': model, 'aspect_ratio': aspect_ratio, 'bride_reference': 'look'}
     if provider:
         snapshot['provider'] = provider  # V7.27: the service the edit goes to; older tasks follow Settings
+    if quality:
+        snapshot['gpt_quality'] = quality  # 2026-11-16: the GPT tier the edit is sent with; older tasks follow Settings
     if roles and set(roles) != set(ROLES):
         snapshot['roles'] = list(roles)
     if swap_roles:
@@ -68,16 +70,21 @@ def face_fix_prompt(snapshot: dict) -> str:
     return with_hands_and_wash(prompt) if snapshot.get('retouch') else prompt
 
 
-def hand_fix_snapshot(model: str, aspect_ratio: str, provider: str | None = None) -> str:
+def hand_fix_snapshot(model: str, aspect_ratio: str, provider: str | None = None, quality: str | None = None) -> str:
     """Model record stored on hand-fix tasks (V7.25): one edit of the picture alone, in its own frame."""
     snapshot = {'generator': 'hand_fix', 'model': model, 'aspect_ratio': aspect_ratio}
-    return json.dumps({**snapshot, 'provider': provider} if provider else snapshot, ensure_ascii=False)
+    return json.dumps(_with_service(snapshot, provider, quality), ensure_ascii=False)
 
 
-def wash_snapshot(model: str, aspect_ratio: str, provider: str | None = None) -> str:
+def wash_snapshot(model: str, aspect_ratio: str, provider: str | None = None, quality: str | None = None) -> str:
     """Model record stored on wash tasks (V7.26): one edit of the picture alone, asked for in 4K."""
     snapshot = {'generator': 'wash', 'model': model, 'aspect_ratio': aspect_ratio, 'resolution': '4K'}
-    return json.dumps({**snapshot, 'provider': provider} if provider else snapshot, ensure_ascii=False)
+    return json.dumps(_with_service(snapshot, provider, quality), ensure_ascii=False)
+
+
+def _with_service(snapshot: dict, provider: str | None, quality: str | None) -> dict:
+    """The record with the service (V7.27) and the GPT tier (2026-11-16) the edit is sent with, when known."""
+    return {**snapshot, **({'provider': provider} if provider else {}), **({'gpt_quality': quality} if quality else {})}
 
 
 def fix_prompt(mode: str, snapshot: dict) -> str:

@@ -45,7 +45,8 @@ class ArkGenerator(Api88Generator):
         super().__init__(config, transport=transport, provider=provider)
 
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
-                       resolution: str | None = None, edit: RegionalEdit | None = None) -> bytes:
+                       resolution: str | None = None, edit: RegionalEdit | None = None,
+                       provider: str | None = None) -> bytes:
         if aspect_ratio not in SUPPORTED_RATIOS:
             raise ValueError(f'unsupported aspect_ratio {aspect_ratio}')
         resolution = resolution or self._config.resolution

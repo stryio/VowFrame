@@ -7,7 +7,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from .aspect import DEFAULT_PORTRAIT_RATIO, PORTRAIT_RATIOS
-from .models import DEFAULT_MODEL, DIRECTOR_PROVIDERS, MODELS_BY_ID, PROVIDERS, provider_models
+from .models import (DEFAULT_GPT_QUALITY, DEFAULT_MODEL, DIRECTOR_PROVIDERS, GPT_QUALITIES, MODELS_BY_ID, PROVIDERS,
+                     provider_models)
+
+PROMPT_LANGUAGE_DEFAULTS = {'photo_prompt_language': 'zh', 'style_art_prompt_language': 'zh',
+                            'styling_prompt_language': 'en'}
 
 
 def new_id() -> str:
@@ -28,7 +32,9 @@ MAKEUPS_TABLE = """CREATE TABLE IF NOT EXISTS {name} (
     status TEXT NOT NULL CHECK(status IN ('waiting','running','ready','failed','interrupted')),
     error_code TEXT, error_message TEXT, model TEXT, prompt TEXT NOT NULL,
     image_asset_id TEXT REFERENCES image_assets(id), face_score REAL, selected_by TEXT,
-    client_request_id TEXT, created_at TEXT NOT NULL, finished_at TEXT, discarded_at TEXT, makeup_style_id TEXT
+    client_request_id TEXT, created_at TEXT NOT NULL, finished_at TEXT, discarded_at TEXT, makeup_style_id TEXT,
+    remove_glasses INTEGER NOT NULL DEFAULT 0 CHECK(remove_glasses IN (0,1)),
+    skipped INTEGER NOT NULL DEFAULT 0 CHECK(skipped IN (0,1))
 );
 """
 MAKEUPS_INDEXES = """CREATE INDEX IF NOT EXISTS makeup_project ON makeups(project_id,person,style_id);
@@ -56,8 +62,11 @@ CREATE TABLE IF NOT EXISTS projects (
     groom_makeup_level TEXT NOT NULL DEFAULT 'natural' CHECK(groom_makeup_level IN ('light','natural','refined')),
     bride_retouch_settings TEXT CHECK(bride_retouch_settings IS NULL OR json_valid(bride_retouch_settings)),
     groom_retouch_settings TEXT CHECK(groom_retouch_settings IS NULL OR json_valid(groom_retouch_settings)),
+    bride_remove_glasses INTEGER NOT NULL DEFAULT 0 CHECK(bride_remove_glasses IN (0,1)),
+    groom_remove_glasses INTEGER NOT NULL DEFAULT 0 CHECK(groom_remove_glasses IN (0,1)),
     bride_hair_length TEXT NOT NULL DEFAULT 'long' CHECK(bride_hair_length IN ('long','medium','short')),
     groom_hair_length TEXT NOT NULL DEFAULT 'short' CHECK(groom_hair_length IN ('buzz','short','medium')),
+    height_gap TEXT CHECK(height_gap IS NULL OR height_gap IN ('similar','slightly','half_head','one_head','bride_taller')),
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS image_assets (
@@ -86,7 +95,9 @@ CREATE TABLE IF NOT EXISTS photo_slots (
     pose_id TEXT, pose_name TEXT, shot_size TEXT,
     -- V7.56: the room (scene) a sample is shot in; a project has one sample per style and room (NULL: no room).
     -- Its unique index is made in Database.initialize, after older databases have the column.
-    room_id TEXT
+    room_id TEXT,
+    -- V7.115: and the outfit it is shot in; a project has one sample per style, room and outfit (NULL: none).
+    outfit_id TEXT
 );
 CREATE TABLE IF NOT EXISTS generation_tasks (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -102,7 +113,7 @@ CREATE TABLE IF NOT EXISTS generation_tasks (
     error_code TEXT, error_message TEXT,
     auto_retry_count INTEGER NOT NULL DEFAULT 0 CHECK(auto_retry_count BETWEEN 0 AND 2),
     retry_of_task_id TEXT REFERENCES generation_tasks(id),
-    regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','regional_edit')),
+    regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','grade','regional_edit')),
     source_version_id TEXT,
     created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
 );
@@ -155,7 +166,10 @@ CREATE TABLE IF NOT EXISTS looks (
     hair_prompt TEXT, makeup_asset_id TEXT REFERENCES image_assets(id), makeup_face_score REAL, selected_by TEXT,
     makeup_id TEXT REFERENCES makeups(id), makeup_style_id TEXT,
     jewelry_id TEXT,
-    retouch_settings TEXT CHECK(retouch_settings IS NULL OR json_valid(retouch_settings))
+    retouch_settings TEXT CHECK(retouch_settings IS NULL OR json_valid(retouch_settings)),
+    remove_glasses INTEGER NOT NULL DEFAULT 0 CHECK(remove_glasses IN (0,1)),
+    makeup_skipped INTEGER NOT NULL DEFAULT 0 CHECK(makeup_skipped IN (0,1)),
+    hair_skipped INTEGER NOT NULL DEFAULT 0 CHECK(hair_skipped IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS look_project ON looks(project_id,person,angle);
 CREATE INDEX IF NOT EXISTS look_queue ON looks(status,created_at);
@@ -168,6 +182,9 @@ CREATE INDEX IF NOT EXISTS look_request ON looks(client_request_id);
 -- means its own style_id. The bride's side looks and the shots describe her makeup by it, not by the shot's style.
 -- V7.22: the groom's look is two edits too: his retouched photo (role 'groom', style_id and makeup_color NULL,
 -- shared by every style like his looks), then the hair on it.
+-- V7.126: either step can be skipped. A skipped makeup (skipped=1) is the uploaded photo itself, and a look whose hair
+-- step was skipped (hair_skipped=1) is its makeup's picture itself, each with no edit; looks.makeup_skipped says the
+-- look (and its side looks) wears the person's own makeup from the photo instead of a style's.
 """ + MAKEUPS_TABLE.format(name='makeups') + MAKEUPS_INDEXES + """
 -- V7.18: one person's final look: one edit of their selected look (look_id) into the whole person in one outfit.
 -- Retired in V7.19: nothing writes or reads it any more. It stays so existing databases keep their rows, and the
@@ -193,7 +210,9 @@ CREATE TABLE IF NOT EXISTS moment_drafts (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     preview_slot_id TEXT NOT NULL REFERENCES photo_slots(id), style_id TEXT NOT NULL REFERENCES style_presets(id),
     director_model TEXT, moments TEXT NOT NULL CHECK(json_valid(moments)), used_by_batch_id TEXT REFERENCES generation_batches(id),
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT 'album' CHECK(purpose IN ('album','welcome')),
+    front_faces INTEGER NOT NULL DEFAULT 0 CHECK(front_faces IN (0,1))
 );
 -- V7.33: one picture of a style's outfit standing in its main scene, shared by every project. Made in three edits
 -- (product on white, empty scene, the two combined); files live under data/style_art/<id>/. A project's task
@@ -232,7 +251,9 @@ IMAGE_PROVIDERS = tuple(PROVIDERS)
 # image service and the default model. 'face_fix' is the hand fix (its key predates V7.32); 2026-11-13, user: 每个步骤/
 # 阶段的修图模型都可以自定义选择 — the AI face fix ('face') no longer shares the wash's, and the makeup, the look (side
 # looks too), the style art and the regional edit's preselected model got their own.
-STAGE_KINDS = ('makeup', 'look', 'style_art', 'face_fix', 'face', 'wash', 'regional')
+# 2026-11-18: 'preview' (样片) and 'photo' (成片), the kinds of photo_slots, so changing the image service no longer
+# moves them along with every other step.
+STAGE_KINDS = ('makeup', 'look', 'style_art', 'style_art_combine', 'face_fix', 'face', 'wash', 'regional', 'preview', 'photo')
 DEFAULT_BATCH_REFERENCE_MODE = 'prompt_only'
 # V7.33: whether new shots of a live style copy the clothes and the place from its style art.
 STYLE_ART_MODES = ('on', 'off')
@@ -278,6 +299,8 @@ class Database:
                 if name not in columns:
                     connection.execute(f'ALTER TABLE {table} ADD COLUMN {definition}')
 
+            add_column('moment_drafts', "purpose TEXT NOT NULL DEFAULT 'album' CHECK(purpose IN ('album','welcome'))")  # V7.122
+            add_column('moment_drafts', 'front_faces INTEGER NOT NULL DEFAULT 0 CHECK(front_faces IN (0,1))')  # V7.187 强制正脸
             add_column('style_arts', 'room_id TEXT')
             add_column('style_arts', 'area INTEGER')
             add_column('style_arts', 'scene_version INTEGER')
@@ -296,9 +319,13 @@ class Database:
             self._upgrade_makeups(connection)
             for table in ('makeups', 'looks'):
                 add_column(table, 'retouch_settings TEXT CHECK(retouch_settings IS NULL OR json_valid(retouch_settings))')
+                add_column(table, "prompt_language TEXT NOT NULL DEFAULT 'default' CHECK(prompt_language IN ('default','zh','en'))")
             add_column('image_assets', 'source_asset_id TEXT REFERENCES image_assets(id)')
             add_column('photo_versions', 'face_scores TEXT')
             add_column('photo_versions', 'size_warning TEXT')
+            # V7.127: what face_scores were measured against; 'upload' = the person's uploaded front photos. Scores of
+            # older versions (NULL: the looks since V7.33) are measured again at start.
+            add_column('photo_versions', 'face_scores_basis TEXT')
             # Generation may finish before its background face score is ready.
             for table in ('photo_versions', 'looks', 'makeups'):
                 add_column(table, 'face_score_pending INTEGER NOT NULL DEFAULT 0')
@@ -314,14 +341,52 @@ class Database:
             add_column('projects', "groom_makeup_level TEXT NOT NULL DEFAULT 'natural' CHECK(groom_makeup_level IN ('light','natural','refined'))")
             for role in ('bride', 'groom'):
                 add_column('projects', f'{role}_retouch_settings TEXT CHECK({role}_retouch_settings IS NULL OR json_valid({role}_retouch_settings))')
+                # V7.125: take off this person's glasses in their makeup / retouch edit, and so in every look after it.
+                add_column('projects', f'{role}_remove_glasses INTEGER NOT NULL DEFAULT 0 CHECK({role}_remove_glasses IN (0,1))')
+            for table in ('makeups', 'looks'):
+                add_column(table, 'remove_glasses INTEGER NOT NULL DEFAULT 0 CHECK(remove_glasses IN (0,1))')  # V7.125
+            # V7.126: a stage the user skipped keeps the photo before it, with no edit.
+            add_column('makeups', 'skipped INTEGER NOT NULL DEFAULT 0 CHECK(skipped IN (0,1))')
+            add_column('looks', 'makeup_skipped INTEGER NOT NULL DEFAULT 0 CHECK(makeup_skipped IN (0,1))')
+            add_column('looks', 'hair_skipped INTEGER NOT NULL DEFAULT 0 CHECK(hair_skipped IN (0,1))')
             add_column('projects', "bride_hair_length TEXT NOT NULL DEFAULT 'long' CHECK(bride_hair_length IN ('long','medium','short'))")
             add_column('projects', "groom_hair_length TEXT NOT NULL DEFAULT 'short' CHECK(groom_hair_length IN ('buzz','short','medium'))")
             add_column('generation_batches', 'reference_preview_version_id TEXT REFERENCES photo_versions(id)')
+            # V7.180: the couple's height gap (prompts.HEIGHT_GAPS); NULL until the user picks one.
+            height_gap = "height_gap TEXT CHECK(height_gap IS NULL OR height_gap IN ('similar','slightly','half_head','one_head','bride_taller'))"
+            projects_sql = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'").fetchone()[0]
+            if "height_gap IN ('similar','half_head'" in projects_sql:
+                # V7.181 added 'slightly'; a column made by V7.180 only allows four gaps. SQLite cannot change a
+                # CHECK, so the column is made again with the chosen gaps kept.
+                kept = connection.execute('SELECT id,height_gap FROM projects WHERE height_gap IS NOT NULL').fetchall()
+                connection.execute('ALTER TABLE projects DROP COLUMN height_gap')
+                connection.execute(f'ALTER TABLE projects ADD COLUMN {height_gap}')
+                connection.executemany('UPDATE projects SET height_gap=? WHERE id=?', [(gap, project_id) for project_id, gap in kept])
+            add_column('projects', height_gap)
+            # 2026-11-17: an uploaded person photo remembers whose photo of which angle it is, so a replaced photo
+            # stays in that person's photo history and can be switched back to (user: 之前和现在的版本都能用，能切换).
+            add_column('image_assets', 'person TEXT CHECK(person IS NULL OR person IN (\'a\',\'b\'))')
+            add_column('image_assets', 'facing TEXT')
+            self._backfill_photo_owners(connection)
+            connection.commit()  # the later table rebuilds open their own transaction
             add_column('photo_slots', 'pose_id TEXT')
             add_column('photo_slots', 'pose_name TEXT')
             add_column('photo_slots', 'shot_size TEXT')
             add_column('photo_slots', 'room_id TEXT')
             self._upgrade_preview_rooms(connection)
+            add_column('photo_slots', 'outfit_id TEXT')
+            # 2026-11-16: the photo's number in the customer's proof sheet (选片包); never reused in its project.
+            add_column('photo_slots', 'proof_number INTEGER')
+            add_column('projects', 'proof_counter INTEGER NOT NULL DEFAULT 0')
+            connection.execute('CREATE UNIQUE INDEX IF NOT EXISTS slot_proof_number ON photo_slots(project_id,proof_number) '
+                               'WHERE proof_number IS NOT NULL')
+            # 2026-11-17 (user: 有明显瑕疵的也导出给客户看？): whether the photo's picture is in the proof folder now; the
+            # folder holds only the photos picked for it. Every numbered photo was exported before, so it starts shown.
+            if 'proof_shown' not in {row[1] for row in connection.execute('PRAGMA table_info(photo_slots)')}:
+                add_column('photo_slots', 'proof_shown INTEGER NOT NULL DEFAULT 0 CHECK(proof_shown IN (0,1))')
+                connection.execute('UPDATE photo_slots SET proof_shown=1 WHERE proof_number IS NOT NULL')
+                connection.commit()  # the later table rebuilds open their own transaction
+            self._upgrade_preview_outfits(connection)
             add_column('generation_tasks', 'moment_title TEXT')
             add_column('generation_tasks', 'moment_shot_size TEXT')
             self._upgrade_generation_tasks(connection)
@@ -351,6 +416,14 @@ class Database:
             connection.execute(
                 "INSERT OR IGNORE INTO app_settings (key,value) VALUES ('portrait_ratio',?)",
                 (portrait_ratio if portrait_ratio in PORTRAIT_RATIOS else DEFAULT_PORTRAIT_RATIO,),
+            )
+            connection.execute(
+                "INSERT OR IGNORE INTO app_settings (key,value) SELECT 'style_art_prompt_language', "
+                "COALESCE((SELECT value FROM app_settings WHERE key='photo_prompt_language'), 'zh')"
+            )
+            connection.execute(
+                "UPDATE app_settings SET value=? WHERE key='styling_prompt_language' AND value='default'",
+                (PROMPT_LANGUAGE_DEFAULTS['styling_prompt_language'],),
             )
             app_setting = connection.execute(
                 "SELECT 1 FROM app_settings WHERE key='batch_reference_mode'"
@@ -410,8 +483,50 @@ class Database:
             if isinstance(room, dict) and get_room(style_id, room.get('id')) is not None:
                 connection.execute('UPDATE photo_slots SET room_id=? WHERE id=?', (room['id'], slot_id))
         connection.execute('DROP INDEX IF EXISTS preview_style')
-        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS preview_style_room ON photo_slots(project_id,style_id,COALESCE(room_id,'')) "
-                           "WHERE kind='preview'")
+        # The unique index (style, room and, since V7.115, outfit) is made by _upgrade_preview_outfits.
+
+    @staticmethod
+    def _upgrade_preview_outfits(connection: sqlite3.Connection):
+        """V7.115 (2026-11-15, user: 不同服饰相同场景也可以单独开卡片): a sample belongs to its style, room and outfit,
+        so a scene shot in another outfit is a card of its own. A sample from before keeps the outfit of its latest
+        picture (from its task's snapshot); one without an outfit keeps NULL."""
+        import json
+        from .prompts import OUTFIT_BY_ID
+        rows = connection.execute(
+            "SELECT id, current_version_id FROM photo_slots WHERE kind='preview' AND outfit_id IS NULL").fetchall()
+        for slot_id, version_id in rows:
+            task = None
+            if version_id is not None:
+                task = connection.execute(
+                    'SELECT t.model_config_snapshot FROM photo_versions v JOIN generation_tasks t ON t.id=v.generation_task_id '
+                    'WHERE v.id=?', (version_id,)).fetchone()
+            if task is None:
+                task = connection.execute('SELECT model_config_snapshot FROM generation_tasks WHERE target_slot_id=? '
+                                          'ORDER BY created_at DESC,rowid DESC LIMIT 1', (slot_id,)).fetchone()
+            try:
+                outfit = json.loads(task[0]).get('outfit') if task is not None else None
+            except (TypeError, ValueError, AttributeError):
+                outfit = None
+            if isinstance(outfit, str) and outfit in OUTFIT_BY_ID:
+                connection.execute('UPDATE photo_slots SET outfit_id=? WHERE id=?', (outfit, slot_id))
+        connection.execute('DROP INDEX IF EXISTS preview_style_room')
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS preview_style_room_outfit ON photo_slots("
+                           "project_id,style_id,COALESCE(room_id,''),COALESCE(outfit_id,'')) WHERE kind='preview'")
+
+    @staticmethod
+    def _backfill_photo_owners(connection: sqlite3.Connection):
+        """Photos uploaded before the photo history: the current photos are known from the project columns, and a
+        replaced front photo from the front looks and makeups made from it. A replaced photo nothing was made from
+        cannot be placed and stays out of the history."""
+        for person in ('a', 'b'):
+            for facing in ('front', 'left', 'right', 'left_full', 'right_full'):
+                column = f'person_{person}_image_id' if facing == 'front' else f'person_{person}_{facing}_image_id'
+                connection.execute(f'UPDATE image_assets SET person=?,facing=? WHERE person IS NULL AND id IN '
+                                   f'(SELECT {column} FROM projects WHERE {column} IS NOT NULL)', (person, facing))
+        for table, condition in (('looks', "angle='front'"), ('makeups', '1')):
+            connection.execute(f"UPDATE image_assets SET person=(SELECT person FROM {table} WHERE source_asset_id=image_assets.id "
+                               f"AND {condition} LIMIT 1),facing='front' WHERE person IS NULL AND asset_type='original' AND id IN "
+                               f'(SELECT source_asset_id FROM {table} WHERE {condition})')
 
     @staticmethod
     def _upgrade_makeups(connection: sqlite3.Connection):
@@ -440,6 +555,7 @@ class Database:
         needs_rebuild = (
             'regenerate_mode' not in columns or slot_foreign_key is not None
             or "'regional_edit'" not in table_sql or 'moment_title' not in columns
+            or "'grade'" not in table_sql  # V7.146: colour grades
             or 'source_version_id' not in columns
         )
         if not needs_rebuild:
@@ -463,7 +579,7 @@ class Database:
                 error_code TEXT, error_message TEXT,
                 auto_retry_count INTEGER NOT NULL DEFAULT 0 CHECK(auto_retry_count BETWEEN 0 AND 2),
                 retry_of_task_id TEXT REFERENCES generation_tasks_new(id),
-                regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','regional_edit')),
+                regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','grade','regional_edit')),
                 source_version_id TEXT,
                 created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
             )
@@ -544,6 +660,68 @@ class Database:
                 "INSERT INTO app_settings (key,value) VALUES ('style_art_mode',?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (mode,),
+            )
+
+    def get_prompt_language(self, key: str) -> str:
+        default = PROMPT_LANGUAGE_DEFAULTS[key]
+        with self.connect() as connection:
+            row = connection.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()
+        return row['value'] if row is not None else default
+
+    def set_prompt_language(self, key: str, language: str):
+        if key not in PROMPT_LANGUAGE_DEFAULTS or language not in ('zh', 'en'):
+            raise ValueError('unsupported prompt language')
+        with self.connect(write=True) as connection:
+            connection.execute(
+                'INSERT INTO app_settings (key,value) VALUES (?,?) '
+                'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, language),
+            )
+
+    def get_gpt_quality(self) -> str:
+        """The quality GPT image requests ask for (2026-11-16); xhigh until Settings changes it."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT value FROM app_settings WHERE key='gpt_quality'").fetchone()
+        return row['value'] if row is not None and row['value'] in GPT_QUALITIES else DEFAULT_GPT_QUALITY
+
+    def set_gpt_quality(self, quality: str):
+        if quality not in GPT_QUALITIES:
+            raise ValueError('invalid gpt quality')
+        with self.connect(write=True) as connection:
+            connection.execute(
+                "INSERT INTO app_settings (key,value) VALUES ('gpt_quality',?) "
+                'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (quality,))
+
+    def gpt_quality_for(self, model_id: str) -> str | None:
+        """The quality a task of this model records (2026-11-16): the current setting for a GPT model, None for others."""
+        model = MODELS_BY_ID.get(model_id)
+        return self.get_gpt_quality() if model is not None and model.family == 'openai' else None
+
+    def get_proof_dir(self) -> str | None:
+        """The folder proof sheets go to (2026-11-16), as the user typed it; None when not set."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT value FROM app_settings WHERE key='proof_dir'").fetchone()
+        return row['value'] if row and row['value'] else None
+
+    def set_proof_dir(self, folder: str | None):
+        with self.connect(write=True) as connection:
+            connection.execute(
+                "INSERT INTO app_settings (key,value) VALUES ('proof_dir',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (folder or '',),
+            )
+
+    def get_proof_watermark(self) -> str | None:
+        """The watermark text proof pictures may carry (2026-11-17); None when not set."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT value FROM app_settings WHERE key='proof_watermark'").fetchone()
+        return row['value'] if row and row['value'] else None
+
+    def set_proof_watermark(self, text: str | None):
+        with self.connect(write=True) as connection:
+            connection.execute(
+                "INSERT INTO app_settings (key,value) VALUES ('proof_watermark',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (text or '',),
             )
 
     def get_portrait_ratio(self) -> str:
@@ -628,9 +806,13 @@ class Database:
     def get_edit_choice(self, kind: str) -> tuple[str, str]:
         """(service, model) a new request of one step (STAGE_KINDS) uses (V7.27): the step's own service, else the
         image service; its own model when that service offers it, else the default model when it does, else the
-        service's first model."""
-        provider = self.get_edit_provider(kind) or self.get_image_provider()
-        model = self.get_stage_model(kind)
+        service's first model. Style art composition inherits the settings for its source images."""
+        if kind == 'style_art_combine':
+            inherited_provider, inherited_model = self.get_edit_choice('style_art')
+        else:
+            inherited_provider, inherited_model = self.get_image_provider(), None
+        provider = self.get_edit_provider(kind) or inherited_provider
+        model = self.get_stage_model(kind) or inherited_model
         if model is None or provider not in MODELS_BY_ID[model].providers:
             default = self.get_default_model()
             model = default if default in MODELS_BY_ID and provider in MODELS_BY_ID[default].providers \

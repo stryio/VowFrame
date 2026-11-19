@@ -633,22 +633,23 @@ def test_back_view_and_silhouette_shots_are_not_swapped_automatically(app_factor
         assert len(swapper.calls) == 2  # only the two shots with faces
 
 
-def test_a_swap_records_the_face_similarity_before_and_after(app_factory):
+def test_a_swap_and_its_source_are_scored_against_the_uploaded_photos(app_factory):
     with app_factory(generator=ScriptedGenerator(), face_swapper=ScriptedFaceSwapper(), auto_face_fix='facefusion',
-                     concurrency=1) as (client, _app):
+                     concurrency=1) as (client, app):
         project = create_project(client)
         _, slots = ready_preview(client, project['id'])
         slot_id = slots['city_story']['id']
-        # The swap came from the looks and measured against them, like every picture's score (V7.33): it keeps
-        # what it measured before and after, and neither picture is scored again.
+        # V7.127: the swap measures against its sources, the looks; a picture's score is against the uploaded photos,
+        # so what the swap measured is not kept and both pictures are scored like any other.
         swapped, original = wait_until(lambda: client.get(f'/api/slots/{slot_id}/versions').json(),
-                                       lambda versions: all(version['face_scores'] for version in versions))
-        assert original['face_scores'] == SCRIPTED_SCORES['before']
-        assert swapped['face_scores'] == SCRIPTED_SCORES['after']
-        assert [item for item in _app.state.face_swapper.scored if item.bride != item.groom] == []
+                                       lambda versions: len(versions) == 2 and all(version['face_scores'] for version in versions))
+        assert original['face_scores'] == swapped['face_scores'] == {'bride': 0.55, 'groom': 0.61}
+        uploads = {project['person_a']['asset_id'], project['person_b']['asset_id']}
+        pictures = [item for item in app.state.face_swapper.scored if item.bride != item.groom]
+        assert len(pictures) == 2 and all({item.bride.stem, item.groom.stem} == uploads for item in pictures)
 
 
-def test_a_swap_from_uploaded_photos_keeps_what_it_measured(app_factory):
+def test_a_swap_from_uploaded_photos_is_scored_against_them(app_factory):
     with app_factory(generator=ScriptedGenerator(), face_swapper=ScriptedFaceSwapper(), concurrency=1) as (client, app):
         project = create_project(client)
         batch, slots = ready_preview(client, project['id'])
@@ -663,9 +664,9 @@ def test_a_swap_from_uploaded_photos_keeps_what_it_measured(app_factory):
             conn.execute('UPDATE photo_versions SET face_scores=NULL')
         swap = client.post(f"/api/slots/{slots['city_story']['id']}/face-swap", json={'client_request_id': 'swap'})
         wait_batch(client, swap.json()['id'])
-        swapped, original = client.get(f"/api/slots/{slots['city_story']['id']}/versions").json()
-        assert original['face_scores'] == SCRIPTED_SCORES['before']
-        assert swapped['face_scores'] == SCRIPTED_SCORES['after']  # null: the groom's face was not found
+        swapped, original = wait_until(lambda: client.get(f"/api/slots/{slots['city_story']['id']}/versions").json(),
+                                       lambda versions: all(version['face_scores'] for version in versions))
+        assert original['face_scores'] == swapped['face_scores'] == {'bride': 0.55, 'groom': 0.61}
 
 
 def test_a_picture_that_is_not_swapped_is_scored_on_its_own(app_factory):
@@ -678,12 +679,12 @@ def test_a_picture_that_is_not_swapped_is_scored_on_its_own(app_factory):
                              lambda value: value['face_scores'] is not None)
         assert version['face_scores'] == {'bride': 0.55, 'groom': 0.61}
         assert swapper.calls == []
-        # Compared with the picture's looks, bride first (V7.33); the looks themselves are scored against the uploaded
-        # photo one person at a time (bride and groom photo the same).
+        # Compared with the uploaded photos behind the picture's looks, bride first (V7.127; the looks V7.33-V7.126);
+        # the looks themselves are scored one person at a time (bride and groom photo the same).
         item = next(item for item in swapper.scored if item.bride != item.groom)
         looks = slots['city_story']['styled_asset_ids']
-        assert item.bride.stem == looks['bride'] and item.groom.stem == looks['groom']
-        assert uploaded_ids(_app, [looks['bride'], looks['groom']]) == [project['person_a']['asset_id'], project['person_b']['asset_id']]
+        assert uploaded_ids(_app, [looks['bride'], looks['groom']]) == [item.bride.stem, item.groom.stem]
+        assert [item.bride.stem, item.groom.stem] == [project['person_a']['asset_id'], project['person_b']['asset_id']]
 
 
 def test_pictures_without_a_score_are_scored_after_a_restart(app_factory, tmp_path):
@@ -716,3 +717,37 @@ def test_similarity_compares_each_role_with_its_own_photo():
     # The largest face of each gender is the person; a missing face scores None.
     assert _scores(picture, {'bride': bride, 'groom': groom}, order) == {'bride': 0.707, 'groom': -1.0}
     assert _scores(picture[:2], {'bride': bride, 'groom': groom}, order) == {'bride': 0.707, 'groom': None}
+
+
+def test_scores_measured_against_the_looks_are_measured_again_without_undoing_a_fix(app_factory, tmp_path):
+    """V7.127: at start, a score of an older rule (face_scores_basis NULL) is measured again against the uploaded
+    photos. An AI fix kept before is not sent back even if its new score is worse than its source's."""
+    data_dir = tmp_path / 'rescore'
+    with app_factory(generator=ScriptedGenerator(), face_swapper=ScriptedFaceSwapper(), auto_face_fix='ai',
+                     concurrency=1, data_dir=data_dir) as (client, app):
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=['city_story'])['id'])
+        slot = wait_until(lambda: client.get(f"/api/projects/{project['id']}").json()['previews'][0],
+                          lambda slot: slot['version_count'] == 2 and slot['current_version']['face_scores'] is not None)
+        assert slot['current_version']['version_number'] == 2  # the fix kept the likeness and stays
+        fix_asset = slot['current_version']['asset_id']
+        with app.state.db.connect(write=True) as conn:
+            conn.execute('UPDATE photo_versions SET face_scores_basis=NULL')
+
+    class FixLessAlike(ScriptedFaceSwapper):
+        def score(self, items):
+            self.scored.extend(items)
+            return [{'bride': 0.6, 'groom': 0.5 if item.target.stem == fix_asset else 0.9} for item in items]
+
+    swapper = FixLessAlike()
+    with app_factory(face_swapper=swapper, data_dir=data_dir) as (client, app):
+        slot = wait_until(lambda: client.get(f"/api/projects/{project['id']}").json()['previews'][0],
+                          lambda slot: slot['current_version']['face_scores'] == {'bride': 0.6, 'groom': 0.5})
+        wait_until(lambda: len(swapper.scored), lambda count: count == 2)
+        assert slot['current_version']['version_number'] == 2
+        uploads = {project['person_a']['asset_id'], project['person_b']['asset_id']}
+        assert all({item.bride.stem, item.groom.stem} == uploads for item in swapper.scored)
+        with app.state.db.connect() as conn:
+            assert {row[0] for row in conn.execute('SELECT face_scores_basis FROM photo_versions')} == {'upload'}
+            assert all('kept_original' not in json.loads(row[0]) for row in conn.execute(
+                "SELECT model_config_snapshot FROM generation_tasks WHERE regenerate_mode='face_fix'"))

@@ -66,12 +66,12 @@ def create_app(config: Config | None = None, generator: ImageGenerator | None = 
             # 2026-11-13: 火山方舟, the official Seedream API, has its own client (app/ark.py).
             if config.ark_api_key.strip():
                 generators['ark'] = ArkGenerator(replace(config, base_url=config.ark_base_url, api_key=config.ark_api_key))
-            generator = ProviderGenerator(generators, lambda: db.get_image_provider())
+            generator = ProviderGenerator(generators, lambda: db.get_image_provider(), lambda: db.get_gpt_quality())
         else:
             raise ValueError('不支持此生成器，请配置 mock 或 88api')
     director = MockDirector() if config.generator == 'mock' else Api88Director(config)
     face_swapper = face_swapper or create_face_swapper(config)
-    manager = TaskManager(config, db, generator, face_swapper, stylist)
+    manager = TaskManager(config, db, generator, face_swapper, stylist, director=director)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):

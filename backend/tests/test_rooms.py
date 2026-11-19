@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.prompts import (LIGHTING_RULES, STYLE_BY_ID, STYLE_ART_COMBINE_PROMPT, STYLE_ART_GRAY_PROMPT, STYLE_OUTFITS, style_art_version,
+from app.prompts import (LIGHTING_RULES, STYLE_BY_ID, style_art_combine_prompt, STYLE_OUTFITS, style_art_version,
                          compose_moment_prompt, compose_preview_prompt,
                          director_scene_count, director_scene_text, style_art_product_prompt, style_art_scene_prompt,
                          uses_style_art)
@@ -35,7 +35,7 @@ def test_every_area_has_its_picture_and_its_documented_words():
             assert room.areas and f'**{room.name}** `{room.id}`' in DOC
             # V7.50: the main picture is the room's only picture; it shows every area.
             with Image.open(main_image(style_id, room.id)) as picture:
-                if room.id in ('tall_window', 'piano_corner', 'painting_wall'):
+                if room.id in ('tall_window', 'painting_wall'):  # V7.153: 钢琴角 is a 3:2 2K Gemini picture now
                     assert picture.size == (4096, 2304)  # V7.44: 16:9 4K
                 else:  # V7.53: backdrops made since are 3:2; V7.59: 2K from then on
                     assert picture.width >= 2048 and abs(picture.width / picture.height - 1.5) < 0.01
@@ -111,9 +111,9 @@ def test_creating_a_sample_does_not_request_the_director(app_factory, monkeypatc
 
 
 def test_a_backdrop_is_a_room_of_one_area_that_the_director_reads_as_one_scene():
-    # V7.53: 主纱系列 is shot in front of one of six backdrops, three plain colours and three of light and shadow.
+    # V7.53: 主纱系列 is shot in front of one backdrop (V7.185: eight, with 纯白).
     backdrops = STYLE_ROOMS['minimal_bridal']
-    assert [room.id for room in backdrops] == ['light_gray', 'mid_gray', 'charcoal', 'satin_light', 'window_beam', 'water_ripple']
+    assert [room.id for room in backdrops] == ['light_gray', 'mid_gray', 'charcoal', 'cream', 'pure_white', 'satin_light', 'window_beam', 'water_ripple']
     assert all(len(room.areas) == 1 for room in backdrops)
     room = backdrops[3]
     text = director_scene_text('minimal_bridal', single_variant=False, room=room.id)
@@ -128,7 +128,7 @@ def test_a_backdrop_is_a_room_of_one_area_that_the_director_reads_as_one_scene()
 def test_a_sample_is_shot_in_the_picked_room_and_its_set_over_the_room_areas(app_factory):
     with app_factory(generator=ScriptedGenerator()) as (client, app):
         styles = {style['id']: style for style in client.get('/api/styles').json()}
-        assert [room['id'] for room in styles[STYLE]['rooms']] == ['piano_corner', 'green_wall', 'wood_door', 'tall_window', 'tea_table']  # V7.77, V7.107
+        assert [room['id'] for room in styles[STYLE]['rooms']] == ['piano_corner', 'window_hall', 'china_cabinet', 'arch_alcove', 'fireplace', 'green_wall', 'tea_table']  # V7.153
         assert styles['korean_minimal']['rooms'] == []
         piano = next(room for room in styles[STYLE]['rooms'] if room['id'] == ROOM)
         # The main picture is there; another area has no picture until a shot needs it (V7.38).
@@ -151,7 +151,7 @@ def test_a_sample_is_shot_in_the_picked_room_and_its_set_over_the_room_areas(app
         previews = client.get(f"/api/projects/{project['id']}").json()['previews']
         assert default_room(STYLE) == ROOM and [preview['room']['id'] for preview in previews] == [ROOM]
         slot = previews[0]
-        assert slot['room'] == {'id': ROOM, 'name': '钢琴角', 'area': 1, 'area_name': '钢琴前'}
+        assert slot['room'] == {'id': ROOM, 'name': '钢琴角', 'area': 1, 'area_name': '钢琴旁'}
 
         response = create_director_photo_batch(client, project['id'], slot['id'], request_id='set', count=4)
         assert response.status_code == 201, response.text
@@ -181,40 +181,42 @@ def test_a_sample_without_a_pick_takes_the_first_room(app_factory):
 
 
 def art_steps(stylist):
-    names = {style_art_product_prompt(OUTFIT): 'product', STYLE_ART_GRAY_PROMPT: 'gray', style_art_scene_prompt(STYLE): 'scene',
-             STYLE_ART_COMBINE_PROMPT: 'combine'}
+    names = {style_art_product_prompt(OUTFIT): 'product', style_art_scene_prompt(STYLE): 'scene',
+             style_art_combine_prompt(STYLE): 'combine'}
     return [names[prompt] for _images, prompt, _ in stylist.calls if prompt in names]
 
 
-def test_restored_tall_window_is_selectable_and_its_sample_uses_the_existing_reference(app_factory):
+def test_a_non_default_room_is_selectable_and_its_sample_uses_its_main_picture(app_factory):
+    # V7.153: 高窗纱帘 (restored in V7.77) and 木门窗厅 retired; 壁炉台 is one of the new single-area rooms.
     with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
         style = next(item for item in client.get('/api/styles').json() if item['id'] == STYLE)
-        room = next(item for item in style['rooms'] if item['id'] == 'tall_window')
-        assert room['name'] == '高窗纱帘' and len(room['areas']) == 3
-        assert not get_room(STYLE, 'tall_window').retired
+        assert 'tall_window' not in {item['id'] for item in style['rooms']} and get_room(STYLE, 'tall_window').retired
+        room = next(item for item in style['rooms'] if item['id'] == 'fireplace')
+        assert room['name'] == '壁炉台' and len(room['areas']) == 1
+        assert not get_room(STYLE, 'fireplace').retired
         assert default_room(STYLE) == ROOM
         assert get_room(STYLE, 'painting_wall').retired
         image = client.get(room['areas'][0]['image_url'])
         assert image.status_code == 200
-        assert image.content == main_image(STYLE, 'tall_window').read_bytes()
+        assert image.content == main_image(STYLE, 'fireplace').read_bytes()
 
         project = create_project(client)
         ensure_looks(client, project['id'], [STYLE])
         response = client.post(f"/api/projects/{project['id']}/previews", json={
-            'client_request_id': 'restored-window', 'style_ids': [STYLE], 'rooms': {STYLE: ['tall_window']},
+            'client_request_id': 'fireplace', 'style_ids': [STYLE], 'rooms': {STYLE: ['fireplace']},
         })
         assert response.status_code == 201, response.text
         wait_batch(client, response.json()['id'])
         previews = client.get(f"/api/projects/{project['id']}").json()['previews']
         assert len(previews) == 1
-        assert previews[0]['room'] == {'id': 'tall_window', 'name': '高窗纱帘', 'area': 1, 'area_name': '高窗前'}
+        assert previews[0]['room'] == {'id': 'fireplace', 'name': '壁炉台', 'area': 1, 'area_name': '壁炉旁'}
         task = tasks_of(app, project['id'], "regenerate_mode IS NULL AND moment_title IS NULL")[-1]
         snapshot = snapshot_of(task)
-        assert snapshot['room'] == {'id': 'tall_window', 'area': 1}
-        assert snapshot['style_art']['room'] == 'tall_window'
-        assert '高窗纱帘' in task['prompt']
+        assert snapshot['room'] == {'id': 'fireplace', 'area': 1}
+        assert snapshot['style_art']['room'] == 'fireplace'
+        assert '壁炉台' in task['prompt']
         with app.state.db.connect() as conn:
-            art = conn.execute("SELECT * FROM style_arts WHERE room_id='tall_window' AND status='ready'").fetchone()
+            art = conn.execute("SELECT * FROM style_arts WHERE room_id='fireplace' AND status='ready'").fetchone()
         assert art is not None
         assert (app.state.config.data_dir / art['scene_path']).read_bytes() == image.content
 
@@ -231,23 +233,30 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         assert response.status_code == 201, response.text
         wait_batch(client, response.json()['id'])
         steps = art_steps(app.state.stylist)
-        # The outfit picture comes from the repository (V7.35; the V7.51 outfits ship theirs), turned gray by one edit
-        # (V7.109) and shared by every room; no scene is generated from words and no area picture is made (V7.50); one
-        # combination per room (V7.58: the first room is this one, so the warm-up sample's art serves the set too).
-        assert 'product' not in steps and 'scene' not in steps and steps.count('gray') == 1 and steps.count('combine') == 1
+        assert steps == ['combine']
         with app.state.db.connect() as conn:
             arts = [dict(row) for row in conn.execute("SELECT * FROM style_arts WHERE status='ready'")]
         assert default_room(STYLE) == ROOM and {(art['room_id'], art['area']) for art in arts} == {(ROOM, 1)}
         from app.style_art import outfit_product_image
         assert {(app.state.config.data_dir / art['product_path']).read_bytes() for art in arts} == {outfit_product_image(OUTFIT).read_bytes()}
-        # V7.52: every art is 3:2, though the room's main picture is 16:9.
-        assert {art['aspect_ratio'] for art in arts} == {'3:2'}
+        # V7.52: every art has one shape (4:3 since V7.141), though the room's main picture is 16:9.
+        assert {art['aspect_ratio'] for art in arts} == {'4:3'}
         stylist = app.state.stylist
         combine = [(images, ratio) for (images, prompt, _), ratio in zip(stylist.calls, stylist.aspect_ratios)
-                   if prompt == STYLE_ART_COMBINE_PROMPT]
-        assert {ratio for _images, ratio in combine} == {'3:2'}
+                   if prompt == style_art_combine_prompt(STYLE)]
+        assert {ratio for _images, ratio in combine} == {'4:3'}
         room_art = next(art for art in arts if art['room_id'] == ROOM)
-        assert (app.state.config.data_dir / room_art['scene_path']).read_bytes() == main_image(STYLE, ROOM).read_bytes()
+        data_dir = app.state.config.data_dir
+        scene_path = data_dir / room_art['scene_path']
+        assert scene_path.read_bytes() == main_image(STYLE, ROOM).read_bytes()
+        [(product_ref, scene_ref)] = [images for images, _ in combine]
+        with Image.open(scene_path) as scene, Image.open(scene_ref) as reference:
+            assert reference.format == 'JPEG'
+            assert reference.size == tuple(round(dimension * 0.6) for dimension in scene.size)
+        with Image.open(data_dir / room_art['product_path']) as product, Image.open(product_ref) as reference:
+            assert reference.size == product.size
+        art_path = data_dir / room_art['image_path']
+        assert all(images[-1] == art_path for images, _, _ in app.state.generator.calls)
         photos = tasks_of(app, project['id'], 'moment_title IS NOT NULL')
         assert {snapshot_of(task)['room']['area'] for task in photos} == {1, 2, 3}
         for task in photos:
@@ -260,35 +269,41 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         listed = [item for item in client.get('/api/style-arts').json() if item['style_id'] == STYLE]
         assert len(listed) == len(style_rooms(STYLE)) and all(item['area'] == 1 for item in listed)  # not the retired ones
         entry = next(item for item in listed if item['room_id'] == ROOM)
-        assert entry['status'] == 'ready' and entry['area_name'] == '钢琴前' and client.get(entry['area_image_url']).status_code == 200
+        assert entry['status'] == 'ready' and entry['area_name'] == '钢琴旁' and client.get(entry['area_image_url']).status_code == 200
         # Making the room's art again redoes its combination only, with the shared outfit picture.
         assert client.post(f'/api/style-arts/{STYLE}/generate').status_code == 422
         assert client.post(f'/api/style-arts/{STYLE}/generate', params={'room': ROOM}).status_code == 202
         wait_until(lambda: next(item for item in client.get('/api/style-arts').json() if item['room_id'] == ROOM),
                    lambda item: item['status'] == 'ready' and item['id'] != entry['id'])
         steps = art_steps(app.state.stylist)
-        assert 'product' not in steps and steps.count('gray') == 1 and steps.count('combine') == 2
+        assert steps == ['combine', 'combine']
         # Areas other than the main one have no picture of their own.
         assert client.get(f'/api/styles/{STYLE}/rooms/{ROOM}/areas/2/image').status_code == 404
         assert client.post(f'/api/styles/{STYLE}/rooms/{ROOM}/areas/2/generate').status_code in (404, 405)
 
 
-def test_an_outfit_with_a_checked_picture_has_it_turned_gray_instead_of_made_from_words(app_factory):
+def test_an_existing_outfit_picture_goes_straight_into_the_combine_request(app_factory):
     from app.style_art import outfit_product_image
     outfit = 'french_illusion_satin'
     assert outfit in STYLE_OUTFITS[STYLE] and outfit_product_image(outfit) is not None
     with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
         project = create_project(client)
         assert client.put(f"/api/projects/{project['id']}/style-outfits/{STYLE}", json={'outfit_id': outfit}).status_code == 200
+        ensure_looks(client, project['id'], [STYLE])
+        before = len(app.state.stylist.calls)
         wait_batch(client, preview_batch(client, project['id'], style_ids=[STYLE])['id'])
-        prompts_sent = [prompt for _images, prompt, _ in app.state.stylist.calls]
-        assert style_art_product_prompt(outfit) not in prompts_sent and prompts_sent.count(STYLE_ART_COMBINE_PROMPT) == 1
-        # V7.109: the checked picture (on white) is the one edit's only image.
-        assert [images for images, prompt, _ in app.state.stylist.calls if prompt == STYLE_ART_GRAY_PROMPT] == [[outfit_product_image(outfit)]]
+        [(images, prompt, _)] = app.state.stylist.calls[before:]
+        source = outfit_product_image(outfit).read_bytes()
+        assert prompt == style_art_combine_prompt(STYLE) and len(images) == 2
+        assert images[0].read_bytes() == source
         with app.state.db.connect() as conn:
             art = conn.execute("SELECT * FROM style_arts WHERE status='ready'").fetchone()
         assert art['outfit_id'] == outfit
-        assert (app.state.config.data_dir / art['product_path']).read_bytes() == outfit_product_image(outfit).read_bytes()
+        assert (app.state.config.data_dir / art['product_path']).read_bytes() == source
+        preview_id = client.get(f"/api/projects/{project['id']}").json()['previews'][0]['id']
+        [listed] = client.get(f'/api/slots/{preview_id}/style-arts').json()
+        assert listed['id'] == art['id']
+        assert listed['cost'] == 1
 
 
 def test_a_sample_lists_the_arts_of_its_set_and_shows_the_one_it_used(app_factory):
@@ -394,7 +409,7 @@ def test_two_side_looks_are_sent_as_one_picture_after_the_paired_looks(app_facto
         assert snapshot_of(task)['paired_sides'] is True and len(json.loads(task['reference_image_ids'])) == 4
         # Mock shot 3 turns the bride right and the groom left: the looks, then both side looks in one picture.
         images = next(call[0] for call in generator.calls if call[1] == task['prompt'])
-        assert [path.name for path in images] == [f"{task['id']}-looks.png", f"{task['id']}-sides.png"]
+        assert [path.name for path in images] == [f"{task['id']}-looks.jpg", f"{task['id']}-sides.jpg"]
         assert not any(path.exists() for path in images)  # put together for the request only
 
 
@@ -432,18 +447,18 @@ def test_a_style_has_a_sample_per_room_and_a_set_copies_the_sample_of_its_room(a
         project = create_project(client)
         wait_batch(client, preview_batch(client, project['id'], request_id='warm-up', style_ids=[STYLE])['id'])
         both = client.post(f"/api/projects/{project['id']}/previews",
-                           json={'client_request_id': 'both', 'style_ids': [STYLE], 'rooms': {STYLE: ['wood_door', 'green_wall']}})
+                           json={'client_request_id': 'both', 'style_ids': [STYLE], 'rooms': {STYLE: ['fireplace', 'green_wall']}})
         assert both.status_code == 201, both.text
         wait_batch(client, both.json()['id'])
         previews = client.get(f"/api/projects/{project['id']}").json()['previews']
-        assert [preview['room']['id'] for preview in previews] == ['piano_corner', 'green_wall', 'wood_door']
+        assert [preview['room']['id'] for preview in previews] == ['piano_corner', 'fireplace', 'green_wall']
         again = client.post(f"/api/projects/{project['id']}/previews",
                             json={'client_request_id': 'again', 'style_ids': [STYLE], 'rooms': {STYLE: [ROOM]}})
         wait_batch(client, again.json()['id'])
         after = {preview['room']['id']: preview for preview in client.get(f"/api/projects/{project['id']}").json()['previews']}
-        assert len(after) == 3 and after[ROOM]['version_count'] == 2 and after['wood_door']['version_count'] == 1
+        assert len(after) == 3 and after[ROOM]['version_count'] == 2 and after['fireplace']['version_count'] == 1
         # V7.58: a retired room cannot take a new sample.
-        for bad in ([], [ROOM, ROOM], [ROOM, 'nowhere'], ['painting_wall']):
+        for bad in ([], [ROOM, ROOM], [ROOM, 'nowhere'], ['painting_wall'], ['wood_door']):
             response = client.post(f"/api/projects/{project['id']}/previews",
                                    json={'client_request_id': f'bad-{len(bad)}-{bad[-1] if bad else ""}', 'style_ids': [STYLE], 'rooms': {STYLE: bad}})
             assert response.status_code == 422 and response.json()['detail']['code'] == 'invalid_room'

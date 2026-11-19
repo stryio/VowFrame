@@ -458,8 +458,11 @@ def test_export_zip_has_album_names_current_versions_only_and_validates_slots(ap
             assert archive.namelist()[0].startswith('01_')
             assert archive.namelist()[1].startswith('02_')
 
-        invalid = client.post(f"/api/projects/{project['id']}/export", json={'slot_ids': [preview['id']]})
-        assert invalid.status_code == 422 and invalid.json()['detail']['code'] == 'invalid_slots'
+        # A chosen sample downloads too (2026-11-16: the customer picks samples and photos alike).
+        sample = client.post(f"/api/projects/{project['id']}/export", json={'slot_ids': [preview['id']]})
+        assert sample.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(sample.content)) as archive:
+            assert archive.namelist() == ['01_街拍故事_样片.png']
         other = create_project(client)
         other_preview = ready_preview(client, other['id'])
         foreign = client.post(f"/api/projects/{project['id']}/export", json={'slot_ids': [other_preview['id']]})

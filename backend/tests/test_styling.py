@@ -61,11 +61,11 @@ def test_look_options_list_hairstyles_and_the_style_table(client_app):
         'keep', 'low_bun', 'high_bun', 'french_bun', 'chinese_bun', 'finger_waves', 'half_up', 'big_waves', 'soft_waves',
         'low_ponytail', 'side_braid', 'short_inward', 'short_curls', 'slick_short']
     assert [item['id'] for item in options['hairstyles'] if item['role'] == 'groom'] == [
-        'keep', 'side_part', 'textured', 'side_back', 'korean_part']
+        'keep', 'side_part', 'textured', 'side_back', 'korean_part', 'slick_side', 'quiff', 'slick_back']
     assert all('default_color' not in item for item in options['hairstyles'])
     assert {item['id'] for item in options['hairstyles'] if item['updo']} == {
         'low_bun', 'high_bun', 'french_bun', 'chinese_bun', 'finger_waves', 'slick_short'}
-    assert len(options['makeup_colors']) == 8 and 'max_selected' not in options
+    assert len(options['makeup_colors']) == 9 and 'max_selected' not in options
     assert options['styles']['hanfu'] == {'primary': 'soft_pink', 'alternates': ['classic_red', 'rose_bean'], 'needs_updo': True}
     assert options['styles']['city_story'] == {'primary': 'rose_bean', 'alternates': ['peach_coral'], 'needs_updo': False}
 
@@ -109,16 +109,17 @@ def test_candidates_are_one_edit_each_of_the_uploaded_photo_with_the_project_set
         # the style's looks share one selected makeup candidate, so two looks are one makeup and two hair edits.
         assert len(calls) == 3 and all(len(call[0]) == 1 for call in calls)
         makeup_calls = [call for call in calls if '这一步只化妆、修整皮肤和换背景' in call[1]]
-        hair_calls = [call for call in calls if '这一步只改头发' in call[1]]
+        hair_calls = [call for call in calls if 'this step only changes the hair' in call[1]]
         assert len(makeup_calls) == 1 and len(hair_calls) == 2
         assert all(call[0][0].stem == project['person_a']['asset_id'] for call in makeup_calls)
         makeup = makeup_calls[0][1]
         assert '新娘化妆色饱满、层次鲜明、细节精致的影楼婚礼新娘妆' in makeup and '新娘妆色：眼影用玫瑰棕和藕粉色' in makeup and '新娘妆面：底妆通透柔缎' in makeup
         assert '发型：' not in makeup
-        hair = next(call[1] for call in hair_calls if '发型：赫本高盘发，' in call[1])
-        assert '不再上妆、不再提白' in hair and '新娘妆色' not in hair
+        hair = next(call[1] for call in hair_calls if 'Hairstyle: A Hepburn-style high bun' in call[1])
+        assert 'do not add makeup, brighten the skin' in hair and '新娘妆色' not in hair
         looks = {look['id']: look for look in detail(client, project['id'])['looks']}
         assert [looks[look_id]['status'] for look_id in ids] == ['ready', 'ready']
+        assert {looks[look_id]['model'] for look_id in ids} == {app.state.db.get_edit_choice('look')[1]}
         made_up = {looks[look_id]['makeup_asset_id'] for look_id in ids}
         assert len(made_up) == 1 and None not in made_up and {call[0][0].stem for call in hair_calls} == made_up
         assert uploaded_ids(app, list(made_up)) == [project['person_a']['asset_id']]
@@ -133,7 +134,7 @@ def test_candidates_are_one_edit_each_of_the_uploaded_photo_with_the_project_set
         look = next(look for look in detail(client, project['id'])['looks'] if look['id'] == groom)
         assert look['style_id'] is None and look['makeup_color'] is None and look['selected']
         # V7.22: the groom's look is his retouching (no makeup colours), then only the hair on it.
-        assert '皮肤和精修：' in calls[-2][1] and '新娘妆色' not in calls[-2][1] and '这一步只改头发' in calls[-1][1]
+        assert '皮肤和精修：' in calls[-2][1] and '新娘妆色' not in calls[-2][1] and 'this step only changes the hair' in calls[-1][1]
 
 
 def test_a_repeated_request_creates_the_candidates_once(app_factory):
@@ -290,6 +291,38 @@ def test_looks_of_a_replaced_photo_or_after_swapping_roles_make_no_new_pictures(
         client.patch(f"/api/projects/{project['id']}", json={'person_a_role': 'groom'})
         state = {look['id']: look for look in detail(client, project['id'])['looks']}
         assert state[looks['groom']]['unusable_reason'].startswith('交换新娘和新郎之后')
+
+
+def test_each_persons_photo_switches_on_its_own_and_keeps_its_looks(app_factory):
+    """2026-11-17 (user: 换新娘的照片，新郎的还是之前的，之前的化妆、造型照样可以用): a replaced photo stays in that
+    person's history; switching it back makes its looks and makeups usable again, and the other person is untouched."""
+    with app_factory(generator=ScriptedGenerator()) as (client, _app):
+        project = create_project(client)
+        pid = project['id']
+        looks = ensure_looks(client, pid, ['city_story'])['style_looks']['city_story']
+        before = detail(client, pid)
+        bride_photo, groom_photo = before['person_a']['asset_id'], before['person_b']['asset_id']
+        makeups = {item['id'] for item in before['makeups'] if item['usable']}
+        assert makeups
+
+        # Only the bride's photo is replaced: the groom keeps his photo and his look.
+        client.post(f'/api/projects/{pid}/images', data={'person': 'a'}, files={'file': ('new.png', PNG, 'image/png')})
+        state = detail(client, pid)
+        assert state['person_b']['asset_id'] == groom_photo
+        assert state['style_looks']['city_story'] == {'bride': None, 'groom': looks['groom']}
+
+        # Switching the bride back brings back her look and her makeups.
+        state = client.put(f'/api/projects/{pid}/images/a/front', json={'asset_id': bride_photo}).json()
+        assert state['style_looks']['city_story'] == looks
+        assert {item['id'] for item in state['makeups'] if item['usable']} == makeups
+
+        # A couple photo replaces both; the groom alone can go back to his old photo and keep his look.
+        state = client.post(f'/api/projects/{pid}/images/pair', files={'file': ('pair.png', PNG, 'image/png')}).json()
+        assert state['person_a']['asset_id'] != bride_photo and state['person_b']['asset_id'] != groom_photo
+        state = client.put(f'/api/projects/{pid}/images/b/front', json={'asset_id': groom_photo}).json()
+        assert state['person_b']['asset_id'] == groom_photo
+        assert state['style_looks']['city_story'] == {'bride': None, 'groom': looks['groom']}
+        assert len(state['person_a']['photo_history']['front']) == 3
 
 
 def test_a_restart_interrupts_a_running_candidate_and_a_retry_edits_it_again(app_factory, tmp_path):
@@ -654,7 +687,7 @@ def test_a_failed_hair_edit_is_retried_from_the_saved_made_up_photo(app_factory)
         assert client.post(f'/api/looks/{look_id}/retry').status_code == 200
         wait_until(lambda: detail(client, project['id'])['looks'], lambda looks: looks[0]['status'] == 'ready')
         # Makeup, the refused hair edit, and the hair edit again: the makeup is not paid for twice.
-        assert len(stylist.calls) == 3 and '这一步只改头发' in stylist.calls[2][1]
+        assert len(stylist.calls) == 3 and 'this step only changes the hair' in stylist.calls[2][1]
         assert stylist.calls[2][0][0].stem == look['makeup_asset_id']
 
 

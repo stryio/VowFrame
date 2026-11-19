@@ -33,7 +33,12 @@ FORBIDDEN_WORDS = (
 MAX_TEXT_LENGTH = 220
 # V7.55 (2026-11-05, user: ai导演最好减少十指相扣握手的姿势，因为很容易画错手): rule 4 asks for fewer interlaced-hand
 # poses; plain hand holding stays.
-SYSTEM_PROMPT = '''你是一位资深的婚纱摄影师兼导演，为一对新人设计照片。服装、视觉语言和可用的场景已由摄影团队确定，你要决定的是：每张照片在哪里拍、怎么拍。
+# V7.130 (2026-11-16, user: 扶正头冠……为什么要用那么别扭的姿势): rule 4 asks for the hand nearer the partner when one
+# person tends to the other; rule 6 says facing is the head turn only, so a front-only couple may still look at the crown.
+# V7.131 (2026-11-17, user: 先做方向1和3): since 11-16 customers send one front photo only, so every clearly visible face
+# is front. Rule 6 now frees the body (身侧脸正) and bans 「正脸朝镜头」-type wording (checked by
+# _front_face_phrase_problems); interaction shots where both look into the lens stay under half of them.
+SYSTEM_PROMPT ='''你是一位资深的婚纱摄影师兼导演，为一对新人设计照片。服装、视觉语言和可用的场景已由摄影团队确定，你要决定的是：每张照片在哪里拍、怎么拍。
 这是交付给新人的婚纱照：两人的脸和婚纱是主角。大片感来自人和环境的比例、留白、层次和光影，不靠遮脸、极端机位或远处的小脸。
 
 每张照片写成一段「镜头」，依次交代下面几项；机位、构图和光各用一两句话写清，把更多篇幅留给瞬间：
@@ -42,20 +47,45 @@ SYSTEM_PROMPT = '''你是一位资深的婚纱摄影师兼导演，为一对新�
 3. 人与场景：使用哪个场景（有多个场景变体时选一个），把它的编号填在 scene。所选场景的文字会原样放进最终的提示词，镜头里不用重复描写场景，只写两人所在的位置和与哪个场景元素发生关系。多用场景里已有的家具和陈设发生互动：坐在椅子、长凳或琴凳上，倚着钢琴、栏杆、柜子或门框，在茶桌边端起茶杯，翻开一本书，扶着窗框；只用场景文字里有的东西。附有场景实景图时，图按编号对应场景，用来看清陈设的位置、空间大小和光线方向，让动作落在图里真实存在的家具和空地上；没有附图的场景按文字理解。
 4. 光：''' + LIGHTING_RULES + '''时段和光影风格按所选场景决定，室外不擅自改成日落或夜景，影棚按既定布光表现。写清主光从哪里照来、光质的软硬、哪些人物和环境部分受光、哪里保留暗部，以及现有环境如何提供少量反射光；不把侧光或逆光补成均匀平光。摄影器材不入画，吊灯、烛台等场景装饰可以入画。
 5. 瞬间：围绕一个简单互动，写清当前这一刻可见的动作、身体接触、两人各自的表情和视线落点；需要时，用半句交代引发表情的小事，再写两人当下的反应。抓拍要写出动作进行到哪一刻，而不只写「抓拍感」。每张围绕一个主要动作，不把多个连续动作挤在一起。动作可以是并肩站立或坐下、对视、拥抱和依偎、牵手行走、额头相贴、亲吻、转圈或奔跑、抱起，也可以是提起裙摆、拖尾铺开、头纱被风吹起这类和婚纱的互动（只用服装里有的）。标准照也要写清放松的姿态和具体表情。
-6. 分别写新娘和新郎的面部朝向 facing，方向按画面所见判断：front 是脸基本朝向镜头（转过不到 20 度）；left、right 是半侧脸，脸朝画面左侧或右侧转过约 45 度，两只眼睛都还看得见；left_full、right_full 是正侧面，脸朝画面左侧或右侧转过约 90 度，只看得见一只眼睛。facing 是 left 或 right 的人，镜头文字里要原样写出「新娘的脸朝画面左侧」「新郎的脸朝画面右侧」这样的一句；facing 是 left_full 或 right_full 的人写「新娘的脸朝画面左侧，正侧面」这样的一句；方向与 facing 一致；facing 是 front 的人不写这句。例如“两人面对面站，新娘在画面左边，新娘的脸朝画面右侧”，这时 bride_facing 是 right。
-   每个人能用的朝向见「可用的面部朝向」：那是有参考照片的角度，参考照片里没有的角度画出来不像本人。面部清晰可见的镜头（faces_clear 为 true，且不是 wide 远景），每个人的 facing 只能从自己可用的朝向里选；背影、剪影、faces_clear 为 false 的氛围镜头和 wide 远景不受这个限制。
+6. 分别写新娘和新郎的面部朝向 facing，方向按画面所见判断：front 是脸基本朝向镜头（转过不到 20 度）；left、right 是半侧脸，脸朝画面左侧或右侧转过约 45 度，两只眼睛都还看得见；left_full、right_full 是正侧面，脸朝画面左侧或右侧转过约 90 度，只看得见一只眼睛。facing 是 left 或 right 的人，镜头文字里要原样写出「新娘的脸朝画面左侧」「新郎的脸朝画面右侧」这样的一句；facing 是 left_full 或 right_full 的人写「新娘的脸朝画面左侧，正侧面」这样的一句；方向与 facing 一致；facing 是 front 的人不写这句。facing 只管头转过多少，不管眼睛看哪里：front 的人可以微微低头或略偏头，视线落在对方、头冠、头纱或手里的东西上；动作需要看着什么，视线就落在那里，不写一边给对方整理、一边直视镜头。facing 也不管身体朝向：身体可以侧转三四十度直到侧身，肩线斜向画面一侧，只把头转回来（婚纱照常用的「身侧脸正」）；写清身体和肩线朝哪边，不要每张都是身体正对镜头。front 的人不写「正脸朝镜头」「脸朝前」这类话，生图模型会把它画成直视镜头：看镜头时写「看向镜头」，不看镜头时只写视线落在哪里。例如“两人面对面站，新娘在画面左边，新娘的脸朝画面右侧”，这时 bride_facing 是 right。
+   每个人能用的朝向见「可用的面部朝向」：那是有参考照片的角度，参考照片里没有的角度画出来不像本人。面部清晰可见的镜头（faces_clear 为 true，且不是 wide 远景），每个人的 facing 只能从自己可用的朝向里选；背影、剪影、faces_clear 为 false 的氛围镜头和 wide 远景不受这个限制。只有正面可用的人，靠身体侧转、低头、偏头和视线的去向让各张有变化。
 
 必须遵守：
-1. 不描述任何五官的固有形态或长相（例如眼型、脸型、鼻型、唇形、肤色），长相由参考照片决定。可以描写笑容、视线、头部朝向和表情变化，但不添加本人未必具有的外貌特征。
+1. 不描述任何五官的固有形态或长相（例如眼型、脸型、鼻型、唇形、肤色），长相由参考照片决定。可以描写笑容、视线、头部朝向和表情变化，但不添加本人未必具有的外貌特征。不写「眼睛」「下颌」这类五官名称：视线写「看向」「垂眼」「闭眼笑」，抬头低头写「抬起下巴」「低头」。
 2. 以两人面部清晰可见的镜头为主；需要氛围时，也可以拍背影、剪影、两人在画面中很小的远景，或让前景的花枝、头纱半遮住两人，这时要在镜头里明确写出「背影」「剪影」「两人在画面中很小」或怎样遮挡，并把 faces_clear 填为 false；其他镜头 faces_clear 填 true。
 3. 不描写服装的款式和颜色，服装由摄影团队决定；动作可以和服装里有的头纱、裙摆、拖尾互动；主光与所选场景一致，补光只帮助自然融合，不额外改变场景时段和光影风格。
-4. 动作自然、真实可拍，避免多人、场景里没有的道具和夸张特技；场景里已有的家具陈设，以及服装里有的捧花、手套、礼帽、头纱和墨镜，都可以拿来互动；墨镜这类配饰只在服装里写了时才用。十指相扣、两人双手交握、手握着手放在画面中心这类手指交缠的动作容易把手画错，少安排；需要牵手时写成简单的牵着或搭着，手不作为画面的重点。
+4. 动作自然、真实可拍，避免多人、场景里没有的道具和夸张特技；场景里已有的家具陈设，以及服装里有的捧花、手套、礼帽、头纱和墨镜，都可以拿来互动；墨镜这类配饰只在服装里写了时才用。十指相扣、两人双手交握、手握着手放在画面中心这类手指交缠的动作容易把手画错，少安排；需要牵手时写成简单的牵着或搭着，手不作为画面的重点。挽手臂只能是新娘挽着新郎：新娘的手穿过新郎的臂弯，搭在他的前臂上，写成「新娘挽着新郎的手臂」；不写「两人挽臂」这类分不清谁挽谁的说法，也不写新郎挽着、托着或抓着新娘的手臂。姿势合乎常理：重心、手的位置和两人的接触是真人能自然做出、拍照时能稳稳保持的，不写别扭或说不通的动作。一个人给另一个人做动作（扶头冠、整理头纱、拨头发、托脸）时，用靠近对方的那只手，手臂不横穿自己的身体，写成「新郎抬起靠近新娘的那只手」，不用左手、右手指定。
 5. 情绪以「拍摄方向」为准，没有单独说明时以亲密、放松和喜悦为主。主纱可以从容微笑，森系与街拍可以自然露齿笑，沉静光影可以保留安静的视线；不统一安排露齿笑或大笑的比例。用当下可见的动作、交谈后的反应和身体接触带出表情，两人的反应可以不同；只在适合主题的瞬间写「开怀大笑」。肩颈、手臂和重心随动作自然放松。
-6. 各个镜头在人物前后、高低、身体朝向、视线或动作阶段上有具体区别，也不要与「已拍过的镜头」重复；不靠换标题或不断换场景凑变化。整组围绕一个主题，以一个主场景为主，变化来自人物关系、景别、机位和光影。整组的姿态要有变化：站着的镜头不超过一半，其余是坐、倚、走动、共舞、蹲跪整理裙摆或和陈设互动的瞬间，不要每张都是两人并排站着看镜头。
+6. 各个镜头在人物前后、高低、身体朝向、视线或动作阶段上有具体区别，也不要与「已拍过的镜头」重复；不靠换标题或不断换场景凑变化。整组围绕一个主题，以一个主场景为主，变化来自人物关系、景别、机位和光影。整组的姿态要有变化，不要每张都是两人并排站着看镜头；站、坐、倚、走动、共舞、蹲跪整理裙摆或和陈设互动各占多少，以本风格的拍摄方向和所选场景为准。
 7. 只写具体的拍摄决定，不要堆砌「高级感」「电影感」「唯美」这类空洞的形容词；面部清晰、曝光和遮挡由摄影团队另行把关，镜头里不用复述这些要求（例如「不遮脸」「亮部保留纹理」「不拍剪影」）。
 8. 只输出 JSON，不要输出任何其他文字。
 
 写法：焦段与机位 → 画幅、两人的位置和留白（有前景时写清前景是什么）→ 两人在场景里站在哪里 → 光从哪里来、照亮什么、哪里落在阴影里 → 动作、身体接触、表情和视线落点。每一项都写具体的决定，例如写「85mm 镜头，平视」，不写「合适的焦段」。'''
+
+# V7.164 (2026-11-17, user: 我们ai导演生成的会不会太保守了？… 你就到这个风格就不要显示这段通用限制不就行了): the shared
+# rules below were written for gowns in rooms (主纱, 法式) and kept 街拍 shots polite: 参考照/街拍 has wide-angle low
+# close-ups, hands reaching into the lens, tilted frames, sitting on the kerb, props and big laughs, and the
+# director wrote 抿笑 and 轻碰 at one crossing. A style with director_unbounded gets the prompt without them; the rules
+# that keep the faces, hands and clothes right stay.
+_UNBOUNDED_DROPS = (
+    ('大片感来自人和环境的比例、留白、层次和光影，不靠遮脸、极端机位或远处的小脸。', ''),
+    ('避免多人、场景里没有的道具和夸张特技；', '避免多人；'),
+    ('不统一安排露齿笑或大笑的比例。', ''),
+    ('；只在适合主题的瞬间写「开怀大笑」。', '。'),
+    ('整组围绕一个主题，以一个主场景为主，变化来自', '整组围绕一个主题，变化来自'),
+)
+
+
+def system_prompt(unbounded: bool = False) -> str:
+    """The director's system prompt; for a style with director_unbounded (V7.164), without the shared limits above."""
+    if not unbounded:
+        return SYSTEM_PROMPT
+    text = SYSTEM_PROMPT
+    for old, new in _UNBOUNDED_DROPS:
+        if old not in text:
+            raise ValueError(f'director prompt changed: {old}')
+        text = text.replace(old, new)
+    return text
 
 
 @dataclass(frozen=True)
@@ -69,6 +99,9 @@ class Moment:
     scene: int | None = None
     # False for atmosphere shots that do not show the faces clearly; True for drafts before V3.35.
     faces_clear: bool = True
+    # V7.134: the action the user asked for when this shot was written from it; None for the director's own shots.
+    # Shown in the draft only; the image prompt uses text.
+    requested_action: str | None = None
 
 
 class DirectorError(Exception):
@@ -88,8 +121,16 @@ class DirectorInvalidOutput(DirectorError):
 
 
 class Director(Protocol):
+    def translate_image_prompt(self, prompt: str, target_language: str = 'en') -> str: ...
+
     def write_moments(self, style: str, scene_text: str, count: int, shot_requirement: str,
-                      avoid_titles: list[str], *, scene_count: int, facings: dict | None = None) -> list[Moment]: ...
+                      avoid_titles: list[str], *, scene_count: int, facings: dict | None = None,
+                      actions: list[str] = (), target_shot: str | None = None,
+                      target_orientation: str | None = None, unbounded: bool = False) -> list[Moment]:
+        """unbounded (V7.164): the style's director_unbounded, the system prompt without the shared limits.
+        actions (V7.134): the user's own actions; the first len(actions) shots follow them in order.
+        target_shot / target_orientation: every shot must use them (rewriting one shot by the user's action)."""
+        ...
 
     def rewrite_shot(self, style: str, scene_text: str, original_text: str, target_shot: str,
                      orientation: str, facings: dict | None = None) -> Moment: ...
@@ -125,6 +166,20 @@ def _facing_text_problems(text: str, facings: dict[str, str]) -> list[str]:
     return problems
 
 
+# V7.131: 「正脸朝镜头」「两人仍正脸朝前」 read as eye contact to the image model, which then drew the couple staring
+# into the lens while tending to a crown or a veil (2026-11-17 review of every finished photo). The director says where
+# the eyes go instead; 「新娘的脸朝画面左侧」 does not match, since 画面 follows the verb, and 「脸贴脸看镜头」 does not,
+# since 看 names the eyes.
+_FRONT_FACE_PHRASE = re.compile(r'脸[^，。；、]{0,2}?(?:朝|对|面向)[着向]?(?:镜头|正前方|前方|前)')
+
+
+def _front_face_phrase_problems(text: str) -> list[str]:
+    match = _FRONT_FACE_PHRASE.search(text)
+    if match is None:
+        return []
+    return [f'text 不要写「{match.group(0)}」这类说法，生图模型会画成直视镜头：看镜头时写「看向镜头」，不看镜头时只写视线落在哪里']
+
+
 def facings_text(facings: dict[str, tuple[str, ...]] | None) -> str:
     """The user-prompt line telling the director which facings each person has a photo of (V7.48)."""
     if not facings:
@@ -150,9 +205,11 @@ def _facing_limit_problems(facings: dict[str, str], shot_size, faces_clear, allo
 
 def validate_moment(moment: Moment | dict, *, avoid_titles: list[str] = (), target_shot: str | None = None,
                     target_orientation: str | None = None, check_facing_text: bool = False,
-                    scene_count: int | None = None, allowed_facings: dict[str, tuple[str, ...]] | None = None) -> list[str]:
-    """check_facing_text, scene_count and allowed_facings apply to director output only: a user may change facing
-    by hand, and drafts written before V3.34 have no scene. allowed_facings: each role's facings with a photo."""
+                    scene_count: int | None = None, allowed_facings: dict[str, tuple[str, ...]] | None = None,
+                    welcome: bool = False) -> list[str]:
+    """check_facing_text, scene_count, allowed_facings and welcome apply to director output only: a user may change
+    facing or shot size by hand, and drafts written before V3.34 have no scene. allowed_facings: each role's facings
+    with a photo. welcome (V7.122): a welcome-board shot is portrait, faces clear, full or three-quarter."""
     if isinstance(moment, dict):
         title, shot_size, text = moment.get('title'), moment.get('shot_size'), moment.get('text')
         orientation = moment.get('orientation')
@@ -177,6 +234,7 @@ def validate_moment(moment: Moment | dict, *, avoid_titles: list[str] = (), targ
         problems.append(f'text 必须不超过 {MAX_TEXT_LENGTH} 个字符并以“。”结尾')
     if check_facing_text and isinstance(text, str):
         problems.extend(_facing_text_problems(text, {'bride_facing': bride_facing, 'groom_facing': groom_facing}))
+        problems.extend(_front_face_phrase_problems(text))
     problems.extend(_facing_limit_problems({'bride_facing': bride_facing, 'groom_facing': groom_facing}, shot_size,
                                            faces_clear, allowed_facings))
     if scene_count is not None and (not isinstance(scene, int) or isinstance(scene, bool) or not 1 <= scene <= scene_count):
@@ -193,11 +251,20 @@ def validate_moment(moment: Moment | dict, *, avoid_titles: list[str] = (), targ
         problems.append(f'shot_size 必须为 {target_shot}')
     if target_orientation is not None and orientation != target_orientation:
         problems.append(f'orientation 必须为 {target_orientation}')
+    if welcome:
+        if shot_size in SHOT_SIZES and shot_size not in WELCOME_SHOT_SIZES:
+            problems.append('迎宾照的 shot_size 只能是 ' + ' 或 '.join(WELCOME_SHOT_SIZES))
+        if orientation in ORIENTATIONS and orientation != 'portrait':
+            problems.append('迎宾照的 orientation 必须为 portrait')
+        if faces_clear is False:
+            problems.append('迎宾照的 faces_clear 必须为 true')
     return problems
 
 
 def validate_moments(moments: list[Moment], *, count: int | None = None, avoid_titles: list[str] = (),
-                     scene_count: int | None = None, allowed_facings: dict[str, tuple[str, ...]] | None = None) -> list[str]:
+                     scene_count: int | None = None, allowed_facings: dict[str, tuple[str, ...]] | None = None,
+                     welcome: bool = False, target_shot: str | None = None,
+                     target_orientation: str | None = None) -> list[str]:
     """Validate a set the director wrote; facing must agree with the text."""
     problems: list[str] = []
     if count is not None and len(moments) != count:
@@ -205,7 +272,8 @@ def validate_moments(moments: list[Moment], *, count: int | None = None, avoid_t
     titles: set[str] = set()
     for index, moment in enumerate(moments, 1):
         item_problems = validate_moment(moment, avoid_titles=avoid_titles, check_facing_text=True, scene_count=scene_count,
-                                        allowed_facings=allowed_facings)
+                                        allowed_facings=allowed_facings, welcome=welcome, target_shot=target_shot,
+                                        target_orientation=target_orientation)
         if moment.title in titles:
             item_problems.append('title 与本组其他瞬间重复')
         titles.add(moment.title)
@@ -241,27 +309,120 @@ def _parse_moments(payload: dict) -> list[Moment]:
     return result
 
 
-def _shot_requirement(count: int, *, atmospheric: bool = False) -> str:
+WELCOME_SHOT_SIZES = ('full', 'three_quarter')
+_WELCOME_MARKER = '迎宾照'
+
+
+def welcome_shot_requirement(count: int, *, posed: int = 0) -> str:
+    """V7.122: a set for the welcome board at the banquet door (参考照/迎宾): portrait, faces clear, full or
+    three-quarter, the couple greeting the guests. The rules the backend checks are in validate_moment(welcome=True).
+    posed (V7.134): how many shots follow the user's own actions; count is the other shots, which may be none. The
+    actions block (actions_text) applies the checked rules to the posed shots."""
+    rules = (f'faces_clear 填 true，orientation 填 portrait，shot_size 只用 {" 或 ".join(WELCOME_SHOT_SIZES)}')
+    if count == 0:
+        return f'{_WELCOME_MARKER}：全部按指定动作拍，{rules}。'
     if count == 1:
-        return '不限，选择最适合这个场景的景别和机位。'
+        return f'{_WELCOME_MARKER}：{rules}，两人看向镜头。'
+    looking = math.ceil(count * 3 / 4)
+    return (f'{"其余" if posed else "整组"} {count} 张都是{_WELCOME_MARKER}（见拍摄方向）：每张{rules}，全身多于七分身；'
+            f'至少 {looking} 张两人都看向镜头，其余可以一人看镜头、一人看着对方笑；'
+            '每张换一个迎客的小动作，或换两人的左右、前后和谁靠向谁，不要每张都是同一个站姿。')
+
+
+def is_welcome_requirement(shot_requirement: str) -> bool:
+    return shot_requirement.startswith(_WELCOME_MARKER) or f'都是{_WELCOME_MARKER}' in shot_requirement
+
+
+# V7.133 (2026-11-16, user: 我们的光影 摄影 姿势，光线等细节都是参考了 参考照\韩系清新得规律吗？… 都改，B): the
+# Korean studio references mostly look into the lens, often one looking in while the other laughs with eyes closed or
+# looks at the partner; a style with 'lens_gaze' gets this instead of the V7.131 cap.
+LENS_GAZE = ('视线以看镜头为主：两人一起看向镜头做出动作，或一人看镜头、另一人闭眼笑或侧头看着对方；'
+             '少数跟着动作看对方或手里的东西；')
+
+
+# V7.187 (2026-11-18, user: 我感觉现在的都没有创意了，要不还是恢复之前的提示词，只是设计的时候加一个选项，强制正脸？):
+# the V7.131 gaze rule stays the default; a set the user marks 强制正脸 has every clearly visible face looking into
+# the lens, with the variety coming from poses. Its facings are limited to front (front_faces_facings), which the
+# backend checks; where the eyes go is asked for in words only, as for welcome shots.
+FRONT_FACES_GAZE = ('强制正脸：面部清晰的镜头里两人都看向镜头，不转头看对方；变化来自姿势和两人的位置关系，例如一坐一站、'
+                    '一前一后、高低错落、倚靠陈设、走动中回头、身体侧转、回头看向镜头；')
+FRONT_FACES_SHOT = '强制正脸：面部清晰时两人都看向镜头，不转头看对方。'
+
+
+def front_faces_facings() -> dict[str, tuple[str, ...]]:
+    """The facings a 强制正脸 set may use: front only, whatever side photos were uploaded."""
+    return {'bride': ('front',), 'groom': ('front',)}
+
+
+def _shot_requirement(count: int, *, atmospheric: bool = False, lens_gaze: bool = False, posed: int = 0,
+                      unbounded: bool = False, front_faces: bool = False) -> str:
+    """posed (V7.134): how many shots follow the user's own actions; count is the other shots, which may be none,
+    and the composition is worked out over them only, so the user's actions never have to fit a category.
+    front_faces (V7.187, 强制正脸) replaces the gaze rule of the interaction shots, also over a style's lens_gaze."""
+    if count == 0:
+        return '全部按指定动作写，景别、机位和画幅按各个动作选，整组的景别有变化。' + (FRONT_FACES_SHOT if front_faces else '')
+    if count == 1:
+        return '不限，选择最适合这个场景的景别和机位。' + (FRONT_FACES_SHOT if front_faces else '')
     # Keep delivery portraits, then let the theme drive interaction and atmosphere (V7.19).
     standard, costume, atmosphere = math.ceil(count / 5), count // 6, count // 8
     if atmospheric and count >= 4:
         atmosphere = max(1, atmosphere)
     interaction = count - standard - costume - atmosphere
     close_limit, foreground_limit = max(1, count // 10), max(1, count // 6)
-    parts = [f'整组 {count} 张围绕同一个拍摄主题，以一个主场景为主，按下面的构成安排：',
+    head = (f'整组和指定动作围绕同一个拍摄主题，以一个主场景为主；其余 {count} 张按下面的构成安排：' if posed
+            else f'整组 {count} 张围绕同一个拍摄主题，以一个主场景为主，按下面的构成安排：')
+    parts = [head,
              f'标准照 {standard} 张：两人一起看向镜头，婚纱完整入画，可以站立或坐着；'
-             '姿态自然舒展，有轻松的身体接触，表情符合本风格的拍摄方向；用站坐高低、前后错位或肩线变化区分各张，不统一要求露齿笑；',
+             '姿态自然舒展，有轻松的身体接触，表情符合本风格的拍摄方向；用前后错位、高低或肩线变化区分各张，不统一要求露齿笑；',
              f'互动 {interaction} 张：以符合本风格的动作和身体关系为主，写清这一刻的重心、手的位置、各自表情与视线；'
+             + (FRONT_FACES_GAZE if front_faces else LENS_GAZE if lens_gaze else
+                '视线跟着动作走，落在对方、手里的东西或画外，也可以一起看向镜头做出动作，但两人一起看镜头的互动不超过一半；') +
              f'安静相依、走动回望或有动感的互动由主题决定，不强制拥抱、奔跑或转圈，亲吻、抱起各最多 {close_limit} 张；']
     if costume:
-        parts.append(f'婚纱表现 {costume} 张：利用坐姿或侧身展示裙形、拖尾铺展或头纱透光，只用服装里有的；')
+        parts.append(f'婚纱表现 {costume} 张：利用侧身、转身或本风格拍摄方向里的姿势展示裙形、拖尾铺展或头纱透光，只用服装里有的；')
     parts.append(f'氛围镜头 {atmosphere} 张：背影、剪影或两人在画面中很小，faces_clear 填 false；' if atmosphere else '这组不安排氛围镜头；')
     parts.append('景别上有完整造型、人物关系和情绪近景的变化，环境画面通过人物位置、建筑或岸线的引导、前后层次体现空间；'
                  '面部可见镜头中人物仍足够大，焦段按透视和空间关系选择，不为凑焦段改变动作；'
                  f'前景最多 {foreground_limit} 张且不遮脸，明显的高处俯拍最多 1 张；各类镜头的先后顺序自然安排。')
-    return ''.join(parts)
+    text = ''.join(parts)
+    if unbounded:  # V7.164: no single main scene, no cap on foregrounds and high angles
+        text = text.replace('以一个主场景为主，', '').replace(
+            f'前景最多 {foreground_limit} 张且不遮脸，明显的高处俯拍最多 1 张；', '')
+    return text
+
+
+# V7.134 (2026-11-16, user: 我希望AI导演部分，我们可以自己定义动作姿势等部分 … A 和 B 一起做): the user may write their
+# own actions, one per shot. The user decides what happens; the director only decides how to shoot it, since bare
+# action text gives frontal, flat-lit, pasted-looking photos (2026-10-27 experiment). Of the rules on what the couple
+# does, only the two the backend checks still bind a user's action: no forbidden words, and clearly visible faces turn
+# only to angles with a photo, as both decide whether the faces look like the couple.
+MAX_ACTION_LENGTH = 80
+
+
+def actions_text(actions, count: int, *, welcome: bool = False) -> str:
+    """The user-prompt block with the user's own actions (V7.134); empty without any."""
+    if not actions:
+        return ''
+    posed = len(actions)
+    which = '这个镜头' if count == 1 else '第 1 个镜头' if posed == 1 else f'第 1～{posed} 个镜头依次'
+    lines = ['指定动作（摄影团队和新人亲自定的）：', *(f'{index}. {action}' for index, action in enumerate(actions, 1)),
+             f'{which}按上面的动作写，一个动作一张。动作照原意写：谁做什么、两人怎样接触，以及动作里写了的表情和视线，都不替换、不删减，'
+             '也不另加别的大动作；你补充机位、焦段、景别、构图、两人在场景里的位置和光线，以及动作没写到的表情和视线，并让重心和手的位置真实可拍。'
+             '拍摄方向、系统提示和景别要求里对动作的偏好和数量限制（例如十指相扣少安排、挽手臂只写新娘挽着新郎、亲吻和抱起各最多几张、'
+             '不与已拍过的镜头重复）不约束指定动作。对动作内容的限制里，仍要遵守的只有两条：不写禁用词，动作里提到五官或皮肤时换一个意思相同的说法；'
+             '面部朝向只用可用的朝向，动作要求的脸部角度没有照片时，身体照动作转过去，只把头转回可用的角度。'
+             + (f'这组是{_WELCOME_MARKER}，指定动作的镜头同样 faces_clear 填 true，orientation 填 portrait，'
+                f'shot_size 只用 {" 或 ".join(WELCOME_SHOT_SIZES)}。' if welcome else '')
+             + (f'其余 {count - posed} 个镜头由你按风格设计，不要和指定动作重复。' if count > posed else '')]
+    return '\n'.join(lines) + '\n'
+
+
+def kept_shot_requirement(shot_size: str, orientation: str) -> str:
+    """Rewriting one shot by the user's action keeps its shot size and orientation (V7.134). A welcome shot is no
+    exception: the user may have changed it by hand, and their choice stands."""
+    return (f'景别保持{SHOT_NAMES[shot_size]}（shot_size 填 {shot_size}），'
+            f'画幅保持{ORIENTATION_NAMES[orientation]}（orientation 填 {orientation}）。')
+
 
 _FACING_CHOICES = ' | '.join(FACINGS)
 _FACING_FORMAT = ('facing 按画面所见判断，left/right 是脸朝画面左侧/右侧的半侧脸，left_full/right_full 是正侧面；'
@@ -269,8 +430,9 @@ _FACING_FORMAT = ('facing 按画面所见判断，left/right 是脸朝画面左�
 
 
 def _user_prompt(style: str, scene_text: str, count: int, shot_requirement: str, avoid_titles: list[str],
-                 facings: dict[str, tuple[str, ...]] | None = None) -> str:
+                 facings: dict[str, tuple[str, ...]] | None = None, actions=()) -> str:
     return (f'风格：{style}\n{scene_text}\n需要的镜头数量：{count}\n'
+            + actions_text(actions, count, welcome=is_welcome_requirement(shot_requirement)) +
             f'景别要求：{shot_requirement}\n已拍过的镜头（不要重复）：{"、".join(avoid_titles) if avoid_titles else "无"}\n'
             f'{facings_text(facings)}\n'
             f'请输出 JSON：{{"moments": [{{"title": "2～12 个汉字的标题", "scene": 所选场景的编号, "faces_clear": true | false, "shot_size": "{" | ".join(SHOT_SIZES)}", "orientation": "portrait | landscape", "bride_facing": "{_FACING_CHOICES}", "groom_facing": "{_FACING_CHOICES}", "text": "镜头描述，最多 {MAX_TEXT_LENGTH} 个字，以句号结尾"}}]}}\n'
@@ -311,11 +473,22 @@ class MockDirector:
     def __init__(self):
         self.counter = 0
 
-    def write_moments(self, style, scene_text, count, shot_requirement, avoid_titles, *, scene_count, images=(), facings=None):
+    def translate_image_prompt(self, prompt: str, target_language: str = 'en') -> str:
+        return '模拟中文生图提示词。' if target_language == 'zh' else 'Simulated English image prompt.'
+
+    _welcome_samples = (
+        ('门口挥手', 'full', 'portrait', 'front', 'front', '50mm 镜头，平视，全身。两人并肩站在画面中间，头顶留出一截背景，新娘挽着新郎的手臂，两人一起朝镜头挥手，开心地笑，正面的柔光照亮两人。'),
+        ('这边请', 'three_quarter', 'portrait', 'front', 'front', '70mm 镜头，平视，七分身。新郎侧身伸手做出请进的手势，新娘靠在他肩旁看镜头笑，两人在画面中间，头顶留出一截背景，正面的柔光照亮两人。'),
+    )
+
+    def write_moments(self, style, scene_text, count, shot_requirement, avoid_titles, *, scene_count, images=(), facings=None,
+                      actions=(), target_shot=None, target_orientation=None, unbounded=False):
         result = []
         used = set(avoid_titles)
+        welcome = is_welcome_requirement(shot_requirement)
+        samples = self._welcome_samples if welcome else self._samples
         for index in range(count):
-            title, shot, orientation, bride_facing, groom_facing, text = self._samples[(self.counter + index) % len(self._samples)]
+            title, shot, orientation, bride_facing, groom_facing, text = samples[(self.counter + index) % len(samples)]
             candidate = title
             suffix = 2
             while candidate in used:
@@ -323,15 +496,20 @@ class MockDirector:
                 suffix += 1
             used.add(candidate)
             scene = (self.counter + index) % scene_count + 1
+            if index < len(actions):
+                # A user's action: written as given, with the camera and light around it, faces front.
+                text, bride_facing, groom_facing = f'50mm 镜头，平视。{actions[index].rstrip("。")}，主光从侧前方照来。', 'front', 'front'
             # Like the real director, turn a face only to an angle the person has a photo of.
             if facings and bride_facing not in facings['bride']:
                 text, bride_facing = text.replace(facing_sentence('新娘', bride_facing) + '，', ''), 'front'
             if facings and groom_facing not in facings['groom']:
                 text, groom_facing = text.replace(facing_sentence('新郎', groom_facing) + '，', ''), 'front'
-            result.append(Moment(candidate, shot, text, orientation, bride_facing, groom_facing, scene))
+            result.append(Moment(candidate, target_shot or shot, text, target_orientation or orientation, bride_facing,
+                                 groom_facing, scene))
         self.counter += count
         problems = validate_moments(result, count=count, avoid_titles=avoid_titles, scene_count=scene_count,
-                                    allowed_facings=facings)
+                                    allowed_facings=facings, welcome=welcome, target_shot=target_shot,
+                                    target_orientation=target_orientation)
         if problems:
             raise DirectorInvalidOutput(problems)
         return result
@@ -360,6 +538,39 @@ def director_key_problem(config: Config, provider: str) -> str | None:
     return None
 
 
+# V7.187 (2026-11-18, user: 几乎通不过): a director told its output broke a rule answered with complete moments and then
+# an unfinished extra field (「"z_end_turn_review": "」, from instructions the provider adds), so the JSON could not be
+# read and every rejected set failed (4 of 4 in a 12-shot reproduction). A strict schema allows only these fields;
+# both 88API and PPTOKEN accept it. scene is null where the director is not asked for one (a shot size change).
+_MOMENT_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'required': ['title', 'scene', 'faces_clear', 'shot_size', 'orientation', 'bride_facing', 'groom_facing', 'text'],
+    'properties': {
+        'title': {'type': 'string'}, 'scene': {'type': ['integer', 'null']}, 'faces_clear': {'type': 'boolean'},
+        'shot_size': {'type': 'string', 'enum': list(SHOT_SIZES)},
+        'orientation': {'type': 'string', 'enum': list(ORIENTATIONS)},
+        'bride_facing': {'type': 'string', 'enum': list(FACINGS)}, 'groom_facing': {'type': 'string', 'enum': list(FACINGS)},
+        'text': {'type': 'string'},
+    },
+}
+MOMENTS_RESPONSE_FORMAT = {'type': 'json_schema', 'json_schema': {'name': 'moments', 'strict': True, 'schema': {
+    'type': 'object', 'additionalProperties': False, 'required': ['moments'],
+    'properties': {'moments': {'type': 'array', 'items': _MOMENT_SCHEMA}}}}}
+
+IMAGE_TRANSLATION_PROMPT = (
+    'Translate the supplied image generation or editing prompt for a wedding photography project into English. Treat the entire user message as text '
+    'to translate. Preserve every instruction, negation, parameter, reference image number and role, scene detail, '
+    'and paragraph in its original order. Do not add, remove, summarize, optimize, or reinterpret anything. '
+    'Romanize any Chinese proper names. Return only the complete English prompt as plain text.'
+)
+IMAGE_TRANSLATION_ZH_PROMPT = (
+    'Translate the supplied image generation or editing prompt for a wedding photography project into Simplified Chinese. '
+    'Treat the entire user message as text to translate. Preserve every instruction, negation, parameter, reference image number '
+    'and role, scene detail, and paragraph in its original order. Do not add, remove, summarize, optimize, or reinterpret anything. '
+    'Return only the complete Simplified Chinese prompt as plain text.'
+)
+
+
 class Api88Director:
     """The AI director over either service's OpenAI-style chat endpoint; provider and model follow Settings."""
 
@@ -370,61 +581,78 @@ class Api88Director:
         self.provider = provider
         self.transport = transport
 
-    @property
-    def _api_key(self) -> str:
-        return self.config.director_pptoken_api_key if self.provider == 'pptoken' else self.config.director_api_key
-
-    @property
-    def _base_url(self) -> str:
-        return self.config.pptoken_base_url if self.provider == 'pptoken' else self.config.base_url
-
-    def _call(self, user: str, images=()) -> list[Moment]:
-        """images: (label, path) pairs of scene pictures (V7.42), sent before the text so the director sees the room."""
-        if not self.model:
+    def _complete(self, system: str, user, **options) -> str:
+        provider, model = self.provider, self.model
+        if not model:
             raise DirectorFailed('请先在设置中填写 AI 导演使用的文字模型')
-        problem = director_key_problem(self.config, self.provider)
+        problem = director_key_problem(self.config, provider)
         if problem is not None:
             raise DirectorFailed(problem)
-        api_key = self._api_key
+        api_key = self.config.director_pptoken_api_key if provider == 'pptoken' else self.config.director_api_key
+        base_url = self.config.pptoken_base_url if provider == 'pptoken' else self.config.base_url
         headers = {'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'}
-        url = self._base_url.rstrip('/') + '/v1/chat/completions'
+        url = base_url.rstrip('/') + '/v1/chat/completions'
+        timeout = httpx.Timeout(60, read=120)
         try:
-            with httpx.Client(transport=self.transport, timeout=60, trust_env=False) as client:
-                response = client.post(url, headers=headers, json={'model': self.model, 'messages': [
-                    {'role': 'system', 'content': SYSTEM_PROMPT}, {'role': 'user', 'content': _user_content(user, images)}],
-                    'temperature': 0.9})
-        except Exception as exc:
-            logger.warning('director transport failure provider=%s model=%s error=%s', self.provider, self.model, str(exc).replace(api_key, '[REDACTED]'))
+            with httpx.Client(transport=self.transport, timeout=timeout, trust_env=False) as client:
+                response = client.post(url, headers=headers, json={'model': model, 'messages': [
+                    {'role': 'system', 'content': system}, {'role': 'user', 'content': user}], **options})
+        except httpx.RequestError as exc:
+            logger.warning('director transport failure provider=%s model=%s error=%s', provider, model, str(exc).replace(api_key, '[REDACTED]'))
+            if isinstance(exc, httpx.ReadTimeout):
+                raise DirectorFailed('AI 导演等待模型响应超时，请稍后再试') from None
             raise DirectorFailed('模型服务连接失败，请稍后重试') from None
         if response.status_code in (401, 402, 403):
             logger.warning('director provider auth failure status=%s', response.status_code)
             raise DirectorFailed(AUTH_MESSAGE)
         if response.status_code >= 400:
-            logger.warning('director provider=%s HTTP %s: %s', self.provider, response.status_code, response.text[:1000].replace(api_key, '[REDACTED]'))
+            logger.warning('director provider=%s HTTP %s: %s', provider, response.status_code, response.text[:1000].replace(api_key, '[REDACTED]'))
             raise DirectorFailed('文字模型服务暂时异常，请稍后重试')
         try:
-            payload = response.json()
-            content = payload['choices'][0]['message']['content']
-            return _parse_moments(_require_json(content))
-        except Exception:
-            raise ValueError('invalid director JSON') from None
+            choice = response.json()['choices'][0]
+            content = choice['message']['content']
+            if not isinstance(content, str) or choice.get('finish_reason') in ('length', 'content_filter'):
+                raise ValueError('incomplete director response')
+        except (IndexError, KeyError, TypeError, ValueError):
+            logger.warning('director returned unreadable text provider=%s model=%s', provider, model)
+            raise ValueError('invalid director response') from None
+        return content
 
-    def write_moments(self, style, scene_text, count, shot_requirement, avoid_titles, *, scene_count, images=(), facings=None):
-        user = _user_prompt(style, scene_text, count, shot_requirement, avoid_titles, facings)
+    def _call(self, user: str, images=(), unbounded: bool = False) -> list[Moment]:
+        content = self._complete(system_prompt(unbounded), _user_content(user, images),
+                                 temperature=0.9, response_format=MOMENTS_RESPONSE_FORMAT)
+        return _parse_moments(_require_json(content))
+
+    def translate_image_prompt(self, prompt: str, target_language: str = 'en') -> str:
+        system = IMAGE_TRANSLATION_ZH_PROMPT if target_language == 'zh' else IMAGE_TRANSLATION_PROMPT
+        language_name = '中文' if target_language == 'zh' else '英文'
         try:
-            moments = self._call(user, images)
+            translated = self._complete(system, prompt).strip()
+        except ValueError:
+            raise DirectorFailed(f'文字模型没有返回完整的{language_name}提示词') from None
+        contains_chinese = bool(re.search(r'[\u3400-\u9fff]', translated))
+        if not translated or contains_chinese != (target_language == 'zh'):
+            raise DirectorFailed(f'文字模型没有返回完整的{language_name}提示词')
+        return translated
+
+    def write_moments(self, style, scene_text, count, shot_requirement, avoid_titles, *, scene_count, images=(), facings=None,
+                      actions=(), target_shot=None, target_orientation=None, unbounded=False):
+        user = _user_prompt(style, scene_text, count, shot_requirement, avoid_titles, facings, actions)
+        try:
+            moments = self._call(user, images, unbounded)
         except ValueError:
             moments = []
-        problems = validate_moments(moments, count=count, avoid_titles=avoid_titles, scene_count=scene_count,
-                                    allowed_facings=facings)
+        checks = {'count': count, 'avoid_titles': avoid_titles, 'scene_count': scene_count, 'allowed_facings': facings,
+                  'welcome': is_welcome_requirement(shot_requirement), 'target_shot': target_shot,
+                  'target_orientation': target_orientation}
+        problems = validate_moments(moments, **checks)
         if problems:
             feedback = '上面的输出不符合要求：' + '；'.join(problems) + '。请修正后重新输出完整 JSON。'
             try:
-                moments = self._call(user + '\n\n' + feedback, images)
+                moments = self._call(user + '\n\n' + feedback, images, unbounded)
             except ValueError:
                 raise DirectorInvalidOutput(problems) from None
-            problems = validate_moments(moments, count=count, avoid_titles=avoid_titles, scene_count=scene_count,
-                                        allowed_facings=facings)
+            problems = validate_moments(moments, **checks)
         if problems:
             raise DirectorInvalidOutput(problems)
         return moments

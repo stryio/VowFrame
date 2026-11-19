@@ -5,8 +5,8 @@ import io
 import pytest
 from PIL import Image
 
-from app.photo_prep import (FACE_TOO_SMALL, NO_FACE, OUTPUT_LONG_SIDE, SEVERAL_PEOPLE, Face, FacePhotoPreparer,
-                            PhotoRejected, _head_and_shoulders)
+from app.photo_prep import (FACE_TOO_SMALL, NO_FACE, OUTPUT_LONG_SIDE, PAIR_FACE_TOO_SMALL, PAIR_MORE_PEOPLE, PAIR_NOT_TWO,
+                            PAIR_OVERLAP, SEVERAL_PEOPLE, Face, FacePhotoPreparer, PhotoRejected, _head_and_shoulders)
 from conftest import create_project
 
 
@@ -96,3 +96,51 @@ def test_upload_of_an_unusable_photo_is_refused_and_stores_nothing(app_factory):
         assert response.json()['detail'] == {'code': 'unusable_photo', 'message': NO_FACE}
         with app.state.db.connect() as conn:
             assert conn.execute('SELECT COUNT(*) FROM image_assets').fetchone()[0] == 0
+
+
+def test_a_couple_photo_is_split_left_and_right_without_the_other_face():
+    """V7.126: a 4000x3000 couple photo, faces 400 wide with their boxes 300 px apart. Each crop is head and shoulders
+    (3 face widths) but stops at the edge of the other face."""
+    image = Image.new('RGB', (4000, 3000), 'white')
+    image.paste((255, 0, 0), (2100, 0, 4000, 3000))  # the right half is red: tells the two crops apart
+    output = io.BytesIO()
+    image.save(output, 'PNG')
+    # The right face is listed first: the order of detection does not decide who is left.
+    prep, _ = preparer(Face(2200, 800, 400, 500), Face(1500, 900, 400, 500), long_side=4000)
+    left, right = (Image.open(io.BytesIO(item)) for item in prep.prepare_pair(output.getvalue()))
+    # Left person: centre 1700, from 1100 to the right face's edge at 2200; 0.7 / 1.3 face heights above / below.
+    assert left.size == (1100, 1500) and left.getpixel((10, 10))[1] > 240  # white, not red
+    # Right person: centre 2400, from the left face's edge at 1900 to 3000.
+    assert right.size == (1100, 1500) and right.getpixel((right.width - 10, 10))[1] < 15  # red
+
+
+@pytest.mark.parametrize('faces, message', [
+    ((Face(1300, 800, 400, 500),), PAIR_NOT_TWO),
+    ((Face(1000, 800, 400, 500), Face(2000, 800, 400, 500), Face(2800, 800, 300, 300)), PAIR_MORE_PEOPLE),
+    ((Face(1000, 800, 400, 500), Face(2000, 800, 100, 130)), PAIR_FACE_TOO_SMALL),
+    ((Face(1000, 800, 400, 500), Face(1200, 1000, 400, 500)), PAIR_OVERLAP),
+])
+def test_couple_photos_that_cannot_be_split_are_rejected_with_a_reason(faces, message):
+    prep, _ = preparer(*faces)
+    with pytest.raises(PhotoRejected) as raised:
+        prep.prepare_pair(photo())
+    assert raised.value.message == message
+
+
+def test_a_couple_photo_becomes_both_front_photos(app_factory):
+    with app_factory() as (client, app):
+        project = create_project(client, upload=False)
+        left, right = photo(600, 800), photo(500, 700)
+        app.state.photo_preparer = type('Fixed', (), {'prepare_pair': lambda self, content: (left, right)})()
+        response = client.post(f"/api/projects/{project['id']}/images/pair", files={'file': ('pair.jpg', photo(), 'image/jpeg')})
+        assert response.status_code == 200, response.text
+        a, b = response.json()['person_a']['asset_id'], response.json()['person_b']['asset_id']
+        assert client.get(f'/api/assets/{a}').content == left and client.get(f'/api/assets/{b}').content == right
+        with app.state.db.connect() as conn:
+            rows = [conn.execute('SELECT * FROM image_assets WHERE id=?', (asset_id,)).fetchone() for asset_id in (a, b)]
+            upload = conn.execute('SELECT * FROM image_assets WHERE id=?', (rows[0]['source_asset_id'],)).fetchone()
+        assert {row['asset_type'] for row in rows} == {'original'} and rows[0]['source_asset_id'] == rows[1]['source_asset_id']
+        assert upload['asset_type'] == 'upload'
+        app.state.photo_preparer = FacePhotoPreparer(lambda image: [])
+        response = client.post(f"/api/projects/{project['id']}/images/pair", files={'file': ('pair.jpg', photo(), 'image/jpeg')})
+        assert response.json()['detail'] == {'code': 'unusable_photo', 'message': PAIR_NOT_TWO}

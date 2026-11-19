@@ -255,3 +255,357 @@ def test_the_director_uses_the_styles_emotion_without_a_shared_smile_quota():
     standard = _shot_requirement(12)
     assert '标准照 3 张：两人一起看向镜头' in standard and '表情符合本风格的拍摄方向' in standard
     assert '不强制拥抱、奔跑或转圈' in standard and '以一个主场景为主' in standard
+
+
+def test_welcome_moments_must_be_portrait_full_or_three_quarter_with_clear_faces():
+    # V7.122: a welcome-board shot; the album rules stay as they were.
+    from app.director import welcome_shot_requirement
+    moment = Moment('门口挥手', 'half', '50mm 镜头，平视，半身。两人朝镜头挥手。', 'landscape', 'front', 'front', 1, False)
+    assert validate_moment(moment) == []
+    problems = validate_moment(moment, welcome=True)
+    assert any('shot_size' in item for item in problems)
+    assert any('portrait' in item for item in problems)
+    assert any('faces_clear' in item for item in problems)
+    good = Moment('门口挥手', 'full', '50mm 镜头，平视，全身。两人朝镜头挥手。', 'portrait', 'front', 'front', 1, True)
+    assert validate_moment(good, welcome=True) == []
+    assert '迎宾照' in welcome_shot_requirement(8) and '至少 6 张' in welcome_shot_requirement(8)
+
+
+def test_welcome_scene_text_replaces_the_shooting_direction_and_drops_area_plays():
+    from app.prompts import WELCOME_SHOOTING, STYLE_BY_ID
+    album = director_scene_text('chinese_celebration', single_variant=False, room='red_light')
+    welcome = director_scene_text('chinese_celebration', single_variant=False, room='red_light', welcome=True)
+    assert STYLE_BY_ID['chinese_celebration']['shooting'] in album
+    assert '拍摄方向（摄影团队已确定）：' + WELCOME_SHOOTING in welcome
+    assert STYLE_BY_ID['chinese_celebration']['shooting'] not in welcome
+    # Look and room are kept.
+    assert STYLE_BY_ID['chinese_celebration']['look'] in welcome
+    multi = director_scene_text('french_couture', single_variant=False, room='green_wall', welcome=True)
+    assert '可以做的互动' not in multi
+    assert '可以做的互动' in director_scene_text('french_couture', single_variant=False, room='green_wall')
+
+
+def test_welcome_draft_is_stored_and_its_rewrites_stay_welcome(app_factory):
+    with app_factory(concurrency=1) as (client, _app):
+        project = create_project(client)
+        preview = preview_batch(client, project['id'], style_ids=['chinese_celebration'])
+        wait_batch(client, preview['id'])
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        album = client.post(f"/api/projects/{project['id']}/moment-drafts", json={'preview_slot_id': slot['id'], 'count': 4})
+        assert album.status_code == 201, album.text
+        assert album.json()['purpose'] == 'album'
+        draft = client.post(f"/api/projects/{project['id']}/moment-drafts", json={
+            'preview_slot_id': slot['id'], 'count': 4, 'purpose': 'welcome'})
+        assert draft.status_code == 201, draft.text
+        assert draft.json()['purpose'] == 'welcome'
+        moments = draft.json()['moments']
+        assert all(m['shot_size'] in ('full', 'three_quarter') and m['orientation'] == 'portrait' for m in moments)
+        swapped = client.post(f"/api/moment-drafts/{draft.json()['id']}/moments/0/rewrite", json={})
+        assert swapped.status_code == 200, swapped.text
+        assert swapped.json()['purpose'] == 'welcome'
+        assert swapped.json()['moments'][0]['shot_size'] in ('full', 'three_quarter')
+        bad = client.post(f"/api/projects/{project['id']}/moment-drafts", json={
+            'preview_slot_id': slot['id'], 'count': 4, 'purpose': 'poster'})
+        assert bad.status_code == 422
+
+
+def test_director_is_told_the_near_hand_and_that_facing_is_not_gaze():
+    """V7.130 (user: 扶正头冠……为什么要用那么别扭的姿势): the groom on the right reached with his far (left) hand across
+    his chest while staring at the camera; the director now picks the hand nearer the partner and lets a front face
+    look at what the hands are doing."""
+    assert '用靠近对方的那只手，手臂不横穿自己的身体' in SYSTEM_PROMPT and '不用左手、右手指定' in SYSTEM_PROMPT
+    assert 'facing 只管头转过多少，不管眼睛看哪里' in SYSTEM_PROMPT
+    assert '不写一边给对方整理、一边直视镜头' in SYSTEM_PROMPT
+
+
+def test_front_only_couples_turn_the_body_and_say_where_the_eyes_go():
+    """V7.131 (user: 先做方向1和3): customers send one front photo, so clearly visible faces are all front; the director
+    turns the body instead (身侧脸正) and never writes 「正脸朝镜头」, which the image model draws as eye contact."""
+    assert '身侧脸正' in SYSTEM_PROMPT and '不要每张都是身体正对镜头' in SYSTEM_PROMPT
+    assert 'front 的人不写「正脸朝镜头」「脸朝前」这类话' in SYSTEM_PROMPT
+    assert '只有正面可用的人，靠身体侧转、低头、偏头和视线的去向让各张有变化' in SYSTEM_PROMPT
+    assert '两人一起看镜头的互动不超过一半' in _shot_requirement(4)
+    for text in ('新郎扶正头冠，正脸朝镜头、视线略向上。', '新娘靠进他怀里，两人仍正脸朝前。', '新娘他脸对着镜头笑。', '两人脸朝向镜头。'):
+        moment = Moment('扶正头冠', 'half', text, 'portrait')
+        problems = validate_moment(moment, check_facing_text=True)
+        assert any('生图模型会画成直视镜头' in problem for problem in problems), text
+        # A user editing a draft by hand is not checked.
+        assert validate_moment(moment) == []
+    for text in ('新娘身体侧向画面左侧，回头看向镜头笑。', '两人脸贴脸看镜头。', '新郎垂眼看着头纱边。'):
+        assert validate_moment(Moment('转身回眸', 'half', text, 'portrait'), check_facing_text=True) == [], text
+    turned = Moment('相视浅笑', 'half', '两人面对面站，新娘的脸朝画面右侧。', 'portrait', bride_facing='right')
+    assert validate_moment(turned, check_facing_text=True) == []
+
+
+def test_director_play_and_shooting_texts_do_not_teach_the_banned_wording():
+    from app.director import _FRONT_FACE_PHRASE
+    from app.reference_styles import REFERENCE_STYLES
+    from app.rooms import STYLE_ROOMS
+    plays = [area.play or '' for rooms in STYLE_ROOMS.values() for room in rooms for area in room.areas]
+    shooting = [style.get('shooting', '') for style in REFERENCE_STYLES]
+    assert not [text for text in plays + shooting if _FRONT_FACE_PHRASE.search(text)]
+
+
+def test_lens_gaze_style_lifts_the_both_looking_cap():
+    """V7.133 (user: … 都改，B): 韩系清新's references mostly look into the lens, so its sets drop the V7.131 cap."""
+    from app.director import LENS_GAZE
+    from app.prompts import STYLE_BY_ID
+    plain = _shot_requirement(8)
+    lens = _shot_requirement(8, lens_gaze=True)
+    assert '两人一起看镜头的互动不超过一半' in plain and LENS_GAZE not in plain
+    assert LENS_GAZE in lens and '不超过一半' not in lens
+    assert lens == plain.replace('视线跟着动作走，落在对方、手里的东西或画外，也可以一起看向镜头做出动作，但两人一起看镜头的互动不超过一半；', LENS_GAZE)
+    assert [sid for sid, style in STYLE_BY_ID.items() if style.get('lens_gaze')] == ['korean_fresh']
+
+
+def test_user_actions_reach_the_director_before_the_requirement():
+    """V7.134 (user: 我希望AI导演部分，我们可以自己定义动作姿势等部分 … A 和 B 一起做): the user's actions come as a numbered
+    block; the first shots follow them, and only the facing and forbidden-word rules still bind them."""
+    from app.director import actions_text
+    scene = director_scene_text('cinematic_light', single_variant=True)
+    actions = ['新郎公主抱新娘', '两人坐在台阶上，新娘靠在新郎肩上']
+    plain = _user_prompt('高级光影', scene, 8, _shot_requirement(6, posed=2), [])
+    posed = _user_prompt('高级光影', scene, 8, _shot_requirement(6, posed=2), [], actions=actions)
+    block = actions_text(actions, 8)
+    assert posed == plain.replace('需要的镜头数量：8\n', '需要的镜头数量：8\n' + block)
+    assert block.startswith('指定动作（摄影团队和新人亲自定的）：\n1. 新郎公主抱新娘\n2. 两人坐在台阶上，新娘靠在新郎肩上\n第 1～2 个镜头依次按上面的动作写')
+    assert '十指相扣少安排、挽手臂只写新娘挽着新郎' in block and '仍要遵守的只有两条：不写禁用词' in block
+    assert '其余 6 个镜头由你按风格设计' in block and '迎宾照' not in block
+    assert actions_text([], 8) == '' and _user_prompt('高级光影', scene, 8, '不限。', [], actions=()) == _user_prompt('高级光影', scene, 8, '不限。', [])
+    single = actions_text(['新郎单膝跪地递花'], 1)
+    assert '这个镜头按上面的动作写' in single and '其余' not in single
+    assert '第 1 个镜头按上面的动作写' in actions_text(['新郎单膝跪地递花'], 4)
+    assert '第 1～4 个镜头依次' in actions_text(['a', 'b', 'c', 'd'], 4) and '其余' not in actions_text(['a', 'b', 'c', 'd'], 4)
+
+
+def test_the_composition_covers_only_the_shots_left_to_the_director():
+    from app.director import actions_text, is_welcome_requirement, welcome_shot_requirement
+    free = _shot_requirement(6, posed=2)
+    assert free.startswith('整组和指定动作围绕同一个拍摄主题，以一个主场景为主；其余 6 张按下面的构成安排：标准照 2 张')
+    assert free.split('：', 1)[1] == _shot_requirement(6).split('：', 1)[1]
+    assert _shot_requirement(0, posed=8) == '全部按指定动作写，景别、机位和画幅按各个动作选，整组的景别有变化。'
+    assert _shot_requirement(1, posed=3) == _shot_requirement(1)
+    # A welcome set stays a welcome set whatever the user wrote, and the posed shots get the checked rules too.
+    assert welcome_shot_requirement(6, posed=2).startswith('其余 6 张都是迎宾照')
+    assert welcome_shot_requirement(8) == welcome_shot_requirement(8, posed=0) and welcome_shot_requirement(8).startswith('整组 8 张')
+    every = welcome_shot_requirement(0, posed=4)
+    assert is_welcome_requirement(every) and is_welcome_requirement(welcome_shot_requirement(6, posed=2))
+    assert 'faces_clear 填 true，orientation 填 portrait，shot_size 只用 full 或 three_quarter' in every
+    welcome_block = actions_text(['两人朝镜头挥手'], 8, welcome=True)
+    assert '这组是迎宾照，指定动作的镜头同样 faces_clear 填 true，orientation 填 portrait，shot_size 只用 full 或 three_quarter。' in welcome_block
+    scene = director_scene_text('cinematic_light', single_variant=True)
+    assert welcome_block in _user_prompt('高级光影', scene, 8, welcome_shot_requirement(7, posed=1), [], actions=['两人朝镜头挥手'])
+
+
+def test_mock_director_writes_the_users_actions_first_and_honours_targets():
+    director = MockDirector()
+    moments = director.write_moments('海边', 'scene', 4, _shot_requirement(2, posed=2), [], scene_count=2,
+                                     actions=['新郎公主抱新娘', '两人坐在台阶上。'])
+    assert '新郎公主抱新娘' in moments[0].text and '两人坐在台阶上，' in moments[1].text
+    assert all('新郎公主抱新娘' not in moment.text for moment in moments[2:])
+    kept = director.write_moments('海边', 'scene', 1, '景别保持半身。', [], scene_count=1, actions=['新郎单膝跪地递花'],
+                                  target_shot='half', target_orientation='landscape')
+    assert (kept[0].shot_size, kept[0].orientation) == ('half', 'landscape')
+
+
+def test_the_director_must_keep_the_target_shot_and_orientation():
+    moment = Moment('相视浅笑', 'full', '50mm 镜头，平视，全身。两人相视浅笑。', 'portrait', 'front', 'front', 1)
+    assert validate_moments([moment], target_shot='full', target_orientation='portrait') == []
+    assert validate_moments([moment], target_shot='half', target_orientation='landscape') == [
+        '第 1 个瞬间：shot_size 必须为 half', '第 1 个瞬间：orientation 必须为 landscape']
+
+
+def test_the_real_director_sends_the_actions_and_rewrites_a_wrong_shot_size(tmp_path):
+    import json
+
+    import httpx
+    from app.config import Config
+    from app.director import Api88Director, kept_shot_requirement
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)['messages'][1]['content'])
+        shot = 'full' if len(sent) == 1 else 'half'
+        moment = {'title': '单膝递花', 'scene': 1, 'faces_clear': True, 'shot_size': shot, 'orientation': 'portrait',
+                  'bride_facing': 'front', 'groom_facing': 'front', 'text': '85mm 镜头，平视。新郎单膝跪地把花递给新娘，两人笑着对视。'}
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps({'moments': [moment]}, ensure_ascii=False)}}]})
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_api_key='director')
+    director = Api88Director(config, model='m', transport=httpx.MockTransport(handler))
+    moments = director.write_moments('韩系清新', 'scene', 1, kept_shot_requirement('half', 'portrait'), [], scene_count=1,
+                                     actions=['新郎单膝跪地递花'], target_shot='half', target_orientation='portrait')
+    assert moments[0].shot_size == 'half' and len(sent) == 2
+    assert '1. 新郎单膝跪地递花\n这个镜头按上面的动作写' in sent[0]
+    assert '景别要求：景别保持半身（shot_size 填 half），画幅保持竖版（orientation 填 portrait）。' in sent[0]
+    assert 'shot_size 必须为 half' in sent[1]
+
+
+def test_director_waits_longer_for_model_output_and_reports_read_timeout(tmp_path, caplog):
+    import httpx
+    import pytest
+
+    from app.config import Config
+    from app.director import Api88Director, DirectorFailed
+
+    key = 'private-director-key'
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        raise httpx.ReadTimeout(f'read timed out: {key}', request=request)
+
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_pptoken_api_key=key)
+    director = Api88Director(config, model='director-test', provider='pptoken', transport=httpx.MockTransport(handler))
+
+    with pytest.raises(DirectorFailed) as failure:
+        director.write_moments('韩系清新', 'scene', 4, _shot_requirement(4), [], scene_count=1)
+
+    assert failure.value.reason == 'AI 导演等待模型响应超时，请稍后再试'
+    assert len(requests) == 1
+    assert requests[0].extensions['timeout'] == {'connect': 60, 'read': 120, 'write': 60, 'pool': 60}
+    assert '[REDACTED]' in caplog.text and key not in caplog.text
+
+
+def _draft_project(client, style_id='seaside_sunset'):
+    project = create_project(client)
+    preview = preview_batch(client, project['id'], style_ids=[style_id])
+    wait_batch(client, preview['id'])
+    return project, client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+
+
+def test_a_draft_follows_the_users_actions_and_checks_them(app_factory):
+    with app_factory(concurrency=1) as (client, _app):
+        project, slot = _draft_project(client)
+        url = f"/api/projects/{project['id']}/moment-drafts"
+        draft = client.post(url, json={'preview_slot_id': slot['id'], 'count': 4,
+                                       'actions': ['  新郎公主抱新娘 ', '两人坐在台阶上，\n新娘靠在新郎肩上']})
+        assert draft.status_code == 201, draft.text
+        moments = draft.json()['moments']
+        assert [m['requested_action'] for m in moments] == ['新郎公主抱新娘', '两人坐在台阶上， 新娘靠在新郎肩上', None, None]
+        assert '新郎公主抱新娘' in moments[0]['text']
+        too_many = client.post(url, json={'preview_slot_id': slot['id'], 'count': 4, 'actions': ['a动作'] * 5})
+        assert too_many.status_code == 422 and too_many.json()['detail']['code'] == 'too_many_actions'
+        too_long = client.post(url, json={'preview_slot_id': slot['id'], 'count': 4, 'actions': ['抱' * 81]})
+        assert too_long.status_code == 422 and '第 1 个动作超过 80 个字' in too_long.json()['detail']['message']
+        empty = client.post(url, json={'preview_slot_id': slot['id'], 'count': 4, 'actions': ['新郎公主抱新娘', ' ']})
+        assert empty.status_code == 422 and empty.json()['detail']['code'] == 'invalid_action'
+        # A set the user wrote all of is still a welcome set when asked for one.
+        welcome = client.post(url, json={'preview_slot_id': slot['id'], 'count': 4, 'purpose': 'welcome',
+                                         'actions': ['两人朝镜头挥手', '新娘挽着新郎的手臂', '两人比心', '新郎侧身做出请的手势']})
+        assert welcome.status_code == 201, welcome.text
+        assert all(m['shot_size'] in ('full', 'three_quarter') and m['orientation'] == 'portrait' and m['requested_action']
+                   for m in welcome.json()['moments'])
+
+
+def test_one_shot_is_rewritten_from_the_users_action_at_its_shot_size_and_orientation(app_factory):
+    with app_factory(concurrency=1) as (client, _app):
+        project, slot = _draft_project(client)
+        draft = client.post(f"/api/projects/{project['id']}/moment-drafts", json={'preview_slot_id': slot['id'], 'count': 4}).json()
+        before = draft['moments'][1]
+        url = f"/api/moment-drafts/{draft['id']}/moments/1/rewrite"
+        rewritten = client.post(url, json={'action': '新郎单膝跪地把花递给新娘'})
+        assert rewritten.status_code == 200, rewritten.text
+        after = rewritten.json()['moments'][1]
+        assert after['requested_action'] == '新郎单膝跪地把花递给新娘' and '新郎单膝跪地把花递给新娘' in after['text']
+        assert (after['shot_size'], after['orientation']) == (before['shot_size'], before['orientation'])
+        assert after['title'] != before['title']
+        # Another shot size keeps the user's action; 「换一个」 is the director's own shot again.
+        target = next(size for size in SHOT_SIZES if size != after['shot_size'])
+        resized = client.post(url, json={'shot_size': target}).json()['moments'][1]
+        assert resized['shot_size'] == target and resized['requested_action'] == '新郎单膝跪地把花递给新娘'
+        assert client.post(url, json={}).json()['moments'][1]['requested_action'] is None
+        both = client.post(url, json={'shot_size': 'half', 'action': '新郎单膝跪地把花递给新娘'})
+        assert both.status_code == 422 and both.json()['detail']['code'] == 'invalid_rewrite'
+        assert client.post(url, json={'action': '  '}).status_code == 422
+
+
+def test_the_actions_block_matches_docs_section_7_8():
+    from app.director import actions_text
+    doc = (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+    section = doc.split('### 7.8 指定动作（V7.134）', 1)[1]
+    blocks = re.findall(r'```text\n(.*?)\n```', section, re.S)
+    assert blocks[0] == actions_text(['新郎公主抱新娘', '两人坐在台阶上，新娘靠在新郎肩上'], 8).rstrip('\n')
+    assert blocks[1] == _shot_requirement(6, posed=2).split('：标准照', 1)[0].replace('6 张', '{M} 张') + '：'
+    assert blocks[2] == _shot_requirement(0, posed=8)
+
+
+def test_an_unbounded_style_gets_the_director_without_the_shared_limits():
+    """V7.164 (user: 我们ai导演生成的会不会太保守了？… 你就到这个风格就不要显示这段通用限制不就行了): 街拍's director has no
+    limit on camera angles, props, laughs, foregrounds or one main scene; the rules for faces, hands and clothes stay."""
+    from app.director import system_prompt
+    from app.prompts import STYLE_BY_ID
+    assert system_prompt() == SYSTEM_PROMPT
+    loose = system_prompt(True)
+    for gone in ('极端机位', '夸张特技', '开怀大笑', '不统一安排露齿笑', '以一个主场景为主'):
+        assert gone in SYSTEM_PROMPT and gone not in loose
+    for kept in ('不描述任何五官的固有形态', '避免多人；', '挽手臂只能是新娘挽着新郎', '不描写服装的款式和颜色', '只输出 JSON'):
+        assert kept in loose
+    assert '以一个主场景为主' in _shot_requirement(8) and '明显的高处俯拍最多 1 张' in _shot_requirement(8)
+    loose_shots = _shot_requirement(8, unbounded=True)
+    assert '以一个主场景为主' not in loose_shots and '俯拍' not in loose_shots and '前景最多' not in loose_shots
+    assert STYLE_BY_ID['city_story'].get('director_unbounded') is True
+    assert not any(style.get('director_unbounded') for style_id, style in STYLE_BY_ID.items() if style_id != 'city_story')
+
+
+def test_front_faces_is_an_option_of_the_set(app_factory):
+    """V7.187 (user: 恢复之前的提示词，只是设计的时候加一个选项，强制正脸): the V7.131 gaze rule stays the default; a set
+    marked 强制正脸 asks every clearly visible face to look into the lens and may use front facings only, also when the
+    director rewrites one of its shots."""
+    from app.director import FRONT_FACES_GAZE, FRONT_FACES_SHOT, LENS_GAZE
+    cap = '视线跟着动作走，落在对方、手里的东西或画外，也可以一起看向镜头做出动作，但两人一起看镜头的互动不超过一半；'
+    plain = _shot_requirement(8)
+    assert cap in plain
+    assert _shot_requirement(8, front_faces=True) == plain.replace(cap, FRONT_FACES_GAZE)
+    assert FRONT_FACES_GAZE in _shot_requirement(8, front_faces=True, lens_gaze=True) and LENS_GAZE not in _shot_requirement(8, front_faces=True, lens_gaze=True)
+    assert _shot_requirement(1, front_faces=True).endswith(FRONT_FACES_SHOT) and FRONT_FACES_SHOT not in _shot_requirement(1)
+    with app_factory(concurrency=1) as (client, app):
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=['seaside_sunset'])['id'])
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        previous, seen = app.state.director, []
+
+        class Recording:
+            def write_moments(self, style, scene, count, shot_requirement, avoid, **kwargs):
+                seen.append((shot_requirement, kwargs.get('facings')))
+                return previous.write_moments(style, scene, count, shot_requirement, avoid, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(previous, name)
+
+        app.state.director = Recording()
+        plain_draft = client.post(f"/api/projects/{project['id']}/moment-drafts", json={'preview_slot_id': slot['id'], 'count': 4})
+        assert plain_draft.json()['front_faces'] is False and FRONT_FACES_GAZE not in seen[-1][0]
+        forced = client.post(f"/api/projects/{project['id']}/moment-drafts",
+                             json={'preview_slot_id': slot['id'], 'count': 4, 'front_faces': True})
+        assert forced.status_code == 201, forced.text
+        assert forced.json()['front_faces'] is True
+        assert FRONT_FACES_GAZE in seen[-1][0] and seen[-1][1] == {'bride': ('front',), 'groom': ('front',)}
+        assert client.post(f"/api/moment-drafts/{forced.json()['id']}/moments/0/rewrite", json={}).status_code == 200
+        assert seen[-1][0].endswith(FRONT_FACES_SHOT) and seen[-1][1] == {'bride': ('front',), 'groom': ('front',)}
+        assert client.get(f"/api/moment-drafts/{forced.json()['id']}").json()['front_faces'] is True
+
+
+def test_other_writes_go_on_while_the_director_writes(app_factory):
+    """A large set keeps the director busy for minutes; the draft request used to hold a write lock all that time, so
+    task dispatch and the user's other clicks failed with 'database is locked' (2026-11-18, 服务处理失败)."""
+    with app_factory(concurrency=1) as (client, app):
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=['seaside_sunset'])['id'])
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        previous, written = app.state.director, []
+
+        class WritesMeanwhile:
+            def write_moments(self, *args, **kwargs):
+                with app.state.db.connect(write=True) as conn:
+                    conn.execute("UPDATE projects SET updated_at=? WHERE id=?", ('2026-11-18T00:00:00+00:00', project['id']))
+                written.append(True)
+                return previous.write_moments(*args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(previous, name)
+
+        app.state.director = WritesMeanwhile()
+        draft = client.post(f"/api/projects/{project['id']}/moment-drafts", json={'preview_slot_id': slot['id'], 'count': 4})
+        assert draft.status_code == 201, draft.text
+        rewritten = client.post(f"/api/moment-drafts/{draft.json()['id']}/moments/0/rewrite", json={})
+        assert rewritten.status_code == 200, rewritten.text
+        assert written == [True, True]

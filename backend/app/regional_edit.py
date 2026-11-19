@@ -21,11 +21,13 @@ MARKUP_MODELS = frozenset({
     'gpt-image-2.5', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst',
     'gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst',
 })
-# 2026-11-11: models that take only the 'crop' edit. It sends two plain pictures, so any model that takes several
-# references can do it; 'markup' and 'mask' are OpenAI edit fields, and 'reference' redraws the whole picture.
+# 2026-11-11: models without the OpenAI edit fields ('markup', 'mask'); they take plain pictures only.
 # 2026-11-13: Seedream 5.5 on 火山方舟 too (app/ark.py takes several references; the 1:1 1K crop is within its size range).
-CROP_ONLY_MODELS = frozenset({'gemini-nano-banana-2.1', 'doubao-seedream-5-5-261028'})
-REGIONAL_EDIT_MODELS = MARKUP_MODELS | CROP_ONLY_MODELS
+# V7.120 (2026-11-15, user: 我就要整张图标记编辑 … 我选择哪个，哪个就实行 … 甚至不需要标记，直接发文字也行啊): they also
+# do 'reference' (the marked copy is drawn here and sent as a second plain picture) and 'text' (no mark at all); both
+# send the whole picture and the whole edited picture becomes the new version.
+NO_MARKUP_MODELS = frozenset({'gemini-nano-banana-2.1', 'doubao-seedream-5-5-261028'})
+REGIONAL_EDIT_MODELS = MARKUP_MODELS | NO_MARKUP_MODELS
 # Verified 2026-11-08: this relay rejects the multipart markup field before generation.
 UNSUPPORTED_MARKUP_PROVIDERS = frozenset({'pptoken'})
 
@@ -69,8 +71,12 @@ def validate_annotation(content: bytes, size: tuple[int, int], kind: AnnotationK
         raise ValueError('无法读取标记图，请重新绘制后重试') from exc
 
 
-def regional_edit_prompt(instruction: str, kind: AnnotationKind) -> str:
-    if kind == 'reference':
+def regional_edit_prompt(instruction: str, kind: AnnotationKind | Literal['text']) -> str:
+    """A whole-picture edit. V7.120: the mark says where, not how far; the size and proportions follow the whole picture,
+    so a hand drawn too small for the body can be made bigger. 'text' has no mark at all."""
+    if kind == 'text':
+        location = ''
+    elif kind == 'reference':
         location = ('第二张图是第一张图的带标记参考副本，红色圈线标出了需要修改的对象。'
                     '第二张图只用于定位；请在干净的第一张原图上完成修改，输出中不要保留或重画任何红色标记。')
     else:
@@ -80,8 +86,8 @@ def regional_edit_prompt(instruction: str, kind: AnnotationKind) -> str:
     return '\n\n'.join((
         '第一张图是需要编辑的原照片。' + location,
         '用户要求：' + instruction,
-        '只完成标记区域内要求的修改；保持其他区域、人物身份、表情、妆发、服饰、构图和光线。'
-        '自然衔接编辑区域的边缘，不添加文字、水印或拼图。',
+        '完成用户要求的修改，修改后的大小、比例和姿态参照整张照片里的人物；没有要求修改的地方保持原样，'
+        '人物身份、表情、妆发、服饰、构图和光线不变。自然衔接修改处的边缘，不添加文字、水印或拼图。',
     ))
 
 

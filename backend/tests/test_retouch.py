@@ -141,7 +141,7 @@ def test_candidates_retry_hair_and_side_looks_keep_the_recorded_settings(app_fac
         look_id = make_bride_looks(client, project_id, ['low_bun'])[0]
         look = next(row for row in project_state(client, project_id)['looks'] if row['id'] == look_id)
         assert look['makeup_level'] == 'natural' and look['retouch_settings'] == original
-        assert '不再上妆、不再提白' in stylist.calls[-1][1]
+        assert 'do not add makeup, brighten the skin' in stylist.calls[-1][1]
         # Both half-side and profile edits must use the selected look's settings, not current defaults.
         for angle in ('left', 'right_full'):
             assert client.post(f'/api/projects/{project_id}/images', data={'person': 'a', 'angle': angle},

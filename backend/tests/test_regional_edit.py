@@ -41,7 +41,8 @@ class RegionalGenerator(ScriptedGenerator):
         self.block = False
         self.started, self.release = threading.Event(), threading.Event()
 
-    def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None, edit=None):
+    def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None, edit=None,
+                       quality=None):
         if edit is not None:
             self.edits.append((edit, edit.annotation.read_bytes()))
             if self.block:
@@ -84,7 +85,7 @@ def test_an_edit_uses_one_immutable_source_and_keeps_a_restorable_version(app_fa
         assert task['regenerate_mode'] == 'regional_edit' and task['prompt'].startswith('修正圈内')
         assert task['source_version_id'] == slot['current_version']['id']
         assert len(generator.edits) == 1 and generator.edits[0][0].kind == kind
-        assert len(generator.calls[-1][0]) == 1 and '只完成标记区域内' in generator.calls[-1][1]
+        assert len(generator.calls[-1][0]) == 1 and '参照整张照片里的人物' in generator.calls[-1][1]
         assert generator.providers[-1] == '88api'
         with app.state.db.connect() as conn:
             snapshot = json.loads(conn.execute('SELECT model_config_snapshot FROM generation_tasks WHERE id=?', (task['id'],)).fetchone()[0])
@@ -98,6 +99,33 @@ def test_an_edit_uses_one_immutable_source_and_keeps_a_restorable_version(app_fa
         assert detail['look_ids'] == slot['look_ids']
         restored = client.post(f"/api/slots/{slot['id']}/restore", json={'version_id': slot['current_version']['id']})
         assert restored.status_code == 200 and restored.json()['current_version']['id'] == slot['current_version']['id']
+
+
+def test_a_face_swapped_picture_can_be_edited_and_washed(app_factory):
+    """2026-11-17 (user: 原图的生成参考记录无效，暂时无法重试): a face swap keeps null for each side photo nobody uploaded;
+    edits after it record only the two fronts and must not refuse those nulls."""
+    from test_face_swap import ScriptedFaceSwapper
+    with app_factory(generator=RegionalGenerator(), face_swapper=ScriptedFaceSwapper(), concurrency=1) as (client, app):
+        project, slot = ready(client, app)
+        swap = client.post(f"/api/slots/{slot['id']}/face-swap", json={'client_request_id': 'swap'})
+        assert swap.status_code == 201, swap.text
+        wait_batch(client, swap.json()['id'])
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        with app.state.db.connect() as conn:
+            references = conn.execute('SELECT t.reference_image_ids FROM photo_versions v JOIN generation_tasks t '
+                                      'ON t.id=v.generation_task_id WHERE v.id=?', (slot['current_version']['id'],)).fetchone()[0]
+        assert None in json.loads(references)
+        edit = submit(client, slot, request_id='after-swap')
+        assert edit.status_code == 201, edit.text
+        task = client.get('/api/tasks', params={'batch_id': wait_batch(client, edit.json()['id'])['id']}).json()[0]
+        with app.state.db.connect() as conn:
+            recorded = json.loads(conn.execute('SELECT reference_image_ids FROM generation_tasks WHERE id=?', (task['id'],)).fetchone()[0])
+        assert len(recorded) == 2 and None not in recorded
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        swap = client.post(f"/api/slots/{slot['id']}/face-swap", json={'client_request_id': 'swap-again'})
+        wait_batch(client, swap.json()['id'])
+        wash = client.post(f"/api/slots/{slot['id']}/wash", json={'client_request_id': 'wash-after-swap'})
+        assert wash.status_code == 201, wash.text
 
 
 def test_repeated_submission_is_idempotent_even_after_the_current_version_changes(app_factory):
@@ -371,7 +399,8 @@ class CropGenerator(RegionalGenerator):
         super().__init__()
         self.inputs = []
 
-    def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None, edit=None):
+    def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None, edit=None,
+                       quality=None):
         if edit is None and len(images) == 2 and aspect_ratio == '1:1':
             self.inputs.append(([Image.open(path).copy() for path in images], resolution, prompt))
             super().generate_image(images, prompt, model, aspect_ratio, resolution, provider)
@@ -420,9 +449,9 @@ def test_crop_box_is_a_square_around_the_mark_kept_inside_the_picture():
     assert crop_box((0, 0, 1536, 2048), (1536, 2048)) == (0, 256, 1536, 1792)       # never larger than the picture
 
 
-def test_nano_banana_21_is_offered_for_the_crop_edit_only(app_factory):
-    """2026-11-11: the crop edit sends two plain pictures, which Nano Banana 2.1 takes; the other methods need
-    OpenAI edit fields or redraw the whole picture, so they stay with GPT Image."""
+def test_nano_banana_21_is_offered_every_edit_without_openai_fields(app_factory):
+    """2026-11-11: the crop edit sends two plain pictures, which Nano Banana 2.1 takes. V7.120: so do the whole-picture
+    mark and the text-only edit; native markup and mask need OpenAI edit fields and stay with GPT Image."""
     generator = CropGenerator()
     with app_factory(generator=generator, concurrency=1) as (client, app):
         _, slot = ready(client, app)
@@ -431,16 +460,17 @@ def test_nano_banana_21_is_offered_for_the_crop_edit_only(app_factory):
         assert 'gemini-3-pro-image' not in [model['id'] for model in options['models']]
         by_id = {method['id']: method['models'] for method in options['methods']}
         assert 'gemini-nano-banana-2.1' in by_id['crop'] and 'gpt-image-2.6-flare' in by_id['crop']
-        for kind in ('reference', 'markup', 'mask'):
+        for kind in ('reference', 'text'):
+            assert 'gemini-nano-banana-2.1' in by_id[kind] and 'gpt-image-2.6-flare' in by_id[kind]
+        for kind in ('markup', 'mask'):
             assert 'gemini-nano-banana-2.1' not in by_id[kind] and 'gpt-image-2.6-flare' in by_id[kind]
         # PPTOKEN does not offer it.
         pptoken = client.get('/api/regional-edit/options?provider=pptoken').json()
         assert 'gemini-nano-banana-2.1' not in [model['id'] for model in pptoken['models']]
 
         sent = len(generator.calls)
-        for overrides in ({'method': 'reference'}, {'method': 'native'}):
-            rejected = submit(client, slot, request_id='g-' + overrides['method'], model='gemini-nano-banana-2.1', **overrides)
-            assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'method_unsupported'
+        rejected = submit(client, slot, request_id='g-native', model='gemini-nano-banana-2.1', method='native')
+        assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'method_unsupported'
         assert len(generator.calls) == sent
 
         response = client.post(f"/api/slots/{slot['id']}/regional-edit", data={
@@ -454,20 +484,22 @@ def test_nano_banana_21_is_offered_for_the_crop_edit_only(app_factory):
         assert generator.models[-1] == 'gemini-nano-banana-2.1' and generator.providers[-1] == '88api'
 
 
-def test_seedream_on_ark_is_offered_for_the_crop_edit_only(app_factory):
-    """2026-11-13: the crop edit is two plain pictures, which Ark's Seedream 5.5 takes; the whole-picture methods
-    need OpenAI edit fields, so they are refused before anything is sent."""
+def test_seedream_on_ark_does_the_crop_the_whole_picture_mark_and_the_text_edit(app_factory):
+    """2026-11-13: the crop edit is two plain pictures, which Ark's Seedream 5.5 takes. V7.120 (user: 我就要整张图标记编辑
+    … 我选择哪个，哪个就实行 … 甚至不需要标记，直接发文字也行啊): the whole-picture mark sends the clean picture and a copy
+    with the red mark, the text edit the picture alone; both come back whole. Native markup and mask are refused."""
     generator = CropGenerator()
     seedream = 'doubao-seedream-5-5-261028'
     with app_factory(generator=generator, concurrency=1) as (client, app):
-        _, slot = ready(client, app)
+        project, slot = ready(client, app)
         options = client.get('/api/regional-edit/options?provider=ark').json()
         assert [model['id'] for model in options['models']] == [seedream]
         by_id = {method['id']: method['models'] for method in options['methods']}
-        assert by_id['crop'] == [seedream] and all(by_id[kind] == [] for kind in ('reference', 'markup', 'mask'))
+        assert all(by_id[kind] == [seedream] for kind in ('crop', 'reference', 'text'))
+        assert all(by_id[kind] == [] for kind in ('markup', 'mask'))
 
         sent = len(generator.calls)
-        rejected = submit(client, slot, request_id='ark-reference', model=seedream, provider='ark', method='reference')
+        rejected = submit(client, slot, request_id='ark-native', model=seedream, provider='ark', method='native')
         assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'method_unsupported'
         assert len(generator.calls) == sent
 
@@ -480,3 +512,36 @@ def test_seedream_on_ark_is_offered_for_the_crop_edit_only(app_factory):
         (clean, marked), resolution, _ = generator.inputs[0]
         assert clean.size == marked.size == (1024, 1024) and resolution == '1K'
         assert generator.models[-1] == seedream and generator.providers[-1] == 'ark'
+
+        slot = next(item for item in client.get(f"/api/projects/{project['id']}").json()['previews'] if item['id'] == slot['id'])
+        response = submit(client, slot, request_id='ark-reference', model=seedream, provider='ark', method='reference')
+        assert response.status_code == 201, response.text
+        assert wait_batch(client, response.json()['id'])['status'] == 'completed'
+        images, prompt = generator.calls[-1][0], generator.calls[-1][1]
+        assert len(images) == 2 and not generator.edits
+        assert '第二张图是第一张图的带标记参考副本' in prompt and '参照整张照片里的人物' in prompt
+        assert generator.models[-1] == seedream and generator.providers[-1] == 'ark'
+
+        slot = next(item for item in client.get(f"/api/projects/{project['id']}").json()['previews'] if item['id'] == slot['id'])
+        response = client.post(f"/api/slots/{slot['id']}/regional-edit", data={
+            'client_request_id': 'ark-text', 'source_version_id': slot['current_version']['id'],
+            'prompt': '新娘的右手相对身体太小，按她的体型放大到正常比例', 'model': seedream, 'provider': 'ark', 'method': 'text',
+        })
+        assert response.status_code == 201, response.text
+        batch = wait_batch(client, response.json()['id'])
+        assert batch['status'] == 'completed'
+        images, prompt = generator.calls[-1][0], generator.calls[-1][1]
+        assert len(images) == 1 and not generator.edits
+        assert prompt.startswith('第一张图是需要编辑的原照片。\n\n用户要求：新娘的右手相对身体太小')
+        task = client.get('/api/tasks', params={'batch_id': batch['id']}).json()[0]
+        with app.state.db.connect() as conn:
+            snapshot = json.loads(conn.execute('SELECT model_config_snapshot FROM generation_tasks WHERE id=?',
+                                               (task['id'],)).fetchone()[0])
+        assert snapshot['annotation_kind'] == 'text' and snapshot['annotation_asset_id'] is None
+
+        # A text edit carries no mark.
+        with_mark = client.post(f"/api/slots/{slot['id']}/regional-edit", data={
+            'client_request_id': 'ark-text-mark', 'source_version_id': slot['current_version']['id'], 'prompt': '修正手指',
+            'model': seedream, 'provider': 'ark', 'method': 'text',
+        }, files={'markup': ('m.png', annotation(), 'image/png')})
+        assert with_mark.status_code == 422 and with_mark.json()['detail']['code'] == 'invalid_annotation'

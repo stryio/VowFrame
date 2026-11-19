@@ -29,18 +29,23 @@ PROVIDERS = {'image_provider': '88api', 'image_providers': [
     {'id': 'pptoken', 'name': 'PPTOKEN', 'available': True, 'reason': None},
     {'id': 'ark', 'name': '火山方舟', 'available': True, 'reason': None}], 'director_provider': '88api', 'director_providers': [
     {'id': '88api', 'name': '88API', 'available': True, 'reason': None},
-    {'id': 'pptoken', 'name': 'PPTOKEN', 'available': True, 'reason': None}], 'style_art_mode': 'off',
-    **{f'{kind}_{field}': None for kind in ('face', 'regional', 'makeup', 'look', 'style_art') for field in ('model', 'provider')}}
+    {'id': 'pptoken', 'name': 'PPTOKEN', 'available': True, 'reason': None}], 'style_art_mode': 'off', 'proof_dir': None, 'proof_watermark': None,
+    'gpt_quality': 'xhigh',
+    **{f'{kind}_{field}': None for kind in ('face', 'regional', 'makeup', 'look', 'style_art', 'style_art_combine', 'preview', 'photo')
+       for field in ('model', 'provider')}}
 
 
 def test_settings_patch_validation_and_persistence_across_restart(app_factory, tmp_path):
     data_dir = tmp_path / 'persistent-data'
+    defaults = {'default_model': 'gpt-image-2', 'batch_reference_mode': 'prompt_only', 'director_model': None,
+                'portrait_ratio': '3:4', 'auto_face_fix': 'off', 'auto_face_fix_bride': 'off', 'auto_face_fix_groom': 'off',
+                'face_fix_model': None, 'wash_model': None, 'face_fix_provider': None, 'wash_provider': None,
+                'photo_prompt_language': 'zh', 'style_art_prompt_language': 'zh', 'styling_prompt_language': 'en', **PROVIDERS}
+    changes = {'default_model': 'gpt-image-2.5-flare', 'batch_reference_mode': 'with_preview', 'portrait_ratio': '9:16',
+               'photo_prompt_language': 'en', 'styling_prompt_language': 'zh'}
     with app_factory(data_dir=data_dir) as (client, _):
-        assert client.get('/api/settings').json() == {'default_model': 'gpt-image-2', 'batch_reference_mode': 'prompt_only', 'director_model': None, 'portrait_ratio': '3:4', 'auto_face_fix': 'off', 'auto_face_fix_bride': 'off', 'auto_face_fix_groom': 'off', 'face_fix_model': None, 'wash_model': None, 'face_fix_provider': None, 'wash_provider': None, **PROVIDERS}
-        assert client.patch('/api/settings', json={'default_model': 'gpt-image-2.5-flare', 'batch_reference_mode': 'with_preview', 'portrait_ratio': '9:16'}).json() == {
-            'default_model': 'gpt-image-2.5-flare', 'batch_reference_mode': 'with_preview', 'director_model': None, 'portrait_ratio': '9:16',
-            'auto_face_fix': 'off', 'auto_face_fix_bride': 'off', 'auto_face_fix_groom': 'off', 'face_fix_model': None, 'wash_model': None, 'face_fix_provider': None, 'wash_provider': None, **PROVIDERS,
-        }
+        assert client.get('/api/settings').json() == defaults
+        assert client.patch('/api/settings', json=changes).json() == {**defaults, **changes}
         invalid = client.patch('/api/settings', json={'default_model': 'unknown-model'})
         assert invalid.status_code == 422
         assert invalid.json()['detail'] == {'code': 'invalid_model', 'message': '请选择有效的生成模型'}
@@ -48,9 +53,14 @@ def test_settings_patch_validation_and_persistence_across_restart(app_factory, t
         assert landscape.status_code == 422
         assert landscape.json()['detail']['code'] == 'invalid_portrait_ratio'
 
-    with app_factory(data_dir=data_dir) as (client, _):
-        assert client.get('/api/settings').json() == {'default_model': 'gpt-image-2.5-flare', 'batch_reference_mode': 'with_preview', 'director_model': None, 'portrait_ratio': '9:16', 'auto_face_fix': 'off', 'auto_face_fix_bride': 'off', 'auto_face_fix_groom': 'off', 'face_fix_model': None, 'wash_model': None, 'face_fix_provider': None, 'wash_provider': None, **PROVIDERS}
+    with app_factory(data_dir=data_dir) as (client, app):
+        assert client.get('/api/settings').json() == {**defaults, **changes}
         assert client.get('/api/health').json()['model'] == 'gpt-image-2.5-flare'
+        with app.state.db.connect(write=True) as conn:
+            conn.execute("UPDATE app_settings SET value='default' WHERE key='styling_prompt_language'")
+
+    with app_factory(data_dir=data_dir) as (client, _):
+        assert client.get('/api/settings').json() == {**defaults, **changes, 'styling_prompt_language': 'en'}
 
 
 def test_invalid_local_default_logs_warning_and_uses_supported_fallback(tmp_path, monkeypatch, caplog):

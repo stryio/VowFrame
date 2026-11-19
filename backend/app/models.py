@@ -41,6 +41,10 @@ MODEL_REGISTRY = (
 )
 MODELS_BY_ID = {model.id: model for model in MODEL_REGISTRY}
 DEFAULT_MODEL = 'gpt-image-2'
+# 2026-11-16, user: 挡位在设置中可以变 (one setting for every service). The `quality` of GPT image requests; Gemini and
+# Seedream have no such field. 88API's docs list the levels above xhigh only for its az models, so 'max' may be refused there.
+GPT_QUALITIES = ('medium', 'high', 'xhigh', 'max')
+DEFAULT_GPT_QUALITY = 'xhigh'
 
 
 def provider_for(model: ModelDefinition, selected: str) -> str:

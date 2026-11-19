@@ -7,8 +7,8 @@ import pytest
 
 from app.generator import GeneratorError, OutcomeKind
 from app.models import MODEL_REGISTRY
-from app.prompts import (MAKEUP_LEVELS, compose_bride_hair_prompt, compose_bride_makeup_prompt,
-                         compose_groom_hair_prompt, compose_groom_retouch_prompt, compose_look_prompt)
+from app.prompts import (HAIRSTYLE_TEXT_EN, MAKEUP_LEVELS, compose_bride_hair_prompt, compose_bride_makeup_prompt,
+                         compose_groom_retouch_prompt, compose_look_prompt)
 from app.retouch import AdjustmentLevel, ConcealingLevel, RetouchSettings, retouch_preset
 from conftest import (PNG, ScriptedGenerator, create_director_photo_batch, create_project,
                       preview_batch, wait_batch, wait_until)
@@ -136,8 +136,9 @@ def test_side_makeup_uses_the_model_profile_without_changing_hair_or_jewelry(mod
                 prompt = compose_look_prompt(role, hairstyle, level, style_id=style_id, facing=facing,
                                              jewelry_id=jewelry_id, retouch_settings=retouch_preset(level), model_id=model_id)
                 assert not any(wording in prompt for wording in STRONG_WORDING)
-                hair = compose_bride_hair_prompt(hairstyle) if role == 'bride' else compose_groom_hair_prompt(hairstyle)
-                assert prompt.split('\n\n')[1] == hair.split('\n\n')[1]
+                side_hair = prompt.split('\n\n')[1]
+                assert side_hair.startswith(f'Hairstyle: {HAIRSTYLE_TEXT_EN[(role, hairstyle)]}. ')
+                assert 'Render this hairstyle from the input photo\'s side angle.' in side_hair
                 assert ('首饰：' in prompt) == (role == 'bride')
                 if model_id == SEEDREAM:
                     assert not any(wording in prompt for wording in SEEDREAM_REMOVED_WORDING)
@@ -172,6 +173,31 @@ def test_makeup_snapshot_and_retry_keep_the_model_profile_after_settings_change(
         wait_until(lambda: makeup_state(client, project['id'])[makeup_id], lambda row: row['status'] == 'ready')
         assert stylist.models == [model_id, model_id]
         assert [call[1] for call in stylist.calls] == [expected, expected]
+
+
+@pytest.mark.parametrize(('provider', 'model_id'), [('ark', SEEDREAM), ('88api', 'gpt-image-2.6-sunburst')])
+def test_front_low_bun_prompt_follows_the_look_model(app_factory, provider, model_id):
+    with app_factory() as (client, app):
+        project = create_project(client)
+        make_makeups(client, project['id'], 1)
+        response = client.patch('/api/settings', json={'look_provider': provider, 'look_model': model_id})
+        assert response.status_code == 200, response.text
+        [look_id] = make_bride_looks(client, project['id'], ['low_bun'])
+        images, prompt, _ = app.state.stylist.calls[-1]
+        with app.state.db.connect() as conn:
+            look = conn.execute('SELECT * FROM looks WHERE id=?', (look_id,)).fetchone()
+            assert (look['model'], look['hair_prompt'], look['status']) == (model_id, prompt, 'ready')
+            assert [image.stem for image in images] == [look['makeup_asset_id']]
+        assert app.state.stylist.models[-1] == model_id
+        if model_id == SEEDREAM:
+            assert prompt.startswith('Absolutely do not slim or otherwise change the face.')
+            hair = prompt.split('\n\n')[1]
+            assert 'hidden in this front view' in hair and 'single twist in the center of the back of the head' in hair
+            assert 'bun' not in prompt.lower() and 'do not add makeup, brighten the skin' in prompt
+            with_jewelry = compose_bride_hair_prompt('low_bun', jewelry_id='pearl_studs', model_id=model_id)
+            assert with_jewelry.split('\n\n')[-1].startswith('Jewelry: ')
+        else:
+            assert prompt == compose_bride_hair_prompt('low_bun')
 
 
 @pytest.mark.parametrize('model_id', GENTLE_MODELS)
@@ -220,3 +246,16 @@ def test_automatic_side_looks_use_the_gentle_profile(app_factory, model_id):
 def test_unknown_model_is_rejected_instead_of_silently_using_default_strength():
     with pytest.raises(ValueError, match='不支持模型'):
         compose_bride_makeup_prompt('natural', 'city_story', model_id='unknown')
+
+
+@pytest.mark.parametrize('model_id', [None, 'doubao-seedream-5-5-261028', 'gemini-nano-banana-2.1'])
+def test_glasses_off_is_only_in_prompts_that_ask_for_it(model_id):
+    """V7.125: every first edit and side look takes GLASSES_OFF only when asked, for each model's wording."""
+    from app.prompts import GLASSES_OFF, compose_bride_makeup_prompt, compose_groom_retouch_prompt, compose_look_prompt
+    settings = retouch_preset('natural')
+    for remove in (False, True):
+        prompts = (compose_bride_makeup_prompt('natural', 'city_story', settings, model_id=model_id, remove_glasses=remove),
+                   compose_groom_retouch_prompt('natural', settings, model_id=model_id, remove_glasses=remove),
+                   compose_look_prompt('bride', 'keep', 'natural', style_id='city_story', facing='left',
+                                       retouch_settings=settings, model_id=model_id, remove_glasses=remove))
+        assert all((GLASSES_OFF in prompt) == remove and (('眼镜' in prompt) == remove) for prompt in prompts)

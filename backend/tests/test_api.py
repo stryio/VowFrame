@@ -25,7 +25,7 @@ def test_health_styles_and_pose_library(client_app):
         '港风复古', '城市夜景', '草原旷野', '冬日雪景', '欧式教堂', '黑白经典', '生活日常',
         '玉龙雪山', '草坪花艺', '花园花房', '法式庄园', '极简建筑', '酒店教堂', '湖畔洱海', '复古油画', '黑色影棚',
         '日系清新', '民国旗袍', '汉服古韵', '西北大漠',
-        '欧法千金', '法式复古', '主纱系列', '白马仪式', '蓝调夜景', '森系胶片', '复古红棚', '街拍故事', '喜嫁新中式', '森系草坪', '花房',
+        '欧法千金', '法式复古', '主纱系列', '白马仪式', '蓝调夜景', '森系胶片', '复古红棚', '街拍故事', '喜嫁新中式', '森系草坪', '花房', '韩系清新', '夜景仪式',
     ]
     assert [s['description'] for s in styles] == [style['description'] for style in STYLES]
     assert all(set(s) == {'id', 'name', 'description', 'default_preview', 'retired', 'rooms'} for s in styles)
@@ -44,8 +44,8 @@ def test_project_create_list_patch_role_delete(client_app):
     assert datetime.fromisoformat(project['created_at']).utcoffset().total_seconds() == 0
     assert project['name'] == '我的婚纱照'
     assert project['stage'] == 'upload'
-    assert project['person_a'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'role': 'bride'}
-    assert project['person_b'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'role': 'groom'}
+    assert project['person_a'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'role': 'bride'}
+    assert project['person_b'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'role': 'groom'}
     second = client.post('/api/projects', json={'name': '第二个项目'}).json()
     changed = client.patch(f"/api/projects/{project['id']}", json={'name': '我们的婚纱照', 'person_a_role': 'groom'}).json()
     assert changed['person_a']['role'] == 'groom'
@@ -105,6 +105,17 @@ def test_upload_stage_select_and_replacement_keeps_old_assets(client_app):
         # The sample was shot from the bride's look, made from the old upload (V5.0).
         styled = conn.execute('SELECT asset_type,source_asset_id FROM image_assets WHERE id=?', (json.loads(task[0])[0],)).fetchone()
         assert tuple(styled) == ('styled', old_image)
+    # Both photos stay in person A's history; switching back makes the samples current again (2026-11-17).
+    new_image = replacement['person_a']['asset_id']
+    assert replacement['person_a']['photo_history']['front'] == [old_image, new_image]
+    restored = client.put(f'/api/projects/{project_id}/images/a/front', json={'asset_id': old_image}).json()
+    assert restored['person_a']['asset_id'] == old_image
+    assert restored['previews'][0]['is_stale'] is False
+    assert restored['person_a']['photo_history']['front'] == [old_image, new_image]
+    # Only a photo uploaded for this person and angle can be chosen.
+    other = restored['person_b']['asset_id']
+    assert client.put(f'/api/projects/{project_id}/images/a/front', json={'asset_id': other}).status_code == 404
+    assert client.put(f'/api/projects/{project_id}/images/a/left', json={'asset_id': new_image}).status_code == 404
 
 
 def test_previews_complete_and_regenerate_same_slot(client_app):

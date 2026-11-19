@@ -19,27 +19,29 @@ from PIL import Image
 from starlette.background import BackgroundTask
 
 from .aspect import PORTRAIT_RATIOS, orientation_of, ratio_for
-from .db import BATCH_REFERENCE_MODES, STAGE_KINDS, new_id, utc_now
+from .db import BATCH_REFERENCE_MODES, PROMPT_LANGUAGE_DEFAULTS, STAGE_KINDS, new_id, utc_now
+from .color_grade import GRADES, style_grade
 from .face_fix import face_fix_snapshot, hand_fix_snapshot, wash_snapshot
+from .proofs import PROOF_FILE, local_folder, proof_image, write_if_changed
 from .face_swap import face_scores, face_swap_snapshot, FACE_SWAP_WEIGHT
 from .hand_analysis import HandAnalysisError, HandAnalysisRecord, analysis_inputs
 from .models import DIRECTOR_PROVIDERS, PROVIDERS, get_model, provider_for, provider_models
 from .facings import FACINGS, SIDE_FACINGS, available_facings, direction, upload_column, uploaded_side
 from .retouch import candidate_retouch_settings, project_retouch_settings
-from .regional_edit import (CROP_ONLY_MODELS, MAX_ANNOTATION_BYTES, REGIONAL_EDIT_MODELS, UNSUPPORTED_MARKUP_PROVIDERS,
+from .regional_edit import (NO_MARKUP_MODELS, MAX_ANNOTATION_BYTES, REGIONAL_EDIT_MODELS, UNSUPPORTED_MARKUP_PROVIDERS,
                             oriented_size, validate_annotation)
-from .prompts import pair_looks, compose_look_prompt, OUTFIT_BY_ID, OUTFITS, STYLE_OUTFITS, DEFAULT_PREVIEW_STYLE_IDS, DETAIL_SHOT, HAIRSTYLES, HAIRSTYLE_BY_KEY, MAKEUP_COLORS, RETIRED_STYLE_IDS, POSES, POSE_BY_ID, STYLES, STYLE_BY_ID, STYLE_MAKEUP_COLORS, STYLING_VERSION, UPDO_STYLES, compose_identity_boost_moment_prompt, compose_bride_hair_prompt, JEWELRY, JEWELRY_BY_ID, STYLE_JEWELRY_SUGGESTION, compose_bride_makeup_prompt, compose_groom_hair_prompt, compose_groom_retouch_prompt, compose_identity_boost_prompt, compose_moment_prompt, compose_photo_prompt, compose_preview_prompt, director_scene_count, director_scene_text, has_style_art, is_faceless_shot, scene_from_prompt, shot_text_from_prompt, uses_style_art, WASH_REPAIR_PROMPT
-from .director import director_key_problem, DirectorFailed, DirectorInvalidOutput, Moment, SHOT_NAMES, SHOT_SIZES, _shot_requirement, moment_dict, validate_moment, validate_moments
-from .schemas import SideLook, StyleArt, Batch, BatchActionCreate, ChangePoseCreate, ChangeShotCreate, ExportCreate, FaceFixCreate, FaceSwapCreate, Look, LookCreate, LookOptions, Makeup, OutfitChoice, MakeupCreate, MakeupReuse, Model, MomentDraft, MomentDraftCreate, MomentPatch, MomentRewrite, PhotoBatchCreate, PhotoSet, PreviewCreate, ProjectCreate, ProjectDetail, ProjectPatch, ProjectSummary, RegenerateCreate, RestoreCreate, Settings, SettingsPatch, Slot, Style, Task, TaskStatus, VersionDetail
+from .prompts import pair_looks, style_makeup_colors, compose_look_prompt, OUTFIT_BY_ID, OUTFITS, STYLE_OUTFITS, DEFAULT_PREVIEW_STYLE_IDS, DETAIL_SHOT, HAIRSTYLES, HAIRSTYLE_BY_KEY, MAKEUP_COLORS, RETIRED_STYLE_IDS, POSES, POSE_BY_ID, STYLES, STYLE_BY_ID, STYLE_MAKEUP_COLORS, STYLING_VERSION, UPDO_STYLES, compose_identity_boost_moment_prompt, compose_bride_hair_prompt, JEWELRY, JEWELRY_BY_ID, STYLE_JEWELRY_SUGGESTION, compose_bride_makeup_prompt, compose_groom_hair_prompt, compose_groom_retouch_prompt, compose_identity_boost_prompt, compose_moment_prompt, compose_photo_prompt, compose_preview_prompt, director_scene_count, director_scene_text, has_style_art, is_faceless_shot, scene_from_prompt, shot_text_from_prompt, uses_style_art, WASH_REPAIR_PROMPT
+from .director import director_key_problem, DirectorFailed, DirectorInvalidOutput, MAX_ACTION_LENGTH, Moment, SHOT_NAMES, SHOT_SIZES, _shot_requirement, FRONT_FACES_SHOT, front_faces_facings, kept_shot_requirement, moment_dict, validate_moment, validate_moments, welcome_shot_requirement
+from .schemas import SideLook, StyleArt, Batch, BatchActionCreate, ChangePoseCreate, ChangeShotCreate, ExportCreate, ProofExportCreate, FaceFixCreate, FaceSwapCreate, GradeCreate, GradeOption, Look, LookCreate, LookOptions, Makeup, OutfitChoice, MakeupCreate, MakeupReuse, StepSkip, Model, PhotoChoice, MomentDraft, MomentDraftCreate, MomentPatch, MomentRewrite, PhotoBatchCreate, PhotoSet, PreviewCreate, ProjectCreate, ProjectDetail, ProjectPatch, ProjectSummary, RegenerateCreate, RestoreCreate, ProofExport, Settings, SettingsPatch, Slot, Style, Task, TaskStatus, VersionDetail
 from .photo_prep import PhotoRejected
 from .storage import asset_path, image_format, save_image
 from .rooms import default_room, get_room, has_rooms, main_image, style_rooms
-from .style_art import (current_style_art, default_outfit, latest_style_art, ready_art_asset, shared_product,
+from .style_art import (current_style_art, default_outfit, latest_style_art, outfit_product_image, ready_art_asset, shared_product,
                         style_art_applies, style_art_snapshot)
 from .styling import (LOOK_PROBLEM_MESSAGES, MAKEUP_PROBLEM_MESSAGES, auto_select_makeup, bride_look_color, current_side_looks, default_look_items,
                       discard_side_look, latest_side_look,
                       fits_style, hair_length_of, look_problem, look_response, look_snapshot, makeup_level_of, makeup_problem,
-                      makeup_response, makeup_style_of, reuse_makeup, reference_slots, role_of, select_makeup, select_only, selected_makeup, style_looks, style_outfits,
+                      makeup_response, makeup_style_of, reuse_makeup, shot_makeup_style, unedited_copy, reference_slots, role_of, select_makeup, select_only, selected_makeup, style_looks, style_outfits,
                       task_face_swap_reference_ids, uploaded_asset_id)
 
 router = APIRouter(prefix='/api')
@@ -49,7 +51,7 @@ TASK_FIELDS = tuple(Task.model_fields)
 # Versions that only correct the faces of another version, which they record as source_version_id.
 FACE_FIX_MODES = ('face_swap', 'face_fix')
 # Versions that only correct a picture (no prompt of their own): faces, hands (V7.25), or a wash (V7.26).
-FIX_MODES = (*FACE_FIX_MODES, 'hand_fix', 'wash', 'regional_edit')
+FIX_MODES = (*FACE_FIX_MODES, 'hand_fix', 'wash', 'grade', 'regional_edit')
 
 
 def _uses_preview_reference(request: Request) -> bool:
@@ -163,13 +165,6 @@ def invalid_model():
     error(422, 'invalid_model', '请选择有效的生成模型')
 
 
-def _offered(request: Request, model_id: str | None) -> bool:
-    """Whether the image service Settings selects offers this model (V7.11). Only checked for a model the request
-    names: the default model always fits the selected service, and a replay keeps the model it recorded."""
-    model = get_model(model_id) if model_id else None
-    return model is not None and request.app.state.db.get_image_provider() in model.providers
-
-
 def slot_response(conn, slot, project):
     current_ids = [project['person_a_image_id'], project['person_b_image_id']]
     if project['person_a_role'] == 'groom':
@@ -186,6 +181,8 @@ def slot_response(conn, slot, project):
     look_ids = None
     room_data = None
     style_art_asset_id = None
+    # V7.115: a sample's card is its style, room and outfit; a set photo wears the outfit of the shot it came from.
+    outfit_id = slot['outfit_id'] if slot['kind'] == 'preview' else None
     if version is not None:
         try:
             used_references = json.loads(version['reference_image_ids'])
@@ -204,6 +201,8 @@ def slot_response(conn, slot, project):
             source_references = json.loads(source['reference_image_ids']) if source is not None else []
             if source_snapshot.get('style_art') and slots and len(source_references) == len(slots):
                 style_art_asset_id = source_references[-1]
+            if slot['kind'] == 'photo':
+                outfit_id = source_snapshot.get('outfit')
             # V7.34: the room the current version was shot in, and its area.
             room = source_snapshot.get('room')
             if isinstance(room, dict) and (shot_room := get_room(slot['style_id'], room.get('id'))) is not None:
@@ -256,6 +255,9 @@ def slot_response(conn, slot, project):
         'version_count': conn.execute('SELECT COUNT(*) FROM photo_versions WHERE photo_slot_id=?', (slot['id'],)).fetchone()[0],
         'latest_task': latest_data, 'is_stale': stale, 'styled_asset_ids': styled_asset_ids, 'look_ids': look_ids,
         'room': room_data, 'style_art_asset_id': style_art_asset_id,
+        'proof_number': slot['proof_number'], 'proof_shown': bool(slot['proof_shown']),
+        'outfit': ({'id': outfit_id, 'name': OUTFIT_BY_ID[outfit_id].name}
+                   if isinstance(outfit_id, str) and outfit_id in OUTFIT_BY_ID else None),
     }
 
 
@@ -290,6 +292,16 @@ def batch_response(conn, batch):
         'created_at': batch['created_at'], 'status': status, 'total': sum(counts.values()), 'counts': counts,
         'paused': 'paused_at' in batch.keys() and batch['paused_at'] is not None,
     }
+
+
+def photo_history(conn, project_id: str, person: str) -> dict[str, list[str]]:
+    """Every photo this person has uploaded, per angle, oldest first (the photos to switch between)."""
+    history = {facing: [] for facing in FACINGS}
+    for row in conn.execute("SELECT id,facing FROM image_assets WHERE project_id=? AND asset_type='original' AND person=? "
+                            'ORDER BY created_at,rowid', (project_id, person)):
+        if row['facing'] in history:
+            history[row['facing']].append(row['id'])
+    return history
 
 
 def project_response(conn, project, *, detail: bool = True):
@@ -344,11 +356,16 @@ def project_response(conn, project, *, detail: bool = True):
                   makeup_level=project['makeup_level'], groom_makeup_level=project['groom_makeup_level'],
                   bride_retouch_settings=project_retouch_settings(project, 'bride'),
                   groom_retouch_settings=project_retouch_settings(project, 'groom'),
+                  bride_remove_glasses=bool(project['bride_remove_glasses']),
+                  groom_remove_glasses=bool(project['groom_remove_glasses']),
                   bride_hair_length=project['bride_hair_length'], groom_hair_length=project['groom_hair_length'],
+                  height_gap=project['height_gap'],
                   person_a={'asset_id': project['person_a_image_id'], 'role': project['person_a_role'],
-                            **{f'{facing}_asset_id': project[upload_column('a', facing)] for facing in SIDE_FACINGS}},
+                            **{f'{facing}_asset_id': project[upload_column('a', facing)] for facing in SIDE_FACINGS},
+                            'photo_history': photo_history(conn, project['id'], 'a')},
                   person_b={'asset_id': project['person_b_image_id'], 'role': 'groom' if project['person_a_role'] == 'bride' else 'bride',
-                            **{f'{facing}_asset_id': project[upload_column('b', facing)] for facing in SIDE_FACINGS}},
+                            **{f'{facing}_asset_id': project[upload_column('b', facing)] for facing in SIDE_FACINGS},
+                            'photo_history': photo_history(conn, project['id'], 'b')},
                   previews=previews, photo_sets=photo_sets, photos=photos,
                   looks=[look_response(project, row) for row in conn.execute(
                       "SELECT * FROM looks WHERE project_id=? AND angle='front' AND discarded_at IS NULL ORDER BY created_at,rowid",
@@ -434,6 +451,19 @@ def _parse_json_list(value: str, slot_label: str) -> list[str]:
     return result
 
 
+def _parse_fronts(value: str, slot_label: str) -> list[str]:
+    """The two front references (bride, groom) of a version's task, for edits that only record the couple's faces.
+    A face swap keeps null for a side photo the person has none of (app/face_swap.py), so only the fronts are
+    checked; requiring every item to be an id refused every edit of a face-swapped picture."""
+    try:
+        result = json.loads(value)
+    except (TypeError, ValueError):
+        error(409, 'slot_not_ready', f'{slot_label}的生成参考记录无效，暂时无法重试')
+    if not isinstance(result, list) or len(result) < 2 or any(not isinstance(item, str) for item in result[:2]):
+        error(409, 'slot_not_ready', f'{slot_label}的生成参考记录无效，暂时无法重试')
+    return result[:2]
+
+
 def _parse_snapshot(value: str, slot_label: str) -> dict:
     try:
         result = json.loads(value)
@@ -471,13 +501,17 @@ def _build_references(project, bride_facing: str = 'front', groom_facing: str = 
     return references, sides
 
 
-def _style_preview_reference(conn, project_id: str, style_id: str, slot_label: str, room: str | None = None) -> str:
-    """The sample a shot copies (with_preview mode): its style's sample in the shot's room (V7.56: one per room)."""
+def _style_preview_reference(conn, project_id: str, style_id: str, slot_label: str, room: str | None = None,
+                             outfit: str | None = None) -> str:
+    """The sample a shot copies (with_preview mode): its style's sample in the shot's room (V7.56: one per room)
+    and outfit (V7.115: one per outfit)."""
     style_name = STYLE_BY_ID.get(style_id, {}).get('name', '该风格')
     preview_label = f'「{style_name}」样片'
+    # A set shot before V7.115 may wear an outfit its room's sample was since made again in (one card then): it
+    # copies that sample, as it did before.
     preview = conn.execute(
-        "SELECT current_version_id FROM photo_slots WHERE project_id=? AND kind='preview' AND style_id=? AND room_id IS ?",
-        (project_id, style_id, room),
+        "SELECT current_version_id FROM photo_slots WHERE project_id=? AND kind='preview' AND style_id=? AND room_id IS ? "
+        'ORDER BY outfit_id IS ? DESC, created_at DESC LIMIT 1', (project_id, style_id, room, outfit),
     ).fetchone()
     if preview is None or preview['current_version_id'] is None:
         error(409, 'slot_not_ready', f'{preview_label}尚未生成成功，无法作为{slot_label}的参考')
@@ -496,7 +530,7 @@ def _validate_reference_capacity(model_id: str, references: list[str], needed: i
         invalid_model()
 
 
-def _fresh_snapshot(request: Request, model_id: str, aspect_ratio: str, looks=None,
+def _fresh_snapshot(request: Request, provider: str, model_id: str, aspect_ratio: str, looks=None,
                     side_references: list[tuple[str, str]] = (), with_preview: bool = False, outfit: str | None = None,
                     art_style: str | None = None, room: str | None = None, area: int | None = None) -> str:
     """looks: the (bride, groom) look rows of a shot (V5.0), recorded with what each reference image is.
@@ -507,8 +541,14 @@ def _fresh_snapshot(request: Request, model_id: str, aspect_ratio: str, looks=No
     snapshot['model'] = model_id
     snapshot['aspect_ratio'] = aspect_ratio
     # V7.11: the image service the request goes to when the task is made (base_url is always 88API's).
-    snapshot['provider'] = provider_for(get_model(model_id), request.app.state.db.get_image_provider())
+    # 2026-11-18: the slot kind's own service (_edit_choice 'preview' / 'photo'); the task is sent there.
+    snapshot['provider'] = provider_for(get_model(model_id), provider)
+    # 2026-11-16: the GPT tier when the task is made; the task is sent with it, like its model.
+    if quality := request.app.state.db.gpt_quality_for(model_id):
+        snapshot['gpt_quality'] = quality
+    snapshot['photo_prompt_language'] = request.app.state.db.get_prompt_language('photo_prompt_language')
     if looks is not None:
+        snapshot['styling_prompt_language'] = request.app.state.db.get_prompt_language('styling_prompt_language')
         snapshot['looks'] = look_snapshot(looks[0]['id'], looks[1]['id'])
         # V7.41: the two looks are sent as one picture (the prompt says so: prompts.pair_looks).
         snapshot['paired_looks'] = True
@@ -521,6 +561,7 @@ def _fresh_snapshot(request: Request, model_id: str, aspect_ratio: str, looks=No
         snapshot['room'] = {'id': room, 'area': area}
     if art_style is not None:
         snapshot['style_art'] = style_art_snapshot(art_style, outfit, room, area)
+        snapshot['style_art_prompt_language'] = request.app.state.db.get_prompt_language('style_art_prompt_language')
     return json.dumps(snapshot, ensure_ascii=False)
 
 
@@ -578,7 +619,8 @@ def _director_call(request: Request, operation, *, invalid_message='AI 导演没
         return result if isinstance(result, Moment) else Moment(result.get('title'), result.get('shot_size'), result.get('text'), result.get('orientation'), result.get('bride_facing'), result.get('groom_facing'), result.get('scene'), result.get('faces_clear', True)) if isinstance(result, dict) else Moment(None, None, None)
     except DirectorFailed as exc:
         error(502, 'director_failed', exc.reason)
-    except DirectorInvalidOutput:
+    except DirectorInvalidOutput as exc:
+        logger.warning('director output unreadable: %s', '；'.join(exc.problems) or 'no JSON')
         error(502, 'director_invalid_output', invalid_message)
     except Exception as exc:
         redacted = str(exc).replace(request.app.state.config.api_key, '[REDACTED]')
@@ -605,26 +647,53 @@ def _project_facings(project) -> dict[str, tuple[str, ...]]:
 
 
 def _director_write(request: Request, *, style: str, scene: str, scene_count: int, count: int, shot_requirement: str,
-                    avoid_titles: list[str], facings: dict, images: list | None = None) -> list[Moment]:
+                    avoid_titles: list[str], facings: dict, images: list | None = None, welcome: bool = False,
+                    actions: list[str] = (), target_shot: str | None = None,
+                    target_orientation: str | None = None, unbounded: bool = False) -> list[Moment]:
+    """unbounded (V7.164): the style's director_unbounded. welcome (V7.122): the shots must also be welcome-board shots (validate_moment). actions (V7.134): the user's own
+    actions, which the first shots follow and carry as requested_action; target_shot / target_orientation: every shot
+    must use them."""
     extra = {'images': images} if images else {}
     extra['facings'] = facings
-    director = _director(request)
+    if actions:
+        extra['actions'] = list(actions)
+    if unbounded:
+        extra['unbounded'] = True
+    if target_shot is not None or target_orientation is not None:
+        extra.update(target_shot=target_shot, target_orientation=target_orientation)
+    checks = {'count': count, 'avoid_titles': avoid_titles, 'scene_count': scene_count, 'allowed_facings': facings,
+              'welcome': welcome, 'target_shot': target_shot, 'target_orientation': target_orientation}
+    _director(request)  # 409 director_not_configured before any call; inside _director_call it would become a 502
     try:
         first = _director_call(request, lambda value: value.write_moments(style, scene, count, shot_requirement, avoid_titles,
                                                                           scene_count=scene_count, **extra))
-        problems = validate_moments(first, count=count, avoid_titles=avoid_titles, scene_count=scene_count, allowed_facings=facings)
+        problems = validate_moments(first, **checks)
         if problems:
             feedback = '上面的输出不符合要求：' + '；'.join(problems) + '。请修正后重新输出完整 JSON。'
             second = _director_call(request, lambda value: value.write_moments(style, scene + '\n\n' + feedback, count, shot_requirement,
                                                                                avoid_titles, scene_count=scene_count, **extra))
-            problems = validate_moments(second, count=count, avoid_titles=avoid_titles, scene_count=scene_count,
-                                        allowed_facings=facings)
+            problems = validate_moments(second, **checks)
             if problems:
                 raise DirectorInvalidOutput(problems)
-            return second
-        return first
-    except DirectorInvalidOutput:
+            first = second
+    except DirectorInvalidOutput as exc:
+        logger.warning('director output rejected twice: %s', '；'.join(exc.problems))
         error(502, 'director_invalid_output', 'AI 导演没有写出符合要求的方案，请重试')
+    return [replace(moment, requested_action=action) for moment, action in zip(first, actions)] + first[len(actions):]
+
+
+def _clean_actions(actions: list[str], count: int) -> list[str]:
+    """The user's own actions for a draft (V7.134), one per shot in the order given; whitespace and line breaks inside
+    one action are collapsed, so each stays one numbered line for the director."""
+    cleaned = [' '.join(action.split()) for action in actions]
+    for index, action in enumerate(cleaned, 1):
+        if not action:
+            error(422, 'invalid_action', '指定的动作不能是空的')
+        if len(action) > MAX_ACTION_LENGTH:
+            error(422, 'invalid_action', f'第 {index} 个动作超过 {MAX_ACTION_LENGTH} 个字，请写短一些')
+    if len(cleaned) > count:
+        error(422, 'too_many_actions', f'写了 {len(cleaned)} 个动作，比拍摄数量 {count} 张多，请删掉一些或把数量调大')
+    return cleaned
 
 
 def _director_rewrite_shot(request: Request, *, style: str, scene: str, original: str, target: str,
@@ -645,7 +714,8 @@ def _director_rewrite_shot(request: Request, *, style: str, scene: str, original
                 raise DirectorInvalidOutput(problems)
             return second
         return first
-    except DirectorInvalidOutput:
+    except DirectorInvalidOutput as exc:
+        logger.warning('director output rejected twice: %s', '；'.join(exc.problems))
         error(502, 'director_invalid_output', 'AI 导演没有写出符合要求的方案，请重试')
 
 
@@ -653,7 +723,9 @@ def _draft_response(row, moments):
     return {
         'id': row['id'], 'project_id': row['project_id'], 'preview_slot_id': row['preview_slot_id'],
         'style_id': row['style_id'], 'style_name': STYLE_BY_ID.get(row['style_id'], {}).get('name', row['style_id']),
-        'director_model': row['director_model'], 'moments': moments, 'used_by_batch_id': row['used_by_batch_id'],
+        'director_model': row['director_model'], 'purpose': row['purpose'], 'front_faces': bool(row['front_faces']),
+        'moments': moments,
+        'used_by_batch_id': row['used_by_batch_id'],
         'created_at': row['created_at'], 'updated_at': row['updated_at'],
     }
 
@@ -720,14 +792,17 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
     if action == 'same':
         references = _parse_json_list(source['reference_image_ids'], slot_label)
         source_snapshot = _parse_snapshot(source['model_config_snapshot'], slot_label)
-        effective_model = explicit_model or source_snapshot.get('model') or request.app.state.db.get_default_model()
-        if explicit_model is not None and not _offered(request, explicit_model):
-            invalid_model()
+        # 2026-11-18: a redo goes to the slot kind's service in Settings now, with the source's model unless one is named.
+        provider, stage_model = _edit_choice(request, slot['kind'], explicit_model)
+        effective_model = explicit_model or source_snapshot.get('model') or stage_model
         _validate_reference_capacity(effective_model, references)
-        snapshot = source['model_config_snapshot']
-        if explicit_model is not None:
-            source_snapshot['model'] = explicit_model
-            snapshot = json.dumps(source_snapshot, ensure_ascii=False)
+        source_snapshot['model'] = effective_model
+        source_snapshot['provider'] = provider_for(get_model(effective_model), provider)
+        language = request.app.state.db.get_prompt_language('photo_prompt_language')
+        source_snapshot['photo_prompt_language'] = language
+        if language == 'zh':
+            source_snapshot.pop('english_prompt', None)
+        snapshot = json.dumps(source_snapshot, ensure_ascii=False)
         return {
             'slot_id': slot_id, 'style_id': source['style_id'], 'pose_id': source['pose_id'],
             'moment_title': source['moment_title'], 'moment_shot_size': source['moment_shot_size'],
@@ -741,9 +816,10 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
     looks = _source_looks(conn, project, source, slot_label)
     outfit = _source_outfit(source, slot_label)
     # V7.21: the makeup reminder follows the makeup the bride's look wears, which may be another style's.
-    makeup_style = makeup_style_of(looks[0])
+    makeup_style = shot_makeup_style(looks[0])  # V7.126: or her own makeup, when she skipped the makeup step
     # V7.64: the shot copies the bride look's jewelry, or says she wears none.
     jewelry = looks[0]['jewelry_id'] is not None
+    height = project['height_gap']  # V7.180: the project's current height gap
     batch_reference_mode = request.app.state.db.get_batch_reference_mode()
     # V7.33: the style art replaces the sample as the reference for the clothes and the place.
     art = style_art_applies(request.app.state.db, style_id, outfit)
@@ -754,7 +830,7 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
     single_scene = with_preview or (art and room is None)
     references, side_references = _build_references(project, looks=looks)
     if with_preview:
-        references.append(_style_preview_reference(conn, project['id'], style_id, slot_label, room))
+        references.append(_style_preview_reference(conn, project['id'], style_id, slot_label, room, outfit))
 
     aspect_ratio = _source_aspect_ratio(source, request)
     if action == 'identity_boost':
@@ -767,15 +843,16 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
         if any(value != 'front' for value in facing.values()):
             references, side_references = _build_references(project, facing['bride'], facing['groom'], looks=looks)
             if with_preview:
-                references.append(_style_preview_reference(conn, project['id'], style_id, slot_label, room))
+                references.append(_style_preview_reference(conn, project['id'], style_id, slot_label, room, outfit))
         prompt = (compose_identity_boost_moment_prompt(style_id, shot_text_from_prompt(source['prompt']), aspect_ratio,
                                                        scene=source_scene, with_preview=with_preview,
                                                        side_references=side_references,
                                                        styled=True, outfit=outfit, makeup_style=makeup_style, art=art, room=room,
-                                                       jewelry=jewelry)
+                                                       jewelry=jewelry, height=height)
                   if source['moment_shot_size'] else compose_identity_boost_prompt(style_id, pose_id, aspect_ratio, with_preview=with_preview,
                                                                                    styled=True, outfit=outfit, makeup_style=makeup_style,
-                                                                                   art=art, room=room, scene=area or 1, jewelry=jewelry))
+                                                                                   art=art, room=room, scene=area or 1, jewelry=jewelry,
+                                                                                   height=height))
         regenerate_mode = 'identity_boost'
     elif action == 'change_pose':
         if slot['kind'] != 'photo':
@@ -783,12 +860,13 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
         if source['moment_title'] is None and selected_pose is not None:
             pose_id = selected_pose
             prompt = compose_photo_prompt(style_id, pose_id, aspect_ratio, with_preview=with_preview, styled=True, outfit=outfit,
-                                          makeup_style=makeup_style, art=art, room=room, scene=area or 1, jewelry=jewelry)
+                                          makeup_style=makeup_style, art=art, room=room, scene=area or 1, jewelry=jewelry,
+                                          height=height)
             regenerate_mode = 'change_pose'
             moment_title, moment_shot_size = None, None
         else:
             style = STYLE_BY_ID[style_id]
-            scene = director_scene_text(style_id, single_variant=single_scene, outfit=outfit, room=room)
+            scene = director_scene_text(style_id, single_variant=single_scene, outfit=outfit, room=room, height=height)
             avoid = [row['moment_title'] for row in conn.execute(
                 'SELECT DISTINCT moment_title FROM generation_tasks WHERE project_id=? AND style_id=? AND moment_title IS NOT NULL',
                 (project['id'], style_id)) if row['moment_title']]
@@ -797,18 +875,18 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
                                      images=_director_images(request, style_id, room, single_scene),
                                      scene_count=director_scene_count(style_id, single_variant=single_scene, room=room), count=1,
                                      shot_requirement=_shot_requirement(1), avoid_titles=avoid,
-                                     facings=_project_facings(project))[0]
+                                     facings=_project_facings(project), unbounded=style.get('director_unbounded', False))[0]
             pose_id = None
             if room is not None:
                 area = moment.scene
             # A new shot gets the frame the director chose for it.
             aspect_ratio = _shot_ratio(request, moment.orientation)
             references, side_references = _build_references(project, moment.bride_facing, moment.groom_facing,
-                                                               _style_preview_reference(conn, project['id'], style_id, slot_label, room) if with_preview else None,
+                                                               _style_preview_reference(conn, project['id'], style_id, slot_label, room, outfit) if with_preview else None,
                                                                looks=looks)
             prompt = compose_moment_prompt(style_id, moment.text, aspect_ratio, scene=moment.scene, faces_clear=moment.faces_clear,
                                            with_preview=with_preview, side_references=side_references, styled=True, outfit=outfit,
-                                           makeup_style=makeup_style, art=art, room=room, jewelry=jewelry)
+                                           makeup_style=makeup_style, art=art, room=room, jewelry=jewelry, height=height)
             regenerate_mode = 'change_pose'
             moment_title, moment_shot_size = moment.title, moment.shot_size
     elif action == 'change_shot':
@@ -819,7 +897,7 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
         if source['moment_shot_size'] == target_shot:
             error(422, 'same_shot_size', '目标景别与当前景别相同')
         style = STYLE_BY_ID[style_id]
-        scene = director_scene_text(style_id, single_variant=single_scene, outfit=outfit, room=room)
+        scene = director_scene_text(style_id, single_variant=single_scene, outfit=outfit, room=room, height=height)
         action_text = shot_text_from_prompt(source['prompt'])
         moment = _director_rewrite_shot(request, style=style['name'], scene=scene, original=action_text,
                                         images=_director_images(request, style_id, room, single_scene),
@@ -827,21 +905,19 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
                                         facings=_project_facings(project))
         pose_id = None
         references, side_references = _build_references(project, moment.bride_facing, moment.groom_facing,
-                                                           _style_preview_reference(conn, project['id'], style_id, slot_label, room) if with_preview else None,
+                                                           _style_preview_reference(conn, project['id'], style_id, slot_label, room, outfit) if with_preview else None,
                                                            looks=looks)
         # Changing the shot size keeps the scene and whether it is an atmosphere shot.
         prompt = compose_moment_prompt(style_id, moment.text, aspect_ratio, scene=source_scene,
                                        faces_clear=not is_faceless_shot(source['prompt']),
                                        with_preview=with_preview, side_references=side_references, styled=True, outfit=outfit,
-                                       makeup_style=makeup_style, art=art, room=room, jewelry=jewelry)
+                                       makeup_style=makeup_style, art=art, room=room, jewelry=jewelry, height=height)
         regenerate_mode = 'change_shot'
         moment_title, moment_shot_size = moment.title, moment.shot_size
     else:
         raise ValueError(f'Unsupported slot action: {action}')
 
-    model_id = explicit_model or request.app.state.db.get_default_model()
-    if explicit_model is not None and not _offered(request, explicit_model):
-        invalid_model()
+    provider, model_id = _edit_choice(request, slot['kind'], explicit_model)
     if room is not None and area is None:
         area = 1
     _, needed = (_add_style_art(conn, request, project['id'], style_id, outfit, references, room, area) if art
@@ -852,7 +928,7 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
         'moment_title': locals().get('moment_title', source['moment_title']),
         'moment_shot_size': locals().get('moment_shot_size', source['moment_shot_size']),
         'references': json.dumps(references, ensure_ascii=False), 'prompt': pair_looks(prompt),
-        'snapshot': _fresh_snapshot(request, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
+        'snapshot': _fresh_snapshot(request, provider, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
                                     style_id if art else None, room, area),
         'regenerate_mode': regenerate_mode,
     }
@@ -912,8 +988,8 @@ def _prepare_face_swap_spec(conn, slot, project, request: Request, *, slot_label
 
 
 def _edit_choice(request: Request, kind: str, explicit_model: str | None) -> tuple[str, str]:
-    """(service, model) of a hand fix ('face_fix'), a face fix ('face') or a wash ('wash') (V7.27): the model the
-    request names must be one the kind's service offers."""
+    """(service, model) of a hand fix ('face_fix'), a face fix ('face'), a wash ('wash') (V7.27), a preview or a photo
+    (2026-11-18, the slot kinds): the model the request names must be one the kind's service offers."""
     provider, model_id = request.app.state.db.get_edit_choice(kind)
     if explicit_model is not None:
         model = get_model(explicit_model)
@@ -937,7 +1013,8 @@ def _prepare_face_fix_spec(conn, slot, project, request: Request, *, slot_label:
         'moment_shot_size': input_task['moment_shot_size'],
         'references': json.dumps(references, ensure_ascii=False),
         'prompt': '',
-        'snapshot': face_fix_snapshot(model_id, _source_aspect_ratio(input_task, request), provider=provider),
+        'snapshot': face_fix_snapshot(model_id, _source_aspect_ratio(input_task, request), provider=provider,
+                                      quality=request.app.state.db.gpt_quality_for(model_id)),
         'regenerate_mode': 'face_fix',
         'source_version_id': input_task['version_id'],
     }
@@ -971,7 +1048,7 @@ def _prepare_picture_edit_spec(conn, slot, project, request: Request, mode: str,
     # A hand fix uses the Settings 'face_fix' service and model; a wash the wash ones (V7.27).
     provider, model_id = _edit_choice(request, 'wash' if mode == 'wash' else 'face_fix', explicit_model)
     # Only the picture is sent; the two fronts are recorded so the result is scored against the couple.
-    references = _parse_json_list(current['reference_image_ids'], slot_label)[:2]
+    references = _parse_fronts(current['reference_image_ids'], slot_label)
     return {
         'slot_id': slot['id'],
         'style_id': shot['style_id'],
@@ -981,7 +1058,8 @@ def _prepare_picture_edit_spec(conn, slot, project, request: Request, mode: str,
         'references': json.dumps(references, ensure_ascii=False),
         # V7.79: the wash prompt is kept on the task, so a retry repeats the words it was made with.
         'prompt': WASH_REPAIR_PROMPT if mode == 'wash' else '',
-        'snapshot': snapshot(model_id, _source_aspect_ratio(shot, request), provider),
+        'snapshot': snapshot(model_id, _source_aspect_ratio(shot, request), provider,
+                             request.app.state.db.gpt_quality_for(model_id)),
         'regenerate_mode': mode,
         'source_version_id': source_version_id,
     }
@@ -1035,21 +1113,24 @@ def regional_edit_options(request: Request, provider: Literal['88api', 'pptoken'
     selected = provider or request.app.state.db.get_image_provider()
     native_markup = selected not in UNSUPPORTED_MARKUP_PROVIDERS
     models = regional_edit_models(request, selected)
-    # Each method names the models that can do it: the crop-only models (Nano Banana 2.1) only 'crop'.
+    # Each method names the models that can do it: Nano Banana 2.1 and Seedream 5.5 have no 'markup' or 'mask'.
     every = [model['id'] for model in models]
-    whole = [model_id for model_id in every if model_id not in CROP_ONLY_MODELS]
+    whole = [model_id for model_id in every if model_id not in NO_MARKUP_MODELS]
     methods = [
-        {'id': 'crop', 'name': '放大局部修（推荐）', 'available': True,
-         'description': '把标记区域连同周围放大后单独修，只把标记区域贴回原图；标记以外的部分和原图尺寸都不变。'},
-        {'id': 'reference', 'name': '标记参考（兼容）', 'available': True,
-         'description': '发送干净原图与带圈的参考副本，根据参考定位修改。'},
+        {'id': 'crop', 'name': '放大局部修', 'available': True,
+         'description': '把标记区域连同周围放大后单独修，只把标记区域贴回原图；标记以外的部分和原图尺寸都不变。模型看不到整个人，改不了和身体的比例。'},
+        {'id': 'reference', 'name': '整图标记修改', 'available': True,
+         'description': '发送整张原图和带圈的副本，模型看着整张图修改圈住的对象，返回整张图；大小比例参照整个人。整张图会被重画，其他地方也可能有细微变化。'},
+        {'id': 'text', 'name': '整图文字修改（不用标记）', 'available': True,
+         'description': '只发送整张原图和修改要求，不需要标记，返回整张图。整张图会被重画，其他地方也可能有细微变化。'},
         {'id': 'markup', 'name': '原生圈选标记', 'available': native_markup,
          'description': '发送原图与独立透明标记层，需要服务支持 markup。' if native_markup else 'PPTOKEN 当前拒绝 markup 文件字段，请使用标记参考。'},
         {'id': 'mask', 'name': '蒙版涂抹', 'available': True,
          'description': '透明蒙版引导编辑区域；PPTOKEN 实测未准确遵循区域，请仔细检查结果。' if selected == 'pptoken' else '发送原图与透明蒙版，引导修改涂抹区域。'},
     ]
     return {'models': models,
-            'methods': [{**method, 'models': every if method['id'] == 'crop' else whole} for method in methods]}
+            'methods': [{**method, 'models': every if method['id'] in ('crop', 'reference', 'text') else whole}
+                        for method in methods]}
 
 
 def _provider_problem(request: Request, provider: str) -> str | None:
@@ -1082,7 +1163,10 @@ def _settings_response(request: Request) -> dict:
             'director_providers': [{'id': provider, 'name': name, 'available': _director_provider_problem(request, provider) is None,
                                     'reason': _director_provider_problem(request, provider)}
                                    for provider, name in PROVIDERS.items() if provider in DIRECTOR_PROVIDERS],
-            'style_art_mode': db.get_style_art_mode()}
+            'style_art_mode': db.get_style_art_mode(), 'proof_dir': db.get_proof_dir(),
+            'proof_watermark': db.get_proof_watermark(),
+            'gpt_quality': db.get_gpt_quality(),
+            **{key: db.get_prompt_language(key) for key in PROMPT_LANGUAGE_DEFAULTS}}
 
 
 @router.get('/settings', response_model=Settings)
@@ -1112,7 +1196,8 @@ def patch_settings(body: SettingsPatch, request: Request):
             problem = _provider_problem(request, changes[key])
             if problem is not None:
                 error(409, 'provider_unavailable', problem)
-        edit_providers[kind] = (changes[key] if key in changes else db.get_edit_provider(kind)) or provider_after
+        inherited_provider = edit_providers['style_art'] if kind == 'style_art_combine' else provider_after
+        edit_providers[kind] = (changes[key] if key in changes else db.get_edit_provider(kind)) or inherited_provider
         chosen = changes.get(f'{kind}_model')
         if chosen is not None and (get_model(chosen) is None or edit_providers[kind] not in get_model(chosen).providers
                                    or (kind == 'regional' and chosen not in REGIONAL_EDIT_MODELS)):
@@ -1165,6 +1250,18 @@ def patch_settings(body: SettingsPatch, request: Request):
             request.app.state.director.model = director_model
     if changes.get('style_art_mode') is not None:
         db.set_style_art_mode(changes['style_art_mode'])
+    if changes.get('gpt_quality') is not None:
+        db.set_gpt_quality(changes['gpt_quality'])
+    for key in PROMPT_LANGUAGE_DEFAULTS:
+        if changes.get(key) is not None:
+            db.set_prompt_language(key, changes[key])
+    if 'proof_dir' in changes:
+        folder = (changes['proof_dir'] or '').strip()
+        if folder and not local_folder(folder).is_dir():
+            error(422, 'invalid_proof_dir', f'找不到文件夹：{folder}（{local_folder(folder)}），请先在电脑上建好它')
+        db.set_proof_dir(folder or None)
+    if 'proof_watermark' in changes:
+        db.set_proof_watermark((changes['proof_watermark'] or '').strip() or None)
     return _settings_response(request)
 
 
@@ -1217,11 +1314,10 @@ def _style_art_response(conn, config, style_id: str, room: str | None = None, ar
     if latest is not None:
         result.update({key: latest[key] for key in ('id', 'status', 'model', 'error_message', 'created_at', 'finished_at')})
     result['in_use_id'] = current['id'] if current is not None else None
-    # Paid edits that making it now costs: a room area keeps the outfit picture its outfit's other rooms share, so
-    # only the combination is paid, plus the outfit picture when there is none yet (V7.109: one taken from the
-    # repository is turned gray first, also one edit); a main-scene art redoes all three.
-    has_product = shared_product(conn, config, outfit_id) is not None
-    result['cost'] = (1 + (0 if has_product else 1)) if room is not None else 3
+    has_product = outfit_product_image(outfit_id) is not None or (
+        room is not None and shared_product(conn, config, outfit_id) is not None
+    )
+    result['cost'] = 1 + int(room is None) + int(not has_product)
     # The pictures shown: the art shots use; while there is none, whatever the latest attempt made.
     shown = current or latest
     if shown is not None:
@@ -1272,9 +1368,9 @@ def slot_style_arts(slot_id: str, request: Request):
 @router.post('/style-arts/{style_id}/generate', response_model=StyleArt, status_code=202)
 def generate_style_art(style_id: str, request: Request, room: str | None = None, area: int | None = None,
                        outfit: str | None = None):
-    """Make a style's art (again) (V7.33), with the default image model; the art in use stays until the new one is
-    ready. The cost is the StyleArt's `cost`: three edits; one for a room (V7.34; area is optional and ignored since
-    V7.50), which keeps the shared outfit picture. outfit: one of the style's outfits (V7.35); its first when None."""
+    """Make a style's art with the configured models. The current art stays in use until its replacement is ready.
+    The response includes the cost of combining and generating any missing inputs. A room uses its main scene.
+    """
     if not has_style_art(style_id):
         error(404, 'style_not_found', '风格不存在或已停用')
     if outfit is not None and outfit not in STYLE_OUTFITS.get(style_id, ()):
@@ -1292,7 +1388,7 @@ def generate_style_art(style_id: str, request: Request, room: str | None = None,
         latest = latest_style_art(conn, style_id, outfit, room, area)
         if latest is not None and latest['status'] == 'running':
             error(409, 'style_art_busy', f'「{STYLE_BY_ID[style_id]["name"]}」的这张服饰场景图正在生成，请等它完成')
-    request.app.state.task_manager.request_style_art(style_id, outfit, db.get_edit_choice('style_art')[1], room, area)
+    request.app.state.task_manager.request_style_art(style_id, outfit, room, area)
     with db.connect() as conn:
         return _style_art_response(conn, request.app.state.config, style_id, room, area, outfit)
 
@@ -1374,28 +1470,75 @@ def create_looks(project_id: str, body: LookCreate, request: Request, response: 
         color = makeup['makeup_color']
         level = makeup['makeup_level']
         model_id = request.app.state.db.get_edit_choice('look')[1]
+        language = request.app.state.db.get_prompt_language('styling_prompt_language')
         now, ids = utc_now(), []
         for item in body.items:
             look_id = new_id()
             # V7.5: a bride look is two edits, makeup then hair; since V7.8 the makeup is the selected candidate's,
             # so the look only pays for the hair edit. Its prompt records the makeup prompt. V7.22: the groom's too.
             # V7.61: the bride's earrings and necklace, if she picked any.
-            hair_prompt = (compose_bride_hair_prompt(item.hairstyle_id, jewelry_id=item.jewelry_id) if role == 'bride'
-                           else compose_groom_hair_prompt(item.hairstyle_id))
+            hair_prompt = (compose_bride_hair_prompt(item.hairstyle_id, jewelry_id=item.jewelry_id, model_id=model_id)
+                           if role == 'bride' else compose_groom_hair_prompt(item.hairstyle_id))
             prompt = makeup['prompt']
             conn.execute(
                 'INSERT INTO looks (id,project_id,person,role,style_id,angle,hairstyle_id,hair_length,makeup_color,makeup_level,'
                 'source_asset_id,styling_version,status,model,prompt,hair_prompt,client_request_id,created_at,'
-                "makeup_id,makeup_asset_id,makeup_face_score,makeup_style_id,jewelry_id,retouch_settings) VALUES (?,?,?,?,?,'front',?,?,?,?,?,?,'waiting',?,?,?,?,?,?,?,?,?,?,?)",
+                "makeup_id,makeup_asset_id,makeup_face_score,makeup_style_id,jewelry_id,retouch_settings,remove_glasses,makeup_skipped,prompt_language) "
+                "VALUES (?,?,?,?,?,'front',?,?,?,?,?,?,'waiting',?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (look_id, project_id, body.person, role, style_id, item.hairstyle_id, length, color, level, source,
                  STYLING_VERSION, model_id, prompt, hair_prompt, body.client_request_id, now,
                  makeup['id'], makeup['image_asset_id'], makeup['face_score'], makeup['makeup_style_id'], item.jewelry_id,
-                 makeup['retouch_settings']))
+                 makeup['retouch_settings'], makeup['remove_glasses'], makeup['skipped'], language))
             ids.append(look_id)
         conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project_id))
         result = [look_response(project, _get_look(conn, look_id)) for look_id in ids]
     request.app.state.task_manager.notify()
     return result
+
+
+@router.post('/projects/{project_id}/looks/skip', response_model=Look, status_code=201)
+def skip_hair(project_id: str, body: StepSkip, request: Request, response: Response):
+    """Skip the hair step (V7.126): the person's selected makeup (retouched photo) becomes a look as it is, with no
+    edit, and is selected for its style (the groom's: for every style). Asking again reuses the same look."""
+    with request.app.state.db.connect(write=True) as conn:
+        project = get_project(conn, project_id)
+        source = project[f'person_{body.person}_image_id']
+        if not source:
+            error(409, 'photos_missing', '请先上传这个人的照片')
+        role = role_of(project, body.person)
+        if role == 'groom' and body.style_id is not None:
+            error(422, 'invalid_style', '新郎的造型所有风格共用，不需要指定风格')
+        if role == 'bride':
+            _check_bride_style(conn, project_id, body.style_id)
+        makeup = selected_makeup(conn, project, role, body.style_id)
+        if makeup is None:
+            error(409, 'makeup_required', f'请先为「{STYLE_BY_ID[body.style_id]["name"]}」选用一张妆容（或跳过化妆），再跳过发型'
+                  if role == 'bride' else '请先为新郎选用一张修脸照（或跳过修脸），再跳过发型')
+        style_clause = 'style_id IS NULL' if body.style_id is None else 'style_id=?'
+        existing = conn.execute(
+            f"SELECT * FROM looks WHERE project_id=? AND person=? AND angle='front' AND {style_clause} AND hair_skipped=1 "
+            'AND makeup_asset_id=? AND discarded_at IS NULL ORDER BY rowid DESC LIMIT 1',
+            (project_id, body.person, *(() if body.style_id is None else (body.style_id,)), makeup['image_asset_id'])).fetchone()
+        if existing is not None and look_problem(project, existing) is None:
+            response.status_code = 200
+            look_id = existing['id']
+        else:
+            look_id, now = new_id(), utc_now()
+            # The look is the makeup's picture itself, so its likeness is the makeup's.
+            conn.execute(
+                'INSERT INTO looks (id,project_id,person,role,style_id,angle,hairstyle_id,hair_length,makeup_color,makeup_level,'
+                'source_asset_id,styling_version,status,prompt,image_asset_id,face_score,created_at,finished_at,'
+                'makeup_id,makeup_asset_id,makeup_face_score,makeup_style_id,retouch_settings,remove_glasses,makeup_skipped,hair_skipped) '
+                "VALUES (?,?,?,?,?,'front','keep',?,?,?,?,?,'ready',?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                (look_id, project_id, body.person, role, body.style_id, hair_length_of(project, role), makeup['makeup_color'],
+                 makeup['makeup_level'], source, STYLING_VERSION, makeup['prompt'],
+                 unedited_copy(conn, project_id, makeup['image_asset_id'], source, now), makeup['face_score'], now, now,
+                 makeup['id'], makeup['image_asset_id'], makeup['face_score'], makeup['makeup_style_id'],
+                 makeup['retouch_settings'], makeup['remove_glasses'], makeup['skipped']))
+            conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project_id))
+        look = _get_look(conn, look_id)
+        select_only(conn, look)
+        return look_response(project, _get_look(conn, look_id))
 
 
 @router.post('/looks/{look_id}/retry', response_model=Look)
@@ -1461,6 +1604,7 @@ def create_side_looks(look_id: str, request: Request):
             error(409, 'side_photos_missing', '这个人还没有上传侧脸照，请先在上传照片页上传')
         now = utc_now()
         model_id = request.app.state.db.get_edit_choice('look')[1]
+        language = request.app.state.db.get_prompt_language('styling_prompt_language')
         for facing, upload in uploads.items():
             if not upload:
                 continue
@@ -1473,14 +1617,17 @@ def create_side_looks(look_id: str, request: Request):
             prompt = compose_look_prompt(look['role'], look['hairstyle_id'], look['makeup_level'],
                                          style_id=makeup_style_of(look), facing=facing, jewelry_id=look['jewelry_id'],
                                          retouch_settings=candidate_retouch_settings(look) if look['retouch_settings'] is not None else None,
-                                         model_id=model_id)
+                                         model_id=model_id, remove_glasses=bool(look['remove_glasses']),
+                                         keep_makeup=bool(look['makeup_skipped']), color_id=look['makeup_color'])
             conn.execute(
                 'INSERT INTO looks (id,project_id,person,role,style_id,angle,parent_look_id,hairstyle_id,hair_length,makeup_color,'
-                'makeup_level,source_asset_id,styling_version,status,model,prompt,created_at,makeup_style_id,retouch_settings) '
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting',?,?,?,?,?)",
+                'makeup_level,source_asset_id,styling_version,status,model,prompt,created_at,makeup_style_id,retouch_settings,remove_glasses,'
+                'makeup_skipped,hair_skipped,prompt_language) '
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting',?,?,?,?,?,?,?,?,?)",
                 (new_id(), project['id'], look['person'], look['role'], look['style_id'], angle, look['id'], look['hairstyle_id'],
                  look['hair_length'], look['makeup_color'], look['makeup_level'], upload, look['styling_version'],
-                 model_id, prompt, now, look['makeup_style_id'], look['retouch_settings']))
+                 model_id, prompt, now, look['makeup_style_id'], look['retouch_settings'], look['remove_glasses'],
+                 look['makeup_skipped'], look['hair_skipped'], language))
         conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project['id']))
         result = [side for side in current_side_looks(conn, project) if side['parent_look_id'] == look['id']]
     request.app.state.task_manager.notify()
@@ -1538,27 +1685,72 @@ def create_makeups(project_id: str, body: MakeupCreate, request: Request, respon
             error(409, 'photos_missing', '请先上传这个人的照片')
         level = makeup_level_of(project, role)
         retouch_settings = project_retouch_settings(project, role)
+        remove_glasses = bool(project[f'{role}_remove_glasses'])  # V7.125
         model_id = request.app.state.db.get_edit_choice('makeup')[1]
         if role == 'bride':
             _check_bride_style(conn, project_id, body.style_id)
-            prompt = compose_bride_makeup_prompt(level, body.style_id, retouch_settings, model_id=model_id)
-            color = bride_look_color(body.style_id)
+            if body.makeup_color is not None and body.makeup_color not in style_makeup_colors(body.style_id):
+                error(422, 'invalid_makeup_color', f'「{STYLE_BY_ID[body.style_id]["name"]}」没有这种妆色')
+            prompt = compose_bride_makeup_prompt(level, body.style_id, retouch_settings, model_id=model_id,
+                                                 remove_glasses=remove_glasses, color_id=body.makeup_color)
+            color = bride_look_color(body.style_id, body.makeup_color)
         else:
+            if body.makeup_color is not None:
+                error(422, 'invalid_makeup_color', '新郎的修脸照没有妆色可选')
             # V7.22: the groom's retouched photo serves every style, like his looks.
             if body.style_id is not None:
                 error(422, 'invalid_style', '新郎的修脸照所有风格共用，不需要指定风格')
-            prompt, color = compose_groom_retouch_prompt(level, retouch_settings, model_id=model_id), None
+            prompt, color = compose_groom_retouch_prompt(level, retouch_settings, model_id=model_id,
+                                                         remove_glasses=remove_glasses), None
         now, ids = utc_now(), [new_id() for _ in range(body.count)]
+        language = request.app.state.db.get_prompt_language('styling_prompt_language')
         for makeup_id in ids:
             conn.execute(
                 'INSERT INTO makeups (id,project_id,person,role,style_id,makeup_color,makeup_level,source_asset_id,styling_version,'
-                "status,model,prompt,client_request_id,created_at,retouch_settings) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?,?,?,?)",
+                "status,model,prompt,client_request_id,created_at,retouch_settings,remove_glasses,prompt_language) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'waiting',?,?,?,?,?,?,?)",
                 (makeup_id, project_id, body.person, role, body.style_id, color, level, source, STYLING_VERSION, model_id, prompt,
-                 body.client_request_id, now, retouch_settings.model_dump_json()))
+                 body.client_request_id, now, retouch_settings.model_dump_json(), int(remove_glasses), language))
         conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project_id))
         result = [makeup_response(project, _get_makeup(conn, makeup_id)) for makeup_id in ids]
     request.app.state.task_manager.notify()
     return result
+
+
+@router.post('/projects/{project_id}/makeups/skip', response_model=Makeup, status_code=201)
+def skip_makeup(project_id: str, body: StepSkip, request: Request, response: Response):
+    """Skip the makeup step (V7.126; the groom's retouch step): the uploaded photo becomes this person's makeup as it
+    is, with no edit, and is selected for its style (the groom's: for every style). New looks are hair edits of the
+    uploaded photo, and the shots keep the person's own makeup. Asking again reuses the same one."""
+    with request.app.state.db.connect(write=True) as conn:
+        project = get_project(conn, project_id)
+        source = project[f'person_{body.person}_image_id']
+        if not source:
+            error(409, 'photos_missing', '请先上传这个人的照片')
+        role = role_of(project, body.person)
+        if role == 'bride':
+            _check_bride_style(conn, project_id, body.style_id)
+        elif body.style_id is not None:
+            error(422, 'invalid_style', '新郎的修脸照所有风格共用，不需要指定风格')
+        style_clause = 'style_id IS NULL' if body.style_id is None else 'style_id=?'
+        existing = conn.execute(
+            f'SELECT * FROM makeups WHERE project_id=? AND person=? AND {style_clause} AND skipped=1 AND source_asset_id=? '
+            'AND discarded_at IS NULL ORDER BY rowid DESC LIMIT 1',
+            (project_id, body.person, *(() if body.style_id is None else (body.style_id,)), source)).fetchone()
+        if existing is not None and makeup_problem(project, existing) is None:
+            response.status_code = 200
+            makeup_id = existing['id']
+        else:
+            makeup_id, now = new_id(), utc_now()
+            # No edit: no colour family, fine settings or glasses; the level only fills the required column.
+            conn.execute(
+                'INSERT INTO makeups (id,project_id,person,role,style_id,makeup_level,source_asset_id,styling_version,status,prompt,'
+                "image_asset_id,created_at,finished_at,skipped) VALUES (?,?,?,?,?,?,?,?,'ready','',?,?,?,1)",
+                (makeup_id, project_id, body.person, role, body.style_id, makeup_level_of(project, role), source, STYLING_VERSION,
+                 unedited_copy(conn, project_id, source, source, now), now, now))
+            conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project_id))
+        select_makeup(conn, _get_makeup(conn, makeup_id))
+        return makeup_response(project, _get_makeup(conn, makeup_id))
 
 
 @router.post('/makeups/{makeup_id}/retry', response_model=Makeup)
@@ -1736,9 +1928,61 @@ def upload_image(project_id: str, request: Request, person: Literal['a', 'b'] = 
         conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
                      (upload_id, project_id, upload_path, 'upload', now))
         # 'original' marks a person photo used as a reference (stale-photo checks rely on it).
-        conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at,source_asset_id) VALUES (?,?,?,?,?,?)',
-                     (asset_id, project_id, relative, 'original', now, upload_id))
+        conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at,source_asset_id,person,facing) '
+                     'VALUES (?,?,?,?,?,?,?,?)', (asset_id, project_id, relative, 'original', now, upload_id, person, angle))
         conn.execute(f'UPDATE projects SET {upload_column(person, angle)}=?,updated_at=? WHERE id=?', (asset_id, now, project_id))
+        return project_response(conn, get_project(conn, project_id))
+
+
+@router.post('/projects/{project_id}/images/pair', response_model=ProjectDetail)
+def upload_pair_image(project_id: str, request: Request, file: UploadFile = File(...)):
+    """A couple photo (V7.126): split into the two people's front photos, the left one for person A and the right
+    one for person B (the user swaps the roles if needed). Each is stored as if it had been uploaded alone, both on
+    the one untouched upload."""
+    content = file.file.read()
+    try:
+        image_format(content)
+    except ValueError as exc:
+        error(422, 'invalid_image', str(exc))
+    try:
+        prepared = request.app.state.photo_preparer.prepare_pair(content)
+    except PhotoRejected as exc:
+        error(422, 'unusable_photo', exc.message)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        error(422, 'invalid_image', '无法读取这张照片，请换一张后重试')
+    upload_id, now = new_id(), utc_now()
+    with request.app.state.db.connect(write=True) as conn:
+        get_project(conn, project_id)
+        config = request.app.state.config
+        try:
+            upload_path = save_image(config, project_id, upload_id, content, original=True)
+            people = [(person, new_id(), picture) for person, picture in zip('ab', prepared)]
+            paths = [save_image(config, project_id, asset_id, picture, original=True) for _p, asset_id, picture in people]
+        except OSError:
+            logger.exception('Upload storage failed for project %s', project_id)
+            error(507, 'storage_error', '照片保存失败，请检查存储空间及目录权限')
+        conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
+                     (upload_id, project_id, upload_path, 'upload', now))
+        for (person, asset_id, _picture), relative in zip(people, paths):
+            conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at,source_asset_id,person,facing) '
+                         "VALUES (?,?,?,?,?,?,?,'front')", (asset_id, project_id, relative, 'original', now, upload_id, person))
+            conn.execute(f"UPDATE projects SET {upload_column(person, 'front')}=?,updated_at=? WHERE id=?", (asset_id, now, project_id))
+        return project_response(conn, get_project(conn, project_id))
+
+
+@router.put('/projects/{project_id}/images/{person}/{angle}', response_model=ProjectDetail)
+def choose_image(project_id: str, person: Literal['a', 'b'], angle: Literal['front', 'left', 'right', 'left_full', 'right_full'],
+                 body: PhotoChoice, request: Request):
+    """Use an earlier photo of this person and angle again (2026-11-17). Replacing a photo keeps the old one and
+    everything made from it; looks and makeups are tied to the photo they were made from, so switching back makes
+    them usable again and the ones of the other photo wait until it is chosen again."""
+    with request.app.state.db.connect(write=True) as conn:
+        get_project(conn, project_id)
+        found = conn.execute("SELECT 1 FROM image_assets WHERE id=? AND project_id=? AND asset_type='original' AND person=? AND facing=?",
+                             (body.asset_id, project_id, person, angle)).fetchone()
+        if found is None:
+            error(404, 'photo_not_found', '这张照片不是这个人这个角度上传过的照片')
+        conn.execute(f'UPDATE projects SET {upload_column(person, angle)}=?,updated_at=? WHERE id=?', (body.asset_id, utc_now(), project_id))
         return project_response(conn, get_project(conn, project_id))
 
 
@@ -1776,11 +2020,23 @@ def create_previews(project_id: str, body: PreviewCreate, request: Request, resp
             return batch_response(conn, existing)
         if not project['person_a_image_id'] or not project['person_b_image_id']:
             error(409, 'photos_missing', '请先上传两个人的照片')
-        model_id = body.model if body.model is not None else request.app.state.db.get_default_model()
+        provider, model_id = _edit_choice(request, 'preview', body.model)
         model = get_model(model_id)
-        if model is None or (body.model is not None and not _offered(request, body.model)):
+        if model is None:
             invalid_model()
-        style_ids = body.style_ids if body.style_ids is not None else list(DEFAULT_PREVIEW_STYLE_IDS)
+        # V7.115: samples made again by id keep their own style, room and outfit.
+        refresh = None
+        if body.slot_ids is not None:
+            if body.style_ids is not None or body.rooms or body.outfits:
+                error(422, 'invalid_slots', '重新生成已有样片时不能同时指定风格、场景或服饰')
+            if not body.slot_ids or len(set(body.slot_ids)) != len(body.slot_ids):
+                error(422, 'invalid_slots', '请选择要重新生成的样片')
+            refresh = [conn.execute("SELECT * FROM photo_slots WHERE id=? AND project_id=? AND kind='preview'",
+                                    (slot_id, project_id)).fetchone() for slot_id in body.slot_ids]
+            if None in refresh or any(slot['style_id'] not in STYLE_BY_ID for slot in refresh):
+                error(404, 'slot_not_found', '样片不存在，请刷新后重试')
+        style_ids = (list(dict.fromkeys(slot['style_id'] for slot in refresh)) if refresh is not None else
+                     body.style_ids if body.style_ids is not None else list(DEFAULT_PREVIEW_STYLE_IDS))
         if not style_ids or len(set(style_ids)) != len(style_ids) or any(style not in STYLE_BY_ID for style in style_ids):
             error(422, 'invalid_styles', '请选择有效且不重复的风格')
         # A retired style may only refresh a sample this project already has.
@@ -1798,7 +2054,7 @@ def create_previews(project_id: str, body: PreviewCreate, request: Request, resp
                 error(422, 'invalid_room', f'「{STYLE_BY_ID[style_id]["name"] if style_id in STYLE_BY_ID else style_id}」没有这个场景，请重新选择')
             rooms[style_id] = picked
         for style_id in style_ids:
-            if has_rooms(style_id):
+            if refresh is None and has_rooms(style_id):
                 rooms.setdefault(style_id, [default_room(style_id)])
         # V7.37: an outfit picked with the room is checked here and saved as the project's choice below.
         for style_id, outfit_id in (body.outfits or {}).items():
@@ -1810,6 +2066,21 @@ def create_previews(project_id: str, body: PreviewCreate, request: Request, resp
             conn.execute('INSERT INTO project_outfits (project_id,style_id,outfit_id) VALUES (?,?,?) '
                          'ON CONFLICT(project_id,style_id) DO UPDATE SET outfit_id=excluded.outfit_id', (project_id, style_id, outfit_id))
         outfits = style_outfits(conn, project)
+        # V7.115: one sample per style, room and outfit. A new sample wears the style's chosen outfit; one made again
+        # keeps its own, and one from before outfits takes the chosen outfit (its card, unless that one exists).
+        targets: dict[tuple, str | None] = {}
+        if refresh is None:
+            for style_id in style_ids:
+                if style_id in RETIRED_STYLE_IDS:
+                    continue  # it only refreshes its samples, below
+                for room in rooms.get(style_id, [None]):
+                    targets[(style_id, room, outfits.get(style_id))] = None
+            refresh = [slot for style_id in style_ids if style_id in RETIRED_STYLE_IDS for slot in conn.execute(
+                "SELECT * FROM photo_slots WHERE project_id=? AND kind='preview' AND style_id=? ORDER BY created_at,rowid",
+                (project_id, style_id))]
+        for slot in refresh:
+            outfit = slot['outfit_id'] if slot['outfit_id'] is not None else outfits.get(slot['style_id'])
+            targets.setdefault((slot['style_id'], slot['room_id'], outfit), slot['id'])
         pairs = {}
         for style_id in style_ids:
             bride, groom = selected[style_id]['bride'], selected[style_id]['groom']
@@ -1824,28 +2095,33 @@ def create_previews(project_id: str, body: PreviewCreate, request: Request, resp
         conn.execute('INSERT INTO generation_batches (id,project_id,batch_type,client_request_id,created_at) VALUES (?,?,?,?,?)', (batch_id, project_id, 'preview', body.client_request_id, now))
         # Samples are always portrait; the director decides frames only for photo sets.
         preview_ratio = _shot_ratio(request, 'portrait')
-        for style_id, room in [(style_id, room) for style_id in style_ids for room in rooms.get(style_id, [None])]:
+        for (style_id, room, outfit), refreshed in targets.items():
             looks = pairs[style_id]
             references, _ = _build_references(project, looks=looks)
             # A sample is shot in its room's first area, the room's main picture.
             area = 1 if room is not None else None
-            art, needed = _add_style_art(conn, request, project_id, style_id, outfits.get(style_id), references, room, area)
+            art, needed = _add_style_art(conn, request, project_id, style_id, outfit, references, room, area)
             if needed > model.max_reference_images:
                 error(422, 'invalid_model', '所选模型支持的参考照片数量不足')
-            snapshot = _fresh_snapshot(request, model_id, preview_ratio, looks, outfit=outfits.get(style_id),
+            snapshot = _fresh_snapshot(request, provider, model_id, preview_ratio, looks, outfit=outfit,
                                        art_style=style_id if art else None, room=room, area=area)
-            slot = conn.execute("SELECT id FROM photo_slots WHERE project_id=? AND kind='preview' AND style_id=? AND room_id IS ?",
-                                (project_id, style_id, room)).fetchone()
+            slot = conn.execute("SELECT id FROM photo_slots WHERE project_id=? AND kind='preview' AND style_id=? AND room_id IS ? "
+                                'AND outfit_id IS ?', (project_id, style_id, room, outfit)).fetchone()
+            if slot is None and refreshed is not None:
+                # A sample from before outfits now records the outfit it is made again in.
+                conn.execute('UPDATE photo_slots SET outfit_id=? WHERE id=?', (outfit, refreshed))
+                slot = {'id': refreshed}
             slot_id = slot['id'] if slot else new_id()
             if slot is None:
-                conn.execute('INSERT INTO photo_slots (id,project_id,batch_id,kind,style_id,room_id,created_at) VALUES (?,?,?,?,?,?,?)',
-                             (slot_id, project_id, batch_id, 'preview', style_id, room, now))
+                conn.execute('INSERT INTO photo_slots (id,project_id,batch_id,kind,style_id,room_id,outfit_id,created_at) VALUES (?,?,?,?,?,?,?,?)',
+                             (slot_id, project_id, batch_id, 'preview', style_id, room, outfit, now))
             conn.execute(
                 'INSERT INTO generation_tasks (id,project_id,batch_id,target_slot_id,status,reference_image_ids,style_id,prompt,model_config_snapshot,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
                 (new_id(), project_id, batch_id, slot_id, 'waiting', json.dumps(references), style_id,
-                 pair_looks(compose_preview_prompt(style_id, preview_ratio, styled=True, outfit=outfits.get(style_id),
-                                                   makeup_style=makeup_style_of(looks[0]), art=art, room=room,
-                                                   jewelry=looks[0]['jewelry_id'] is not None)), snapshot, utc_now()),
+                 pair_looks(compose_preview_prompt(style_id, preview_ratio, styled=True, outfit=outfit,
+                                                   makeup_style=shot_makeup_style(looks[0]), art=art, room=room,
+                                                   jewelry=looks[0]['jewelry_id'] is not None,
+                                                   height=project['height_gap'])), snapshot, utc_now()),
             )
         conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project_id))
         result = batch_response(conn, get_batch(conn, batch_id))
@@ -1859,7 +2135,11 @@ def create_moment_draft(project_id: str, body: MomentDraftCreate, request: Reque
     count = body.count
     if count not in (4, 8, 12, 20):
         error(422, 'invalid_count', '拍摄数量必须是 4、8、12 或 20')
-    with request.app.state.db.connect(write=True) as conn:
+    actions = _clean_actions(body.actions, count)
+    # A read transaction around the director call, which takes minutes for a large set; holding a write lock that long
+    # made every other write (task dispatch, the user's other clicks) fail with 'database is locked'. WAL lets the
+    # writes go on beside this read; the draft is stored in a short write transaction of its own.
+    with request.app.state.db.connect() as conn:
         project = get_project(conn, project_id)
         if not project['person_a_image_id'] or not project['person_b_image_id']:
             error(409, 'photos_missing', '请先上传两个人的照片')
@@ -1878,17 +2158,34 @@ def create_moment_draft(project_id: str, body: MomentDraftCreate, request: Reque
         room, _area = _source_room(source, f'「{style["name"]}」样片')
         # With the preview or the style art as a reference image, every shot stays in one scene (docs/prompts.md 7.2).
         single_variant = _single_scene(request, preview['style_id'], outfit, room)
-        scene = director_scene_text(preview['style_id'], single_variant=single_variant, outfit=outfit, room=room)
+        # V7.122: a welcome-board set keeps the style's outfit, look and room; only the shooting direction changes.
+        welcome = body.purpose == 'welcome'
+        # V7.187: 强制正脸 for an album set; welcome shots look into the lens already.
+        front_faces = body.front_faces and not welcome
+        facings = front_faces_facings() if front_faces else _project_facings(project)
+        scene = director_scene_text(preview['style_id'], single_variant=single_variant, outfit=outfit, room=room, welcome=welcome,
+                                    height=project['height_gap'])
+        # V7.134: the composition covers only the shots the user left to the director.
+        free = count - len(actions)
+        shot_requirement = (welcome_shot_requirement(free, posed=len(actions)) if welcome
+                            else _shot_requirement(free, atmospheric=style.get('atmospheric', False),
+                                                     lens_gaze=style.get('lens_gaze', False), posed=len(actions),
+                                                     unbounded=style.get('director_unbounded', False),
+                                                     front_faces=front_faces))
         result = _director_write(request, style=style['name'], scene=scene,
                                  images=_director_images(request, preview['style_id'], room, single_variant),
                                  scene_count=director_scene_count(preview['style_id'], single_variant=single_variant, room=room),
-                                 count=count,
-                                 shot_requirement=_shot_requirement(count, atmospheric=style.get('atmospheric', False)), avoid_titles=avoid,
-                                 facings=_project_facings(project))
-        now, draft_id = utc_now(), new_id()
-        director_model = request.app.state.db.get_director_model() or ('mock' if request.app.state.config.generator == 'mock' else None)
-        conn.execute('INSERT INTO moment_drafts (id,project_id,preview_slot_id,style_id,director_model,moments,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
-                     (draft_id, project_id, preview_slot_id, preview['style_id'], director_model,
+                                 count=count, shot_requirement=shot_requirement, avoid_titles=avoid,
+                                 facings=facings, welcome=welcome, actions=actions,
+                                 unbounded=style.get('director_unbounded', False) and not welcome)
+    now, draft_id = utc_now(), new_id()
+    director_model = request.app.state.db.get_director_model() or ('mock' if request.app.state.config.generator == 'mock' else None)
+    with request.app.state.db.connect(write=True) as conn:
+        get_project(conn, project_id)  # deleted while the director was writing: 404, not a foreign key error
+        if conn.execute('SELECT 1 FROM photo_slots WHERE id=?', (preview_slot_id,)).fetchone() is None:
+            error(404, 'slot_not_found', '样片位置不存在')
+        conn.execute('INSERT INTO moment_drafts (id,project_id,preview_slot_id,style_id,director_model,purpose,front_faces,moments,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                     (draft_id, project_id, preview_slot_id, preview['style_id'], director_model, body.purpose, int(front_faces),
                       json.dumps([moment_dict(item) for item in result], ensure_ascii=False), now, now))
         row = conn.execute('SELECT * FROM moment_drafts WHERE id=?', (draft_id,)).fetchone()
         return _draft_response(row, [moment_dict(item) for item in result])
@@ -1925,7 +2222,11 @@ def patch_moment(draft_id: str, index: int, body: MomentPatch, request: Request)
 
 @router.post('/moment-drafts/{draft_id}/moments/{index}/rewrite', response_model=MomentDraft)
 def rewrite_moment(draft_id: str, index: int, body: MomentRewrite, request: Request):
-    with request.app.state.db.connect(write=True) as conn:
+    if body.shot_size and body.action is not None:
+        error(422, 'invalid_rewrite', '改景别和按动作重写不能同时进行')
+    action = _clean_actions([body.action], 1)[0] if body.action is not None else None
+    # Read, call the director, then write in a short transaction, as create_moment_draft does.
+    with request.app.state.db.connect() as conn:
         row, moments = _load_draft(conn, draft_id)
         if row['used_by_batch_id']:
             error(409, 'draft_used', '导演方案已经用于拍摄，不能再修改')
@@ -1933,32 +2234,57 @@ def rewrite_moment(draft_id: str, index: int, body: MomentRewrite, request: Requ
             error(404, 'moment_not_found', '动作瞬间不存在')
         preview = conn.execute('SELECT * FROM photo_slots WHERE id=?', (row['preview_slot_id'],)).fetchone()
         style = STYLE_BY_ID[row['style_id']]
-        facings = _project_facings(get_project(conn, row['project_id']))
+        project = get_project(conn, row['project_id'])
+        facings = front_faces_facings() if row['front_faces'] else _project_facings(project)
         source = _slot_source_task(conn, preview) if preview is not None else None
         outfit = _source_outfit(source, f'「{style["name"]}」样片') if source is not None else None
         room = _source_room(source, f'「{style["name"]}」样片')[0] if source is not None else None
         single_variant = _single_scene(request, row['style_id'], outfit, room)
-        scene = director_scene_text(row['style_id'], single_variant=single_variant, outfit=outfit, room=room)
+        welcome = row['purpose'] == 'welcome'
+        scene = director_scene_text(row['style_id'], single_variant=single_variant, outfit=outfit, room=room, welcome=welcome,
+                                    height=project['height_gap'])
         current = moments[index]
         avoid = [item.title for item in moments]
         if body.shot_size:
             replacement = _director_rewrite_shot(request, style=style['name'], scene=scene, original=current.text,
                                                  images=_director_images(request, row['style_id'], room, single_variant),
                                                  target=body.shot_size, orientation=current.orientation, facings=facings)
-            # Changing the shot size keeps the scene and whether it is an atmosphere shot.
-            replacement = replace(replacement, scene=current.scene, faces_clear=current.faces_clear)
+            # Changing the shot size keeps the scene, whether it is an atmosphere shot, and the action the user asked for.
+            replacement = replace(replacement, scene=current.scene, faces_clear=current.faces_clear,
+                                  requested_action=current.requested_action)
+        elif action is not None:
+            # V7.134: the user's own action for this one shot, at its shot size and orientation; a welcome shot keeps
+            # what the user may have changed by hand rather than the welcome checks.
+            replacement = _director_write(request, style=style['name'], scene=scene,
+                                          images=_director_images(request, row['style_id'], room, single_variant),
+                                          scene_count=director_scene_count(row['style_id'], single_variant=single_variant, room=room),
+                                          count=1, shot_requirement=kept_shot_requirement(current.shot_size, current.orientation),
+                                          avoid_titles=avoid, facings=facings, actions=[action],
+                                          target_shot=current.shot_size, target_orientation=current.orientation,
+                                          unbounded=style.get('director_unbounded', False) and not welcome)[0]
         else:
             replacement = _director_write(request, style=style['name'], scene=scene,
                                           images=_director_images(request, row['style_id'], room, single_variant),
                                           scene_count=director_scene_count(row['style_id'], single_variant=single_variant, room=room),
                                           count=1,
-                                          shot_requirement=f'保持 {SHOT_NAMES[current.shot_size]}。',
-                                          avoid_titles=avoid, facings=facings)[0]
+                                          shot_requirement=(welcome_shot_requirement(1) if welcome
+                                                            else f'保持 {SHOT_NAMES[current.shot_size]}。'
+                                                            + (FRONT_FACES_SHOT if row['front_faces'] else '')),
+                                          avoid_titles=avoid, facings=facings, welcome=welcome,
+                                          unbounded=style.get('director_unbounded', False) and not welcome)[0]
         problems = validate_moment(replacement, avoid_titles=[item.title for item in moments if item is not current], target_shot=body.shot_size,
                                    target_orientation=current.orientation if body.shot_size else None, check_facing_text=True,
                                    allowed_facings=facings)
         if problems:
             error(502, 'director_invalid_output', 'AI 导演没有写出符合要求的方案，请重试')
+
+    with request.app.state.db.connect(write=True) as conn:
+        # Reload: the draft may have been edited by hand or used for shooting while the director was writing.
+        row, moments = _load_draft(conn, draft_id)
+        if row['used_by_batch_id']:
+            error(409, 'draft_used', '导演方案已经用于拍摄，不能再修改')
+        if index >= len(moments):
+            error(404, 'moment_not_found', '动作瞬间不存在')
         moments[index] = replacement
         now = utc_now()
         conn.execute('UPDATE moment_drafts SET moments=?,updated_at=? WHERE id=?',
@@ -1988,9 +2314,9 @@ def create_photo_batch(project_id: str, body: PhotoBatchCreate, request: Request
             error(404, 'slot_not_found', '样片位置不存在')
         if preview['current_version_id'] is None:
             error(409, 'slot_not_ready', '样片尚未生成成功，请等待完成后再拍组')
-        model_id = body.model if body.model is not None else request.app.state.db.get_default_model()
+        provider, model_id = _edit_choice(request, 'photo', body.model)
         model = get_model(model_id)
-        if model is None or (body.model is not None and not _offered(request, body.model)):
+        if model is None:
             invalid_model()
         mode = request.app.state.db.get_batch_reference_mode()
         preview_version = preview['current_version_id']
@@ -2025,15 +2351,15 @@ def create_photo_batch(project_id: str, body: PhotoBatchCreate, request: Request
         for moment, (references, side_references, _needed) in zip(moments, prepared_references):
             aspect_ratio = _shot_ratio(request, moment.orientation)
             area = moment.scene if room is not None else None
-            snapshot = _fresh_snapshot(request, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
+            snapshot = _fresh_snapshot(request, provider, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
                                        preview['style_id'] if art else None, room, area)
             slot_id, task_id = new_id(), new_id()
             conn.execute('INSERT INTO photo_slots (id,project_id,batch_id,kind,style_id,pose_id,pose_name,shot_size,created_at) VALUES (?,?,?,?,?,?,?,?,?)', (slot_id, project_id, batch_id, 'photo', preview['style_id'], None, moment.title, moment.shot_size, utc_now()))
             prompt = compose_moment_prompt(preview['style_id'], moment.text, aspect_ratio, scene=moment.scene,
                                            faces_clear=moment.faces_clear, with_preview=with_preview,
                                            side_references=side_references, styled=True, outfit=outfit,
-                                           makeup_style=makeup_style_of(looks[0]), art=art, room=room,
-                                           jewelry=looks[0]['jewelry_id'] is not None)
+                                           makeup_style=shot_makeup_style(looks[0]), art=art, room=room,
+                                           jewelry=looks[0]['jewelry_id'] is not None, height=project['height_gap'])
             prompt = pair_looks(prompt)
             conn.execute('INSERT INTO generation_tasks (id,project_id,batch_id,target_slot_id,status,reference_image_ids,style_id,pose_id,moment_title,moment_shot_size,prompt,model_config_snapshot,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', (task_id, project_id, batch_id, slot_id, 'waiting', json.dumps(references), preview['style_id'], None, moment.title, moment.shot_size, prompt, snapshot, utc_now()))
         conn.execute('UPDATE moment_drafts SET used_by_batch_id=?,updated_at=? WHERE id=?', (batch_id, now, body.draft_id))
@@ -2128,6 +2454,54 @@ def wash_slot(slot_id: str, body: FaceFixCreate, request: Request, response: Res
     return _picture_edit(slot_id, body, request, response, 'wash')
 
 
+@router.get('/grades', response_model=list[GradeOption])
+def grades():
+    """The film-look grades a picture can get (V7.146)."""
+    return [{'id': grade.id, 'name': grade.name, 'note': grade.note} for grade in GRADES]
+
+
+@router.post('/slots/{slot_id}/grade', response_model=Batch, status_code=201)
+def grade_slot(slot_id: str, body: GradeCreate, request: Request, response: Response):
+    """Colour grade of one picture (V7.146): a film-look lookup table applied locally, no model and no charge. Only
+    colours change. A grade of a graded picture starts again from the picture before the grades, like a wash."""
+    with request.app.state.db.connect(write=True) as conn:
+        existing = conn.execute('SELECT * FROM generation_batches WHERE client_request_id=?', (body.client_request_id,)).fetchone()
+        if existing:
+            response.status_code = 200
+            return batch_response(conn, existing)
+        slot = get_slot(conn, slot_id)
+        project = get_project(conn, slot['project_id'])
+        label = _slot_action_label(conn, slot)
+        if slot['current_version_id'] is None:
+            error(409, 'slot_not_ready', f'{label}尚无成功版本，暂时无法调色')
+        if _slot_is_busy(conn, slot['id']):
+            error(409, 'slot_busy', f'{label}已有任务正在排队或生成，请等它完成后再操作')
+        current = _version_task(conn, slot['current_version_id'])
+        shot = _slot_source_task(conn, slot)
+        if current is None or shot is None:
+            error(409, 'slot_not_ready', f'{label}的当前版本记录不存在，暂时无法调色')
+        source_version_id = slot['current_version_id']
+        while current['regenerate_mode'] == 'grade' and current['source_version_id']:
+            source_version_id = current['source_version_id']
+            current = _version_task(conn, source_version_id)
+            if current is None:
+                error(409, 'slot_not_ready', f'{label}调色之前的版本已不存在，暂时无法调色')
+        grade = body.grade or style_grade(shot['style_id'])
+        spec = {
+            'slot_id': slot['id'], 'style_id': shot['style_id'], 'pose_id': shot['pose_id'],
+            'moment_title': shot['moment_title'], 'moment_shot_size': shot['moment_shot_size'],
+            # The fronts are kept so the graded picture is scored against the couple like any version.
+            'references': json.dumps(_parse_fronts(current['reference_image_ids'], label), ensure_ascii=False),
+            'prompt': '',
+            'snapshot': json.dumps({'generator': 'grade', 'grade': grade, 'aspect_ratio': _source_aspect_ratio(shot, request)},
+                                   ensure_ascii=False),
+            'regenerate_mode': 'grade', 'source_version_id': source_version_id,
+        }
+        result = _insert_regenerate_batch(conn, project['id'], body.client_request_id, [spec])
+    request.app.state.task_manager.notify()
+    return result
+
+
 @router.post('/slots/{slot_id}/hand-analysis', response_model=HandAnalysisRecord)
 def analyze_slot_hands(slot_id: str, request: Request,
                        source_version_id: str = Form(..., min_length=1, max_length=128),
@@ -2183,11 +2557,15 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
                        source_version_id: str = Form(..., min_length=1),
                        prompt: str = Form(..., min_length=1, max_length=2000),
                        model: str = Form(...), provider: Literal['88api', 'pptoken', 'ark'] = Form(...),
-                       method: Literal['crop', 'native', 'reference'] = Form('native'),
+                       method: Literal['crop', 'native', 'reference', 'text'] = Form('native'),
                        hand_analysis: str | None = Form(None, max_length=20000),
                        markup: UploadFile | None = File(None), mask: UploadFile | None = File(None)):
     """One annotation of the version visible in the editor; duplicates never create a second paid task."""
-    if (markup is None) == (mask is None):
+    # V7.120: 'text' sends the whole picture and the request only, without a mark.
+    if method == 'text':
+        if markup is not None or mask is not None:
+            error(422, 'invalid_annotation', '整图文字修改不需要标记，请切换编辑方式或清空标记')
+    elif (markup is None) == (mask is None):
         error(422, 'invalid_annotation', '请提供一个标记图或蒙版，两者不能同时提交')
     if method in ('reference', 'crop') and mask is not None:
         error(422, 'invalid_annotation', '这种编辑方式需要标记图，不能使用蒙版')
@@ -2199,16 +2577,19 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
     definition = get_model(model)
     if definition is None or model not in REGIONAL_EDIT_MODELS or provider not in definition.providers:
         error(422, 'invalid_model', '请选择所选服务支持的局部编辑模型（GPT Image 2.5、2.6、Nano Banana 2.1 或 Seedream 5.5）')
-    if model in CROP_ONLY_MODELS and method != 'crop':
-        error(422, 'method_unsupported', f'{definition.name} 只支持「放大局部修」，请换这种方式或换 GPT Image 模型')
+    if model in NO_MARKUP_MODELS and method not in ('crop', 'reference', 'text'):
+        error(422, 'method_unsupported', f'{definition.name} 不支持原生圈选和蒙版，请换一种编辑方式或换 GPT Image 模型')
     problem = _provider_problem(request, provider)
     if problem:
         error(422, 'provider_unavailable', problem)
-    kind, upload = ((method if method in ('reference', 'crop') else 'markup', markup) if markup is not None
-                    else ('mask', mask))
-    content = upload.file.read(MAX_ANNOTATION_BYTES + 1)
-    if not content or len(content) > MAX_ANNOTATION_BYTES:
-        error(422, 'invalid_annotation', '标记图不能为空，且不能超过 50 MB')
+    if method == 'text':
+        kind, content = 'text', b''
+    else:
+        kind, upload = ((method if method in ('reference', 'crop') else 'markup', markup) if markup is not None
+                        else ('mask', mask))
+        content = upload.file.read(MAX_ANNOTATION_BYTES + 1)
+        if not content or len(content) > MAX_ANNOTATION_BYTES:
+            error(422, 'invalid_annotation', '标记图不能为空，且不能超过 50 MB')
     diagnosis = None
     if hand_analysis is not None:
         try:
@@ -2217,6 +2598,8 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
             error(422, 'invalid_hand_analysis', '手部诊断记录无效，请重新分析或使用手动修改要求')
         if diagnosis.source_version_id != source_version_id or diagnosis.selected_region_index is None:
             error(422, 'invalid_hand_analysis', '手部诊断与本次修复目标不一致，请重新分析')
+        if kind == 'text' and diagnosis.scope == 'selection':
+            error(422, 'invalid_hand_analysis', '整图文字修改没有圈选，不能关联圈选诊断；请换整图标记修改或使用手动修改要求')
     fingerprint = hashlib.sha256(json.dumps(
         [slot_id, source_version_id, prompt, model, provider, kind, hashlib.sha256(content).hexdigest(),
          *([diagnosis.model_dump()] if diagnosis is not None else [])],
@@ -2252,21 +2635,23 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
                 error(409, 'slot_not_ready', '原图版本记录不完整，暂时无法局部编辑')
             try:
                 size = oriented_size(asset_path(config, source['file_path']))
-                annotation = validate_annotation(content, size, kind)
+                annotation = None if kind == 'text' else validate_annotation(content, size, kind)
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                 error(422, 'invalid_annotation', str(exc))
             if diagnosis is not None:
                 if diagnosis.image_size != list(size) or (diagnosis.scope == 'selection' and (
                     diagnosis.annotation_kind != kind or diagnosis.annotation_sha256 != hashlib.sha256(annotation).hexdigest())):
                     error(422, 'invalid_hand_analysis', '标记或编辑方式已改变，请重新分析或使用手动修改要求')
-            asset_id, now = new_id(), utc_now()
-            try:
-                relative = save_image(config, slot['project_id'], asset_id, annotation)
-            except OSError:
-                logger.exception('Annotation storage failed for slot %s', slot_id)
-                error(507, 'storage_error', '标记保存失败，请检查存储空间及目录权限')
-            conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
-                         (asset_id, slot['project_id'], relative, 'edit_' + kind, now))
+            asset_id = None
+            if annotation is not None:
+                asset_id, now = new_id(), utc_now()
+                try:
+                    relative = save_image(config, slot['project_id'], asset_id, annotation)
+                except OSError:
+                    logger.exception('Annotation storage failed for slot %s', slot_id)
+                    error(507, 'storage_error', '标记保存失败，请检查存储空间及目录权限')
+                conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
+                             (asset_id, slot['project_id'], relative, 'edit_' + kind, now))
             # V7.79 'crop': the marked area is edited enlarged to 1024x1024 and laid back at the source size.
             output = ({'size': '1024x1024'} if kind == 'crop' else
                       {'size': 'auto', 'quality': 'medium', 'output_format': 'png'})
@@ -2278,7 +2663,7 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
                 snapshot['hand_analysis'] = diagnosis.model_dump()
             spec = {'slot_id': slot_id, 'style_id': shot['style_id'], 'pose_id': shot['pose_id'],
                     'moment_title': shot['moment_title'], 'moment_shot_size': shot['moment_shot_size'],
-                    'references': json.dumps(_parse_json_list(current['reference_image_ids'], '原图')[:2]),
+                    'references': json.dumps(_parse_fronts(current['reference_image_ids'], '原图')),
                     'prompt': prompt, 'snapshot': json.dumps(snapshot, ensure_ascii=False),
                     'regenerate_mode': 'regional_edit', 'source_version_id': source_version_id}
             result = _insert_regenerate_batch(conn, slot['project_id'], client_request_id, [spec])
@@ -2494,13 +2879,90 @@ def _safe_filename(value: str, fallback: str) -> str:
     return value.strip('. ') or fallback
 
 
+@router.post('/projects/{project_id}/proofs', response_model=ProofExport)
+def export_proofs(project_id: str, request: Request, body: ProofExportCreate):
+    """The proof sheet (2026-11-16): the finished samples and photos picked for the customer, small and numbered,
+    written into {proof_dir}/{project name}/ for the Netdisk client to upload. 2026-11-17 (user: 我导出肯定希望可以选择
+    啊？有明显瑕疵的也导出给客户看？): only the picked ones; the folder then holds exactly them, so a picture left out
+    is taken out of it. A number is given the first time a photo is exported, in album order, and never reused.
+    2026-11-17: each export chooses full size or 1600 px, the settings' watermark text or none, and the number drawn on
+    the picture or not."""
+    db, config = request.app.state.db, request.app.state.config
+    root = db.get_proof_dir()
+    if root is None:
+        error(409, 'proof_dir_missing', '还没有设置选片文件夹：请到「设置 → 选片文件夹」填写百度网盘会自动上传的文件夹')
+    if not local_folder(root).is_dir():
+        error(422, 'invalid_proof_dir', f'选片文件夹不存在：{root}，请到设置里重新填写')
+    if not body.slot_ids:
+        error(422, 'no_photos', '请先勾选要给客人看的照片')
+    watermark = db.get_proof_watermark() if body.watermark else None
+    if body.watermark and watermark is None:
+        error(409, 'proof_watermark_missing', '还没有设置水印文字：请到「设置 → 选片文件夹」填写水印文字，或导出时不加水印')
+    if len(set(body.slot_ids)) != len(body.slot_ids):
+        error(422, 'invalid_slots', '作品位置不能重复')
+    # Numbers are given in one short write; the pictures are made after it, so the generation queue never waits
+    # on the database while thirty pictures are shrunk.
+    with db.connect(write=True) as conn:
+        project = get_project(conn, project_id)
+        # Samples go in too (2026-11-16, the user: 所有的都可以选中); only samples of live styles, the ones the
+        # workspace shows.
+        live = {style['id'] for style in STYLES}
+        rows = {row['id']: row for row in conn.execute(
+            "SELECT s.id,s.kind,s.style_id,s.proof_number,asset.file_path FROM photo_slots s "
+            "JOIN photo_versions v ON v.id=s.current_version_id JOIN image_assets asset ON asset.id=v.image_asset_id "
+            "WHERE s.project_id=? ORDER BY s.created_at,s.rowid", (project_id,)).fetchall()
+            if row['kind'] == 'photo' or row['style_id'] in live}
+        if any(slot_id not in rows for slot_id in body.slot_ids):
+            error(422, 'invalid_slots', '选择的照片不属于该项目，或者还没有生成完成')
+        picked = set(body.slot_ids)
+        counter = project['proof_counter']
+        numbered = []
+        for row in rows.values():
+            if row['id'] not in picked:
+                continue
+            number = row['proof_number']
+            if number is None:
+                counter += 1
+                number = counter
+                conn.execute('UPDATE photo_slots SET proof_number=? WHERE id=?', (number, row['id']))
+            numbered.append((number, asset_path(config, row['file_path'])))
+        conn.execute('UPDATE projects SET proof_counter=? WHERE id=?', (counter, project_id))
+        conn.execute('UPDATE photo_slots SET proof_shown=0 WHERE project_id=?', (project_id,))
+        conn.executemany('UPDATE photo_slots SET proof_shown=1 WHERE id=?', [(slot_id,) for slot_id in picked])
+    missing = [number for number, path in numbered if not path.is_file()]
+    if missing:
+        error(422, 'invalid_slots', f"这些编号的照片文件不存在：{'、'.join(f'{n:02d}' for n in missing)}")
+    name = _safe_filename(project['name'], 'project')
+    folder = local_folder(root) / name
+    try:
+        folder.mkdir(exist_ok=True)
+        keep = set()
+        written = 0
+        for number, path in numbered:
+            file_name, content = proof_image(path, number, original=body.original, show_number=body.number,
+                                             watermark=watermark)
+            keep.add(file_name)
+            written += write_if_changed(folder / file_name, content)
+        removed = sorted(path.name for path in folder.iterdir() if PROOF_FILE.match(path.name) and path.name not in keep)
+        for stale in removed:
+            (folder / stale).unlink()
+    except OSError as failure:
+        logger.exception('Proof export failed for project %s', project_id)
+        error(500, 'storage_error', f'写入选片文件夹失败：{failure}')
+    separator = '\\' if '\\' in root else '/'
+    return {'folder': root.rstrip('\\/') + separator + name, 'count': len(numbered), 'written': written, 'removed': removed}
+
+
 @router.post('/projects/{project_id}/export')
 def export_project(project_id: str, request: Request, body: ExportCreate | None = Body(default=None)):
     body = body or ExportCreate()
     db, config = request.app.state.db, request.app.state.config
     with db.connect() as conn:
         project = get_project(conn, project_id)
-        query = "SELECT s.*,v.image_asset_id,asset.file_path FROM photo_slots s JOIN photo_versions v ON v.id=s.current_version_id JOIN image_assets asset ON asset.id=v.image_asset_id WHERE s.project_id=? AND s.kind='photo' ORDER BY s.created_at,s.rowid"
+        # Without a choice it is the album's photos; chosen slots may be samples too (2026-11-16: the customer picks
+        # samples and photos alike from the proof sheet).
+        kinds = "s.kind='photo'" if body.slot_ids is None else "s.kind IN ('preview','photo')"
+        query = f"SELECT s.*,v.image_asset_id,asset.file_path FROM photo_slots s JOIN photo_versions v ON v.id=s.current_version_id JOIN image_assets asset ON asset.id=v.image_asset_id WHERE s.project_id=? AND {kinds} ORDER BY s.created_at,s.rowid"
         rows = conn.execute(query, (project_id,)).fetchall()
         if body.slot_ids is not None:
             if len(set(body.slot_ids)) != len(body.slot_ids):

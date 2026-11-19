@@ -61,7 +61,8 @@ def test_every_picture_gets_one_ai_face_fix_of_the_whole_picture_with_its_looks(
         assert json.loads(row['reference_image_ids']) == looks
         # V7.27: the fix records the service it goes to.
         assert json.loads(row['model_config_snapshot']) == {'generator': 'face_fix', 'model': 'gpt-image-2', 'aspect_ratio': '3:4',
-                                                            'bride_reference': 'look', 'provider': '88api'}
+                                                            'bride_reference': 'look', 'provider': '88api',
+                                                            'gpt_quality': 'xhigh'}
         slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
         assert slot['current_version']['version_number'] == 2 and slot['current_version']['source_version_id']
         assert slot['look_ids'] is not None                     # the fixed picture keeps its sample's looks
@@ -519,7 +520,7 @@ def test_a_wash_is_one_4k_edit_of_the_current_picture_with_its_own_model(app_fac
             super().__init__()
             self.resolutions = []
 
-        def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None):
+        def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None, quality=None):
             self.resolutions.append(resolution)
             return super().generate_image(images, prompt, model, aspect_ratio)
 
@@ -578,8 +579,9 @@ def test_hand_fixes_and_washes_each_go_to_their_own_service(app_factory):
 
         project = create_project(client)
         wait_batch(client, preview_batch(client, project['id'], style_ids=['city_story'])['id'])
-        # The shot follows the image service; its automatic face fix follows the face setting, on 88API.
-        assert generator.models[-2:] == ['gpt-image-2', 'gemini-3-pro-image'] and generator.providers[-2:] == [None, '88api']
+        # The shot follows the image service (recorded since 2026-11-18); its automatic face fix follows the face
+        # setting, on 88API.
+        assert generator.models[-2:] == ['gpt-image-2', 'gemini-3-pro-image'] and generator.providers[-2:] == ['88api', '88api']
         slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
         hands = client.post(f"/api/slots/{slot['id']}/hand-fix", json={'client_request_id': 'hands'})
         wait_batch(client, hands.json()['id'])

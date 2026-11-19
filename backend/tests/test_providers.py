@@ -2,6 +2,7 @@
 only one offers always goes there; PPTOKEN can be selected only when its key is configured."""
 
 import base64
+import json
 import logging
 from dataclasses import replace
 
@@ -14,7 +15,7 @@ from app.config import Config, load_config
 from app.generator import GeneratorError, OutcomeKind, ProviderGenerator
 from app.main import create_app
 from app.photo_prep import PassthroughPhotoPreparer
-from conftest import PNG, ScriptedGenerator, create_project, ensure_looks
+from conftest import PNG, ScriptedGenerator, create_project, ensure_looks, preview_batch, wait_batch
 
 KEY_88, KEY_PP = 'sk-88api-test-key', 'sk-pptoken-test-key'
 
@@ -124,9 +125,52 @@ def test_pptoken_cannot_be_selected_without_its_key(tmp_path):
         assert client.get('/api/settings').json()['image_provider'] == '88api'
 
 
-def test_gpt_quality_is_max_on_pptoken_and_xhigh_on_88api(tmp_path):
-    from app.api88 import Api88Generator
-    from app.config import Config
+@pytest.mark.parametrize('provider', ['PPTOKEN', '88API'])
+def test_gpt_requests_send_the_tier_they_are_given_on_every_service(tmp_path, provider):
+    # 2026-11-16: no service has a tier of its own; a request naming none (tools using the client) asks for xhigh.
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)['quality'])
+        return image_response()
+
     config = Config(tmp_path / 'data', 1, '88api', 0, api_key='k')
-    assert Api88Generator(config, provider='PPTOKEN')._quality == 'max'
-    assert Api88Generator(config)._quality == 'xhigh'
+    generator = Api88Generator(config, provider=provider, transport=httpx.MockTransport(handler))
+    generator.generate_image([], 'prompt', 'gpt-image-2.6-sunburst', '3:4', '2K', quality='max')
+    generator.generate_image([], 'prompt', 'gpt-image-2.6-sunburst', '3:4', '2K')
+    assert sent == ['max', 'xhigh']
+
+
+def test_gpt_requests_ask_for_the_settings_tier_unless_the_task_recorded_one(tmp_path):
+    class Recorder:
+        def __init__(self):
+            self.qualities = []
+
+        def generate_image(self, images, prompt, model, aspect_ratio, **kwargs):
+            self.qualities.append(kwargs.get('quality'))
+            return PNG
+
+    tier, recorder = ['max'], Recorder()
+    router = ProviderGenerator({'88api': recorder, 'pptoken': recorder}, lambda: 'pptoken', lambda: tier[0])
+    router.generate_image([], 'p', 'gpt-image-2.6-sunburst', '3:4')                    # makeups, looks, style arts
+    router.generate_image([], 'p', 'gpt-image-2.6-sunburst', '3:4', quality='high')    # a task made at 'high'
+    tier[0] = 'medium'
+    router.generate_image([], 'p', 'gpt-image-2.6-sunburst', '3:4')
+    router.generate_image([], 'p', 'gemini-nano-banana-2.1', '3:4')                    # Gemini has no tier
+    assert recorder.qualities == ['max', 'high', 'medium', None]
+
+
+def test_the_gpt_tier_is_a_setting_recorded_on_each_task_and_sent_with_it(app_factory):
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator) as (client, app):
+        assert client.get('/api/settings').json()['gpt_quality'] == 'xhigh'
+        assert client.patch('/api/settings', json={'gpt_quality': 'low'}).status_code == 422
+        assert client.patch('/api/settings', json={'gpt_quality': 'max'}).json()['gpt_quality'] == 'max'
+        project = create_project(client)
+        batch = preview_batch(client, project['id'])
+        wait_batch(client, batch['id'])
+        with app.state.db.connect() as conn:
+            row = conn.execute('SELECT model_config_snapshot FROM generation_tasks WHERE batch_id=?', (batch['id'],)).fetchone()
+        assert json.loads(row['model_config_snapshot'])['gpt_quality'] == 'max' and generator.qualities[-1] == 'max'
+        # Only GPT models have a tier to record.
+        assert app.state.db.gpt_quality_for('gemini-nano-banana-2.1') is None

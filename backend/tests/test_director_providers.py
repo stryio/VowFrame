@@ -77,3 +77,22 @@ def test_a_service_without_a_director_key_cannot_be_selected_even_if_its_image_k
         refused = client.patch('/api/settings', json={'director_provider': 'pptoken'})
         assert refused.status_code == 409 and refused.json()['detail']['code'] == 'provider_unavailable'
         assert client.get('/api/settings').json()['image_providers'][1]['available'] is True
+
+
+def test_the_director_must_answer_in_the_moments_schema(tmp_path):
+    """V7.187 (user: 几乎通不过): a rejected director appended an unfinished extra field, so its JSON could not be read;
+    a strict schema allows only the moment fields."""
+    import json
+    from app.director import MOMENTS_RESPONSE_FORMAT
+    sent = {}
+
+    def handler(request):
+        sent.update(json.loads(request.content))
+        return httpx.Response(200, json={'choices': [{'message': {'content': '{"moments": []}'}}]})
+    director = Api88Director(config_of(tmp_path, director_api_key=DIRECTOR_88), model='gpt-6.2-sol',
+                             transport=httpx.MockTransport(handler))
+    assert director._call('hello') == []
+    assert sent['response_format'] == MOMENTS_RESPONSE_FORMAT
+    item = MOMENTS_RESPONSE_FORMAT['json_schema']['schema']['properties']['moments']['items']
+    assert MOMENTS_RESPONSE_FORMAT['json_schema']['strict'] and item['additionalProperties'] is False
+    assert set(item['required']) == set(item['properties'])

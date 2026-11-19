@@ -44,19 +44,29 @@ class ScriptedGenerator:
         self.models = []
         self.aspect_ratios = []
         self.providers = []
+        self.qualities = []
         self.lock = threading.Lock()
 
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
-                       resolution: str | None = None, provider: str | None = None) -> bytes:
+                       resolution: str | None = None, provider: str | None = None, quality: str | None = None) -> bytes:
         with self.lock:
             self.calls.append((list(images), prompt, time.monotonic()))
             self.models.append(model)
             self.providers.append(provider)
+            self.qualities.append(quality)
             self.aspect_ratios.append(aspect_ratio)
             outcome = self.outcomes.pop(0) if self.outcomes else None
         if isinstance(outcome, Exception):
             raise outcome
-        return images[0].read_bytes() if images else PNG  # no images: a picture from words (the style art)
+        return _png_of(images[0]) if images else PNG  # no images: a picture from words (the style art)
+
+
+def _png_of(path: Path) -> bytes:
+    """The first reference, as the picture the model answers with. The paired looks are a JPEG since V7.144; a shot
+    made from them comes back as a PNG, as the models answer."""
+    from app.generator import _as_png
+    content = path.read_bytes()
+    return _as_png(content) if path.name.endswith(('-looks.jpg', '-sides.jpg')) else content
 
 
 class BlockingGenerator(ScriptedGenerator):
@@ -74,11 +84,11 @@ class BlockingGenerator(ScriptedGenerator):
         self.started.set()
         if not self.release.wait(10):
             raise RuntimeError('Test generator was not released')
-        return images[0].read_bytes()
+        return _png_of(images[0])
 
 
 @pytest.fixture
-def app_factory(tmp_path):
+def app_factory(tmp_path, monkeypatch):
     @contextmanager
     def factory(*, generator=None, face_swapper=None, concurrency=2, data_dir=None, auto_face_fix='off', stylist=None,
                 style_art='off'):
@@ -89,6 +99,7 @@ def app_factory(tmp_path):
         stylist = stylist or ScriptedGenerator()
         app = create_app(config, generator, face_swapper, PassthroughPhotoPreparer(), stylist)
         app.state.stylist = stylist
+        monkeypatch.setattr(app.state.director, 'translate_image_prompt', lambda prompt, target_language='en': prompt)
         # uvicorn[standard] uses uvloop on this Linux/Python 3.14 environment.
         # Match that loop in TestClient to avoid the stdlib portal wake-up stall.
         with TestClient(app, backend_options={'use_uvloop': True}) as client:

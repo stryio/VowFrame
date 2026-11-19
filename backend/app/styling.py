@@ -18,6 +18,12 @@ that made-up photo, so its hair candidates differ only in the hair. V7.5–V7.7 
 V7.22: the groom's look is two edits as well: his retouched photo (a makeup row with role 'groom' and no style,
 shared by every style like his looks), then the hair on it.
 
+V7.126: either step can be skipped, for a person who sends a photo already made up or styled. A skipped makeup is
+the uploaded photo itself, and a look whose hair step was skipped is its makeup's picture itself: no edit, nothing
+paid, ready at once and selected as the user's choice. Each gets an image asset of its own on the same file, so a
+look's picture is always a 'styled' asset behind which the uploaded photo is found. Skipped candidates are never
+picked automatically: their likeness to the photo is about 1 by construction and would win every comparison.
+
 V7.21: what a makeup or look shows depends only on what it was made from, not on the style that uses it, so
 another style can reuse one (reuse_makeup): it gets its own rows on the same images, with no new edit, and every
 per-style rule above (selection, deletion, auto pick) works on them unchanged. makeup_style_id records the style
@@ -42,7 +48,7 @@ from .db import new_id, utc_now
 from .facings import SIDE_FACINGS, direction, upload_column
 from .face_swap import face_swap_reference_ids
 from .retouch import candidate_retouch_settings, has_face_shaping
-from .prompts import (HAIRSTYLE_BY_KEY, JEWELRY_BY_ID, MAKEUP_COLOR_BY_ID, STYLE_BY_ID, STYLE_MAKEUP_COLORS, STYLE_OUTFITS, STYLES, STYLING_VERSION,
+from .prompts import (OWN_MAKEUP, MakeupWorn, HAIRSTYLE_BY_KEY, JEWELRY_BY_ID, MAKEUP_COLOR_BY_ID, STYLE_BY_ID, STYLE_MAKEUP_COLORS, STYLE_OUTFITS, STYLES, STYLING_VERSION,
                       UPDO_STYLES)
 
 # Order of face_swap_reference_ids().
@@ -146,9 +152,9 @@ def fits_style(role: str, hairstyle_id: str, hair_length: str, style_id: str) ->
     return HAIRSTYLE_BY_KEY[('bride', hairstyle_id)].updo or (hair_length == 'short' and hairstyle_id == 'keep')
 
 
-def bride_look_color(style_id: str) -> str:
-    """The colour family a bride look for this style wears: the style's recommended one."""
-    return STYLE_MAKEUP_COLORS[style_id][0]
+def bride_look_color(style_id: str, color: str | None = None) -> str:
+    """The colour family a bride look for this style wears: the one she picked (V7.162), or the style's recommended one."""
+    return color or STYLE_MAKEUP_COLORS[style_id][0]
 
 
 def selected_look(conn, project, role: str, style_id: str | None):
@@ -185,6 +191,7 @@ def auto_select(conn, project, look):
     current = next((row for row in rows if row['selected_order'] is not None), None)
     if current is not None and current['selected_by'] != 'auto':
         return
+    rows = [row for row in rows if not row['hair_skipped']]  # V7.126: only the user picks a skipped step
     # V7.15: a groom look is one edit, so at a level that reshapes the face the score would favour the one that did
     # the least of it, as for the bride's makeups. Her looks of a style share one makeup and differ only in the hair.
     # V7.22: a groom look made on a retouched photo differs from its siblings only in the hair, as the bride's do.
@@ -223,6 +230,7 @@ def auto_select_makeup(conn, project, makeup):
     current = next((row for row in rows if row['selected_by'] is not None), None)
     if current is not None and current['selected_by'] != 'auto':
         return
+    rows = [row for row in rows if not row['skipped']]  # V7.126: only the user picks a skipped step
     # With mixed settings, a higher likeness can just mean that less slimming was requested.
     # Keep the current/first ready candidate whenever this group includes a slimming edit.
     scored = [] if any(has_face_shaping(row) for row in rows) else [row for row in rows if row['face_score'] is not None]
@@ -244,6 +252,28 @@ def selected_makeup(conn, project, role: str, style_id: str | None):
 def makeup_style_of(row) -> str | None:
     """The style whose colour family and finish a bride makeup or look wears (V7.21); None for the groom's looks."""
     return row['makeup_style_id'] or row['style_id']
+
+
+def shot_makeup_style(look) -> str | MakeupWorn | None:
+    """makeup_style of a shot made from this bride look: the style its makeup was painted in, or OWN_MAKEUP when the
+    makeup step was skipped and she wears her own (V7.126). V7.162: with the colour family she picked, when it is not
+    the style's recommended one."""
+    if look['makeup_skipped']:
+        return OWN_MAKEUP
+    style_id, color = makeup_style_of(look), look['makeup_color']
+    if style_id is not None and color is not None and color != STYLE_MAKEUP_COLORS[style_id][0]:
+        return MakeupWorn(style_id, color)
+    return style_id
+
+
+def unedited_copy(conn, project_id: str, asset_id: str, uploaded_id: str, now: str) -> str:
+    """A 'styled' image asset on the same file as asset_id, for a skipped step (V7.126); returns its id.
+    uploaded_id: the person photo behind it, as the edited looks record."""
+    path = conn.execute('SELECT file_path FROM image_assets WHERE id=?', (asset_id,)).fetchone()['file_path']
+    copy_id = new_id()
+    conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at,source_asset_id) '
+                 "VALUES (?,?,?,'styled',?,?)", (copy_id, project_id, path, now, uploaded_id))
+    return copy_id
 
 
 def _copy_row(conn, table: str, row, **changes) -> str:
@@ -278,7 +308,7 @@ def reuse_makeup(conn, project, makeup, style_id: str) -> str:
     for look in conn.execute("SELECT * FROM looks WHERE project_id=? AND person=? AND angle='front' AND makeup_asset_id=? "
                              'AND discarded_at IS NULL ORDER BY rowid', (project['id'], person, makeup['image_asset_id'])).fetchall():
         if (look['image_asset_id'] in have or look_problem(project, look) is not None
-                or not fits_style('bride', look['hairstyle_id'], look['hair_length'], style_id)):
+                or not (look['hair_skipped'] or fits_style('bride', look['hairstyle_id'], look['hair_length'], style_id))):
             continue
         have.add(look['image_asset_id'])
         last = _copy_row(conn, 'looks', look, id=new_id(), style_id=style_id, makeup_id=target_id, makeup_style_id=makeup_style,
@@ -300,13 +330,15 @@ def makeup_response(project, makeup) -> dict:
         'makeup_style_name': style_name(makeup_style_of(makeup)) if makeup_style_of(makeup) else None,
         'makeup_color': makeup['makeup_color'], 'makeup_color_name': color.name if color else None,
         'makeup_level': makeup['makeup_level'],
-        'retouch_settings': candidate_retouch_settings(makeup),
-        'status': makeup['status'], 'error_code': makeup['error_code'], 'error_message': makeup['error_message'],
+        'retouch_settings': candidate_retouch_settings(makeup), 'remove_glasses': bool(makeup['remove_glasses']),
+        'status': makeup['status'], 'model': makeup['model'],
+        'error_code': makeup['error_code'], 'error_message': makeup['error_message'],
         'asset_id': makeup['image_asset_id'], 'source_asset_id': makeup['source_asset_id'],
         'selected': makeup['selected_by'] is not None, 'selected_by': makeup['selected_by'],
         'usable': problem is None,
         'unusable_reason': MAKEUP_PROBLEM_MESSAGES[problem] if problem not in (None, 'not_ready') else None,
         'face_score': makeup['face_score'], 'created_at': makeup['created_at'],
+        'skipped': bool(makeup['skipped']),
     }
 
 
@@ -330,7 +362,8 @@ def style_outfits(conn, project) -> dict[str, str]:
 
 def side_by_side(pictures: list[Path], out: Path) -> Path:
     """Pictures in one row, left to right, at one height with a white gap between: the two looks, the bride on the
-    left (V7.41), or the side looks a shot needs, in reference order (V7.43)."""
+    left (V7.41), or the side looks a shot needs, in reference order (V7.43). Saved as JPEG 100 (V7.144, user: 存成
+    JPEG 来减小文件……JPEG 100吧), at most 1536 high as before."""
     rows = []
     for path in pictures:
         with Image.open(path) as source:
@@ -343,7 +376,7 @@ def side_by_side(pictures: list[Path], out: Path) -> Path:
     for picture in rows:
         canvas.paste(picture, (left, 0))
         left += picture.width + gap
-    canvas.save(out)
+    canvas.save(out, 'JPEG', quality=100)
     return out
 
 
@@ -464,12 +497,14 @@ def look_response(project, look) -> dict:
     problem = look_problem(project, look)
     return {
         'id': look['id'], 'person': look['person'], 'role': look['role'], 'style_id': look['style_id'],
-        'hairstyle_id': look['hairstyle_id'], 'hairstyle_name': hairstyle.name if hairstyle else look['hairstyle_id'],
+        'hairstyle_id': look['hairstyle_id'],
+        'hairstyle_name': '未改发型' if look['hair_skipped'] else hairstyle.name if hairstyle else look['hairstyle_id'],
         'jewelry_id': look['jewelry_id'], 'jewelry_name': JEWELRY_BY_ID[look['jewelry_id']].name if look['jewelry_id'] in JEWELRY_BY_ID else None,
         'makeup_color': look['makeup_color'], 'makeup_color_name': color.name if color else None,
         'makeup_level': look['makeup_level'], 'hair_length': look['hair_length'],
-        'retouch_settings': candidate_retouch_settings(look),
-        'status': look['status'], 'error_code': look['error_code'], 'error_message': look['error_message'],
+        'retouch_settings': candidate_retouch_settings(look), 'remove_glasses': bool(look['remove_glasses']),
+        'status': look['status'], 'model': look['model'],
+        'error_code': look['error_code'], 'error_message': look['error_message'],
         'asset_id': look['image_asset_id'], 'source_asset_id': look['source_asset_id'],
         'selected': look['selected_order'] is not None, 'selected_order': look['selected_order'],
         'usable': problem is None,
@@ -478,6 +513,7 @@ def look_response(project, look) -> dict:
         'makeup_asset_id': look['makeup_asset_id'], 'makeup_face_score': look['makeup_face_score'],
         'selected_by': look['selected_by'], 'makeup_id': look['makeup_id'],
         'makeup_style_id': makeup_style_of(look) if look['role'] == 'bride' else None,
+        'makeup_skipped': bool(look['makeup_skipped']), 'hair_skipped': bool(look['hair_skipped']),
     }
 
 

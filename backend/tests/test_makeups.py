@@ -57,6 +57,7 @@ def test_makeup_candidates_are_one_makeup_edit_each_of_the_uploaded_photo(app_fa
         assert '新娘妆色：眼影用玫瑰棕和藕粉色' in calls[0][1]
         state = makeup_state(client, project['id'])
         assert [state[makeup_id]['status'] for makeup_id in ids] == ['ready'] * 3
+        assert {state[makeup_id]['model'] for makeup_id in ids} == {app.state.db.get_edit_choice('makeup')[1]}
         assert {state[makeup_id]['makeup_color'] for makeup_id in ids} == {'rose_bean'}
         # Without scores the first one ready is selected for the style.
         assert sorted((state[makeup_id]['selected'], state[makeup_id]['selected_by']) for makeup_id in ids) == [
@@ -82,7 +83,7 @@ def test_bride_looks_are_hair_edits_of_the_selected_makeup(app_factory):
         ids = make_bride_looks(client, project['id'], ['keep', 'low_bun', 'high_bun'])
         hair_calls = stylist.calls[before:]
         # One hair edit per look, each on the selected made-up photo; the makeup is not made again.
-        assert len(hair_calls) == 3 and all('这一步只改头发' in prompt for _i, prompt, _a in hair_calls)
+        assert len(hair_calls) == 3 and all('this step only changes the hair' in prompt for _i, prompt, _a in hair_calls)
         made_up = state[second]['asset_id']
         assert {images[0].stem for images, _p, _a in hair_calls} == {made_up}
         looks = {look['id']: look for look in detail(client, project['id'])['looks']}
@@ -199,7 +200,7 @@ def test_another_style_reuses_a_makeup_and_its_looks_without_new_edits(app_facto
     from app.prompts import UPDO_STYLES
     # V7.73: no style in use needs an updo since 中式国风 was retired; the reuse into one is checked on a style made to.
     monkeypatch.setitem(UPDO_STYLES, 'flower_house', UPDO_STYLES['chinese_traditional'])
-    from app.prompts import MAKEUP_COLOR_BY_ID, STYLE_MAKEUP_FINISH
+    from app.prompts import MAKEUP_COLOR_BY_ID, STYLE_MAKEUP_FINISH, _shot_finish
     from app.styling import find_side_look
     from conftest import preview_batch, wait_batch
     from test_styling import batch_tasks
@@ -250,7 +251,7 @@ def test_another_style_reuses_a_makeup_and_its_looks_without_new_edits(app_facto
         batch = preview_batch(client, project['id'], request_id='reused', style_ids=['forest_film'])
         wait_batch(client, batch['id'])
         paragraph = batch_tasks(client, batch['id'])[0]['prompt'].split('\n\n')[2]
-        assert MAKEUP_COLOR_BY_ID['rose_bean'].text in paragraph and STYLE_MAKEUP_FINISH['city_story'] in paragraph
+        assert MAKEUP_COLOR_BY_ID['rose_bean'].text in paragraph and _shot_finish(STYLE_MAKEUP_FINISH['city_story']) in paragraph
         assert MAKEUP_COLOR_BY_ID['peach_coral'].text not in paragraph
         # A new hairstyle on the reused makeup is a hair edit of its image and wears its makeup too.
         later = make_bride_looks(client, project['id'], ['soft_waves'], style_id='forest_film', request_id='later')[0]
@@ -381,7 +382,7 @@ def test_a_refined_groom_look_on_a_retouched_photo_is_picked_by_its_score(app_fa
 ])
 def test_a_bride_look_wears_only_the_jewelry_picked_for_it(app_factory, jewelry_id, jewelry_name):
     """V7.61: jewelry is a choice of each bride look, none by default; the groom wears none."""
-    from app.prompts import JEWELRY_BY_ID
+    from app.prompts import JEWELRY_TEXT_EN
     with app_factory(generator=ScriptedGenerator()) as (client, app):
         project = create_project(client)
         first, _second = make_makeups(client, project['id'], 2)
@@ -399,11 +400,79 @@ def test_a_bride_look_wears_only_the_jewelry_picked_for_it(app_factory, jewelry_
         assert looks[bare]['jewelry_id'] is None
         assert (looks[added]['jewelry_id'], looks[added]['jewelry_name']) == (jewelry_id, jewelry_name)
         prompts = [prompt for _images, prompt, _a in stylist.calls[before:]]
-        assert sum(JEWELRY_BY_ID['pearl_studs'].text in prompt for prompt in prompts) == 1
-        assert sum(JEWELRY_BY_ID[jewelry_id].text in prompt for prompt in prompts) == 1
+        assert sum(JEWELRY_TEXT_EN['pearl_studs'] in prompt for prompt in prompts) == 1
+        assert sum(JEWELRY_TEXT_EN[jewelry_id] in prompt for prompt in prompts) == 1
         bad = client.post(f"/api/projects/{project['id']}/looks", json={
             'client_request_id': 'bad', 'person': 'a', 'style_id': 'city_story', 'items': [{'hairstyle_id': 'keep', 'jewelry_id': 'crown'}]})
         assert bad.status_code == 422 and bad.json()['detail']['code'] == 'invalid_jewelry'
         groom = client.post(f"/api/projects/{project['id']}/looks", json={
             'client_request_id': 'groom', 'person': 'b', 'items': [{'hairstyle_id': 'keep', 'jewelry_id': 'pearl_studs'}]})
         assert groom.status_code == 422 and groom.json()['detail']['code'] == 'invalid_jewelry'
+
+
+def test_the_glasses_switch_takes_them_off_in_the_makeup_and_its_hair_and_side_looks(app_factory):
+    """V7.125: a per-person switch adds GLASSES_OFF to that person's next makeup / retouch edits; their looks and side
+    looks inherit it from the makeup, and edits made with it off never name glasses."""
+    from conftest import PNG
+    from app.prompts import GLASSES_OFF
+    with app_factory(generator=ScriptedGenerator(), concurrency=1) as (client, app):
+        project = create_project(client)
+        calls = app.state.stylist.calls
+        plain = make_makeups(client, project['id'], 1, request_id='plain')[0]
+        assert '眼镜' not in calls[-1][1]
+        assert client.patch(f"/api/projects/{project['id']}", json={'bride_remove_glasses': None}).status_code == 422
+        response = client.patch(f"/api/projects/{project['id']}", json={'bride_remove_glasses': True})
+        assert response.status_code == 200
+        assert (response.json()['bride_remove_glasses'], response.json()['groom_remove_glasses']) == (True, False)
+        off = make_makeups(client, project['id'], 1, request_id='off')[0]
+        assert GLASSES_OFF in calls[-1][1]
+        # The groom's retouch keeps his glasses: the switch is per person.
+        client.post(f"/api/projects/{project['id']}/makeups", json={'client_request_id': 'groom', 'person': 'b', 'count': 1})
+        wait_until(lambda: makeup_state(client, project['id']),
+                   lambda state: all(item['status'] == 'ready' for item in state.values()) and len(state) == 3)
+        assert all('眼镜' not in prompt for _i, prompt, _a in calls if '新郎' in prompt)
+        state = makeup_state(client, project['id'])
+        assert (state[plain]['remove_glasses'], state[off]['remove_glasses']) == (False, True)
+        # Looks made on the glasses-off makeup carry it, and so do their side looks; the hair edit does not name it.
+        assert client.post(f'/api/makeups/{off}/select').status_code == 200
+        before = len(calls)
+        [look_id] = make_bride_looks(client, project['id'], ['low_bun'])
+        assert '眼镜' not in calls[before][1]
+        look = next(look for look in detail(client, project['id'])['looks'] if look['id'] == look_id)
+        assert look['remove_glasses'] is True
+        client.post(f"/api/projects/{project['id']}/images", data={'person': 'a', 'angle': 'left'},
+                    files={'file': ('a-left.png', PNG, 'image/png')})
+        assert client.post(f'/api/looks/{look_id}/side-looks').status_code == 201
+        wait_until(lambda: detail(client, project['id'])['side_looks'],
+                   lambda sides: len(sides) == 1 and sides[0]['status'] == 'ready')
+        assert GLASSES_OFF in calls[-1][1]
+        # Turning it off changes only later edits; the made ones keep theirs.
+        client.patch(f"/api/projects/{project['id']}", json={'bride_remove_glasses': False})
+        assert makeup_state(client, project['id'])[off]['remove_glasses'] is True
+
+
+def test_the_bride_may_pick_an_alternate_colour_family_and_her_shots_name_it(app_factory):
+    """V7.162 (user: 复古妆：在妆容里加一个可选的「复古红唇、清楚的眉形」档位，你选了才用，默认不变): a makeup may be in one
+    of the style's alternate colour families; without one it is the recommended one, and the shot names what she wears."""
+    from app.prompts import MAKEUP_COLOR_BY_ID, MakeupWorn, compose_moment_prompt
+    from app.styling import shot_makeup_style
+    with app_factory(generator=ScriptedGenerator()) as (client, app):
+        project = create_project(client)
+        url = f"/api/projects/{project['id']}/makeups"
+        for body, code in (({'person': 'a', 'style_id': 'city_story', 'makeup_color': 'vintage_red'}, 'invalid_makeup_color'),
+                           ({'person': 'b', 'makeup_color': 'vintage_red'}, 'invalid_makeup_color')):
+            response = client.post(url, json={'client_request_id': code + str(body), 'count': 1, **body})
+            assert response.status_code == 422 and response.json()['detail']['code'] == code, response.text
+        response = client.post(url, json={'client_request_id': 'red', 'person': 'a', 'style_id': 'french_couture',
+                                          'count': 1, 'makeup_color': 'vintage_red'})
+        assert response.status_code == 201, response.text
+        assert response.json()[0]['makeup_color'] == 'vintage_red'
+        with app.state.db.connect() as conn:
+            prompt = conn.execute('SELECT prompt FROM makeups WHERE id=?', (response.json()[0]['id'],)).fetchone()[0]
+        assert '新娘妆色：' + MAKEUP_COLOR_BY_ID['vintage_red'].text in prompt
+    look = {'makeup_skipped': 0, 'makeup_style_id': None, 'style_id': 'french_couture', 'makeup_color': 'vintage_red'}
+    assert shot_makeup_style(look) == MakeupWorn('french_couture', 'vintage_red')
+    assert shot_makeup_style({**look, 'makeup_color': 'rose_bean'}) == 'french_couture'
+    shot = compose_moment_prompt('french_couture', '两人并肩站着看镜头。', '3:4', scene=1, styled=True,
+                                 outfit='french_lace_offshoulder', makeup_style=shot_makeup_style(look))
+    assert '新娘妆色：' + MAKEUP_COLOR_BY_ID['vintage_red'].text in shot and MAKEUP_COLOR_BY_ID['rose_bean'].text not in shot

@@ -182,12 +182,65 @@ def test_with_the_setting_off_shots_are_made_as_before(app_factory):
         assert client.patch('/api/settings', json={'style_art_mode': 'on'}).json()['style_art_mode'] == 'on'
 
 
+def test_style_art_uses_the_selected_language_for_each_generated_step(app_factory, monkeypatch):
+    prompts = [style_art_product_prompt(OUTFIT), style_art_scene_prompt(STYLE), STYLE_ART_COMBINE_PROMPT]
+    translations = dict(zip(prompts, ('English outfit prompt', 'English scene prompt', 'English combine prompt')))
+    with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
+        monkeypatch.setattr(app.state.director, 'translate_image_prompt', lambda prompt: translations.get(prompt, 'English sample prompt'))
+        assert client.patch('/api/settings', json={'style_art_prompt_language': 'en'}).status_code == 200
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=[STYLE])['id'])
+        assert [prompt for _, prompt, _ in app.state.stylist.calls if prompt in translations.values()] == list(translations.values())
+        assert app.state.generator.calls[-1][1] == shot_tasks(app, project['id'])[0]['prompt']
+        assert client.patch('/api/settings', json={'photo_prompt_language': 'en'}).status_code == 200
+
+        def current_art():
+            return next(item for item in client.get('/api/style-arts').json() if item['style_id'] == STYLE)
+
+        for language, expected in (('zh', prompts), ('en', list(translations.values()))):
+            prior_id = current_art()['id']
+            settings = client.patch('/api/settings', json={'style_art_prompt_language': language}).json()
+            assert settings['photo_prompt_language'] == 'en'
+            assert client.post(f'/api/style-arts/{STYLE}/generate').status_code == 202
+            wait_until(current_art, lambda item: item['status'] == 'ready' and item['id'] != prior_id)
+            assert [prompt for _, prompt, _ in app.state.stylist.calls[-3:]] == expected
+
+
+def test_style_art_combine_can_use_a_different_model_and_service(app_factory):
+    with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
+        source = ('pptoken', 'gpt-image-2.6-sunburst')
+        combine = ('88api', 'gemini-nano-banana-2.1')
+        assert client.patch('/api/settings', json={'style_art_provider': source[0], 'style_art_model': source[1]}).status_code == 200
+        assert app.state.db.get_edit_choice('style_art_combine') == source
+        assert client.patch('/api/settings', json={'style_art_combine_model': combine[1]}).status_code == 422
+        settings = client.patch('/api/settings', json={'style_art_combine_provider': combine[0], 'style_art_combine_model': combine[1]})
+        assert settings.status_code == 200, settings.text
+
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=[STYLE])['id'])
+        stylist = app.state.stylist
+        assert list(zip(stylist.providers[-3:], stylist.models[-3:])) == [source, source, combine]
+        assert '服饰整体在画面中大小适中。没有文字和水印。' in stylist.calls[-1][1]
+
+        def current_art():
+            return next(item for item in client.get('/api/style-arts').json() if item['style_id'] == STYLE)
+
+        first = current_art()
+        assert first['model'] == combine[1]
+        assert client.patch('/api/settings', json={'style_art_combine_provider': None, 'style_art_combine_model': None}).status_code == 200
+        assert client.post(f'/api/style-arts/{STYLE}/generate').status_code == 202
+        second = wait_until(current_art, lambda item: item['status'] == 'ready' and item['id'] != first['id'])
+        assert second['model'] == source[1]
+        assert list(zip(stylist.providers[-3:], stylist.models[-3:])) == [source] * 3
+        assert stylist.calls[-1][1] == STYLE_ART_COMBINE_PROMPT
+
+
 def test_an_art_being_made_when_the_backend_stops_is_marked_interrupted(app_factory, tmp_path):
     data_dir = tmp_path / 'restart'
     with app_factory(data_dir=data_dir) as (_client, app):
         with app.state.db.connect(write=True) as conn:
             conn.execute("INSERT INTO style_arts (id,style_id,outfit_id,art_version,status,model,created_at,aspect_ratio) "
-                         "VALUES ('a1',?,?,?,'running','gpt-image-2','2026-11-04T00:00:00+00:00','3:2')", (STYLE, OUTFIT, style_art_version(OUTFIT)))
+                         "VALUES ('a1',?,?,?,'running','gpt-image-2','2026-11-04T00:00:00+00:00','4:3')", (STYLE, OUTFIT, style_art_version(OUTFIT)))
     with app_factory(data_dir=data_dir) as (client, _app):
         entry = next(item for item in client.get('/api/style-arts').json() if item['style_id'] == STYLE)
         assert entry['status'] == 'interrupted' and '可能已经扣费' in entry['error_message']
@@ -213,3 +266,47 @@ def test_boosting_likeness_makes_the_new_shot_from_the_art_and_same_replays_the_
         assert replay['reference_image_ids'] == first['reference_image_ids'] and not uses_style_art(replay['prompt'])
         assert len(json.loads(boosted['reference_image_ids'])) == 3 and uses_style_art(boosted['prompt'])
         assert '本次是加强长相的重新生成' in boosted['prompt']
+
+
+def test_jpeg_copy_keeps_the_size_and_leaves_a_jpeg_as_it_is():
+    """V7.143/V7.144: the style art's references and the art are full-size JPEG 100; a JPEG is not encoded again."""
+    import io
+    from PIL import Image
+    from app.storage import jpeg_copy
+    png = io.BytesIO()
+    Image.new('RGB', (2304, 1728), (200, 180, 160)).save(png, 'PNG')
+    copy = jpeg_copy(png.getvalue())
+    with Image.open(io.BytesIO(copy)) as image:
+        assert image.format == 'JPEG' and image.size == (2304, 1728)
+    assert jpeg_copy(copy) == copy
+
+
+def test_flower_house_arts_place_the_outfits_against_the_set():
+    """V7.148: 花房 couples sit or stand right against the set in the references, and shots copy the art's placing."""
+    from pathlib import Path
+    from app.prompts import style_art_combine_prompt
+    flower = style_art_combine_prompt('flower_house')
+    assert '并排站在画面中央' not in flower and '不放在房间中间的空地板上' in flower
+    assert style_art_combine_prompt('forest_film') == STYLE_ART_COMBINE_PROMPT
+    assert flower in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+
+
+def test_french_couture_arts_keep_the_scene_exposure():
+    """V7.191: the combine lifted the darks of the 法式复古 scenes (茶桌 40% → 19%); its prompt now keeps them."""
+    from pathlib import Path
+    from app.prompts import style_art_combine_prompt
+    from app.rooms import STYLE_ROOMS, room_image_version
+    french = style_art_combine_prompt('french_couture')
+    nano_pro = style_art_combine_prompt('french_couture', model_id='gemini-3-pro-image')
+    assert '服饰整体在画面中大小适中。' in nano_pro and '暗部面积与第二张图相同' in nano_pro
+    assert '四周留出自然空间' not in nano_pro
+    assert french.startswith('最重要的要求是明暗') and '暗部面积与第二张图相同' in french
+    assert french.endswith('没有文字和水印。写实摄影。')
+    # V7.193: against the walls and furniture, and a shadow on the wall only where the scene has hard light.
+    assert '并排站在画面中央' not in french and '服饰和后墙之间不留出一大片空地板' in french
+    assert '有直射的阳光或聚光时' in french and '不另加硬影子' in french
+    assert '不另加硬影子' not in style_art_combine_prompt('flower_house')
+    assert '明暗' not in style_art_combine_prompt('flower_house').split('写实摄影')[0][:20]
+    assert style_art_combine_prompt('forest_film') == STYLE_ART_COMBINE_PROMPT
+    assert french in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+    assert all(room_image_version('french_couture', room.id) >= 4 for room in STYLE_ROOMS['french_couture'] if not room.retired)

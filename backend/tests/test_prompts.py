@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from app.prompts import _shot_finish
 from app.prompts import (
+    ARM_NOTE,
     GENERAL_AVOID,
     POSES,
     QUALITY_PARAGRAPH,
@@ -27,6 +29,9 @@ from app.prompts import (
     compose_look_prompt,
     compose_bride_hair_prompt,
     compose_groom_hair_prompt,
+    HAIRSTYLE_TEXT_EN,
+    HAIRSTYLE_BY_KEY,
+    JEWELRY_TEXT_EN,
     compose_bride_makeup_prompt,
     HAIRSTYLES,
     MAKEUP_COLORS,
@@ -96,7 +101,7 @@ def test_styled_shot_prompts_copy_the_looks_hair_and_makeup_and_match_docs():
     with pytest.raises(ValueError):
         compose_preview_prompt('korean_minimal', '3:4', makeup=Makeup('natural', 'natural'), styled=True)
     assert '造型照就是两人婚礼当天化好妆、做好发型后的样子' in identity
-    assert '造型照用于确定两人的长相、发型和妆容' in identity and '不额外美颜或磨皮' in identity and '不瘦脸，不重塑骨相' in identity
+    assert '造型照用于确定两人的长相、发型和妆容' in identity and '明确禁止重画脸、美颜、磨皮、美白、瘦脸和调整五官' in identity and '不瘦脸，不重塑骨相' in identity
     assert '基础肤色及其冷暖底调' in identity and '造型照的均匀照明不作为拍摄布光' in identity
     assert '明暗变化不改变造型照确定的肤色底色与妆色' in identity
     # V7.3: the expression follows the shot, not the neutral look; no stiff "stand tall".
@@ -116,7 +121,8 @@ def test_styled_shot_prompts_copy_the_looks_hair_and_makeup_and_match_docs():
         color = MAKEUP_COLORS[[item.id for item in MAKEUP_COLORS].index(STYLE_MAKEUP_COLORS[style['id']][0])]
         assert '妆容方向' not in paragraph and '发型：' not in paragraph
         assert paragraph.startswith('服装与风格：' + clothes + '新娘妆色：' + color.text + '新娘妆面：' +
-                                    STYLE_MAKEUP_FINISH[style['id']] + UPDO_STYLES.get(style['id'], '') + style['look'])
+                                    _shot_finish(STYLE_MAKEUP_FINISH[style['id']]) + UPDO_STYLES.get(style['id'], '') + style['look'])
+        assert '底妆' not in paragraph.split('新娘妆面：')[1][:20]  # V7.170: no base makeup in shots
         # V6.4: every style has a finish, listed in the docs.
         assert f"| {style['name']} `{style['id']}` | `{STYLE_MAKEUP_FINISH[style['id']]}` |" in DOC
         assert not has_makeup(prompt)
@@ -142,15 +148,25 @@ def test_look_prompts_cover_every_hairstyle_level_and_style_and_match_docs():
     assert '这一步只化妆、修整皮肤和换背景，头发保持原照片的样子' in makeup and '发型：' not in makeup
     assert '新娘妆面：' + STYLE_MAKEUP_FINISH['korean_minimal'] in makeup and '保留本人固有的骨相与脸部比例' in makeup
     hair = compose_bride_hair_prompt('low_bun')
-    assert '这一步只改头发' in hair and '不再上妆、不再提白、不再修皮肤' in hair and '新娘妆色' not in hair
-    assert hair.split('\n\n')[1].startswith('发型：' + next(item.text for item in HAIRSTYLES if item.id == 'low_bun'))
-    assert '改变头发不授权改变脸部、耳朵或颅骨' in hair and '头发不遮挡眼睛' not in hair
+    # V7.192: the front hair edit is in English and opens with the face.
+    assert hair.startswith('Absolutely do not slim or otherwise change the face.')
+    assert 'this step only changes the hair' in hair and 'do not add makeup, brighten the skin' in hair
+    assert hair.split('\n\n')[1].startswith('Hairstyle: ' + HAIRSTYLE_TEXT_EN[('bride', 'low_bun')] + '. ')
+    assert 'Changing the hair does not permit any change to the face, ears or skull' in hair
+    assert not any('\u4e00' <= char <= '\u9fff' for char in hair)
     assert makeup.split('\n\n')[0] in DOC and hair.split('\n\n')[0] in DOC
     assert doc_block('新郎脸朝画面左侧，`keep`') == compose_look_prompt('groom', 'keep', 'natural', facing='left')
     side = compose_look_prompt('bride', 'low_bun', 'natural', style_id='hanfu', facing='right')
     # V7.46: the side photo is sent alone; the styling is in the words.
     assert '头发按下面的发型重新画，不照搬照片里的头发。' in side and '第一张图' not in side and '第二张图' not in side
     assert '新娘妆面：' + STYLE_MAKEUP_FINISH['hanfu'] in side
+    front_hair, side_hair = hair.split('\n\n')[1], side.split('\n\n')[1]
+    for hairstyle_paragraph in (front_hair, side_hair):
+        assert 'centerline at the back of the head, just above the nape' in hairstyle_paragraph
+    assert 'Keep the bun fully hidden behind the head' in front_hair
+    assert 'no part of it visible beside either ear, jaw or side of the neck' in front_hair
+    assert 'In profile, the bun sits behind the lower outline of the head.' in side_hair
+    assert 'In profile' not in front_hair and 'fully hidden behind the head' not in side_hair
     # V7.0: a bride look is made for one style; the groom's serves every style.
     with pytest.raises(ValueError):
         compose_look_prompt('bride', 'low_bun', 'natural')
@@ -166,17 +182,33 @@ def test_look_prompts_cover_every_hairstyle_level_and_style_and_match_docs():
         # Makeup levels never change the selected hairstyle, including its finish.
         front = (compose_bride_hair_prompt(hairstyle.id) if hairstyle.role == 'bride'
                  else compose_groom_hair_prompt(hairstyle.id))
+        front_hair = front.split('\n\n')[1]
+        description = HAIRSTYLE_TEXT_EN[(hairstyle.role, hairstyle.id)]
+        prefix = f'Hairstyle: {description}. '
+        assert front_hair.startswith(prefix)
+        _, rules_start, rules_tail = front_hair.partition('Follow the defining silhouette')
+        shared_rules = rules_start + rules_tail
+        assert f'`{description}`' in DOC and f'Hairstyle: {{hairstyle}}. {shared_rules}' in DOC
+        assert 'Let the part, volume and curl size vary where the style allows.' in front_hair
         for level in MAKEUP_LEVELS:
             style_id = 'korean_minimal' if hairstyle.role == 'bride' else None
             prompt = compose_look_prompt(hairstyle.role, hairstyle.id, level, style_id=style_id)
             paragraphs = prompt.split('\n\n')
             assert len(paragraphs) == 4
             assert paragraphs[1].startswith('发型：' + hairstyle.text + '。')
-            assert paragraphs[1] == front.split('\n\n')[1]
+            side = compose_look_prompt(hairstyle.role, hairstyle.id, level, style_id=style_id, facing='left_full')
+            side_hair = side.split('\n\n')[1]
+            assert side_hair.startswith(prefix) and shared_rules + ' Render this hairstyle' in side_hair
             # Natural texture applies to every hairstyle without forcing volume on sleek styles.
             assert '毛发质感：真实自然的毛发结构' in paragraphs[1]
-            assert '蓬松度和服帖程度服从所选发型' in paragraphs[1]
-            assert '不规则的交叠、疏密变化与局部空隙' in paragraphs[1]
+            # V7.119: the groom's hair goes with a suit, neat and lightly set; the bride keeps the V7.112 texture.
+            if hairstyle.role == 'bride':
+                assert '蓬松度和服帖程度服从所选发型' in paragraphs[1]
+                assert '不规则的交叠、疏密变化与局部空隙' in paragraphs[1]
+            else:
+                assert '蓬松度服从所选发型' in paragraphs[1]
+                assert '整齐利落' in paragraphs[1] and '定型后的自然光泽' in paragraphs[1]
+                assert '局部空隙' not in paragraphs[1] and '干爽、轻盈' not in paragraphs[1]
             # V5.1: nothing asks the edit to keep the photo's hair. V7.5: changing it licenses no change to the face.
             assert '头发按下面的发型重新造型。' in paragraphs[0] and '大胆' not in prompt and '完全不同' not in prompt
             assert '改变头发不授权改变脸部' in paragraphs[1] and '保留本人固有的骨相与脸部比例' in paragraphs[0]
@@ -219,6 +251,38 @@ def test_look_prompts_cover_every_hairstyle_level_and_style_and_match_docs():
         assert f"| {style['name']} `{style['id']}` | {names[primary]} | {'、'.join(names[item] for item in alternates)} |" in DOC
     for style_id, text in UPDO_STYLES.items():
         assert f'| `{style_id}` | `{text}` |' in DOC
+
+
+@pytest.mark.parametrize('variant', ['sample', 'photo', 'director', 'atmosphere', 'boost', 'boost_director'])
+def test_shots_forbid_face_redrawing_and_beautification_without_freezing_expression(variant):
+    from app.prompts import compose_identity_boost_prompt, pair_looks
+
+    for style in STYLES:
+        options = {'styled': True}
+        if variant != 'sample':
+            options.update(with_preview=True, side_references=[('bride', 'left'), ('groom', 'right')])
+        if variant == 'sample':
+            prompt = compose_preview_prompt(style['id'], '3:4', **options)
+        elif variant == 'photo':
+            prompt = compose_photo_prompt(style['id'], 'pose_01', '3:4', **options)
+        elif variant == 'boost':
+            prompt = compose_identity_boost_prompt(style['id'], 'pose_01', '3:4', **options)
+        elif variant == 'boost_director':
+            prompt = compose_identity_boost_moment_prompt(style['id'], EXAMPLE_SHOT, '3:4', **options)
+        else:
+            prompt = compose_moment_prompt(style['id'], EXAMPLE_SHOT, '3:4',
+                                          faces_clear=variant != 'atmosphere', **options)
+        for result in (prompt, pair_looks(prompt)):
+            identity, quality = result.split('\n\n')[1], result.split('\n\n')[4]
+            assert identity.count('明确禁止重画脸、美颜、磨皮、美白、瘦脸和调整五官。') == 1
+            assert '不授权追加美白、遮瑕或五官美化' in identity
+            assert '不照搬造型照中的表情和视线' in identity
+            assert '允许面部出现与表情相符的自然变化' in identity
+            assert '明暗变化不改变造型照确定的肤色底色与妆色' in identity
+            assert '已有瑕疵，不额外修饰皮肤' in quality
+            assert '修饰临时瑕疵' not in result
+            assert '专业精修' not in quality
+            assert '痘印和临时的色斑' not in result.split('\n\n')[-1]
 
 
 def test_shared_paragraphs_and_costumes_match_docs_verbatim():
@@ -277,7 +341,22 @@ def test_active_samples_have_distinct_documented_shots_and_respect_the_requested
             # A single image never receives the instructions for arranging an entire set.
             assert style['shooting'] not in '\n\n'.join(paragraphs)
     for style_id in RETIRED_STYLE_IDS:
-        assert compose_preview_prompt(style_id, '3:4').split('\n\n')[3] == PREVIEW_MOMENT
+        # The retired sample has the bride take his arm, so it carries the arm note (V7.117).
+        assert compose_preview_prompt(style_id, '3:4').split('\n\n')[3] == PREVIEW_MOMENT + ARM_NOTE
+
+
+def test_every_sample_is_a_standard_front_facing_couple_shot():
+    """V7.118 (user: 我希望样片都是标准的正面合照 … 我不要太夸张的姿势，而且最好完全正面合影): every active style's
+    sample is the same plain pose, side by side facing the camera with the bride on his arm; the style keeps its own
+    lens, framing, light and smile."""
+    pose = '两人并肩站着，新娘在左，新郎在右，身体正对镜头，站姿自然端正，肩膀轻轻相靠；新娘挽着新郎的手臂，另一只手把捧花拿在'
+    for style in STYLES:
+        if style['id'] in RETIRED_STYLE_IDS:
+            continue
+        assert pose in style['preview'] and '两人的脸正对镜头' in style['preview']
+        for playful in ('比 V', '手指心', '环抱', '歪头', '侧身', '鬓角'):
+            assert playful not in style['preview']
+        assert ARM_NOTE in compose_preview_prompt(style['id'], '3:4', styled=True)
 
 
 def test_preview_reference_is_inserted_after_groom_sentence_and_keeps_identity_rules():
@@ -387,7 +466,9 @@ def test_atmosphere_shots_get_their_own_quality_and_drop_conflicting_avoid_terms
         assert atmosphere[:4] == normal[:4]
         assert is_faceless_shot('\n\n'.join(atmosphere)) and not is_faceless_shot('\n\n'.join(normal))
     # Atmosphere shots stored with an older quality paragraph are still recognised.
-    older = '\n\n'.join(atmosphere).replace('皮肤干净细腻、有真实纹理', '皮肤保留真实质感')
+    older = '\n\n'.join(atmosphere).replace(
+        '肤色、皮肤状态与人物参考照片一致，保留当前景别能看见的微纹理、细微色彩变化和已有瑕疵，不额外修饰皮肤',
+        '肤色自然，皮肤干净细腻、有真实纹理，修饰临时瑕疵但保留当前景别能看见的微纹理与细微色彩变化')
     assert older != '\n\n'.join(atmosphere) and is_faceless_shot(older)
     # The word alone in the shot does not count.
     assert not is_faceless_shot(compose_moment_prompt('seaside_sunset', '逆光拍摄，不拍剪影。', '3:4', scene=1))
@@ -486,19 +567,32 @@ def test_hair_prompts_omit_removed_hairline_density_and_avoid_rules():
         bride = compose_bride_hair_prompt('low_bun')
         groom = compose_groom_hair_prompt('textured')
         assert len(bride.split('\n\n')) == len(groom.split('\n\n')) == 2
-        assert '不再上妆、不再提白、不再修皮肤' in bride
-        assert '已经修整好的眉毛' in groom
-        prompts = [bride, groom, compose_bride_hair_prompt('low_bun', jewelry_id='pearl_studs')]
+        assert 'do not add makeup, brighten the skin or retouch the skin again' in bride
+        assert 'Keep the groomed brows' in groom
+        english = [bride, groom, compose_bride_hair_prompt('low_bun', jewelry_id='pearl_studs')]
+        for prompt in english:
+            assert prompt.startswith('Absolutely do not slim or otherwise change the face.')
+            assert 'Keep the main hairline boundary as in this photo.' in prompt
+            assert 'keep the width of both sides of the jaw the same as in the input photo' in prompt
+            assert 'Follow the defining silhouette and placement' in prompt and 'Hair texture:' in prompt.split('\n\n')[1]
+        assert 'Jewelry: ' + JEWELRY_TEXT_EN['pearl_studs'] in english[2]
+        prompts = []
         for role, hairstyle_id, style_id in (('bride', 'low_bun', 'korean_minimal'), ('groom', 'textured', None)):
             for facing in (None, 'left', 'right'):
                 for retouch_settings in (None, retouch_preset(level)):
                     prompts.append(compose_look_prompt(role, hairstyle_id, level, style_id=style_id,
                                                        facing=facing, retouch_settings=retouch_settings))
-                    front = bride if role == 'bride' else groom
-                    assert prompts[-1].split('\n\n')[1] == front.split('\n\n')[1]
+                    paragraph = prompts[-1].split('\n\n')[1]
+                    if facing is None:
+                        assert paragraph.startswith('发型：' + HAIRSTYLE_BY_KEY[(role, hairstyle_id)].text + '。')
+                        assert '头发部分完全重新画' in paragraph and '毛发质感：' in paragraph
+                        assert '改变头发不授权改变脸部、耳朵或颅骨' in paragraph
+                    else:
+                        assert paragraph.startswith('Hairstyle: ' + HAIRSTYLE_TEXT_EN[(role, hairstyle_id)] + '. ')
+                        assert 'Follow the defining silhouette and placement' in paragraph and 'Hair texture:' in paragraph
+                        assert 'Changing the hair does not permit any change to the face, ears or skull' in paragraph
+                        assert 'even if they are partly or fully hidden from this angle.' in paragraph
         for prompt in prompts:
-            assert '头发部分完全重新画' in prompt and '改变头发不授权改变脸部、耳朵或颅骨' in prompt
-            assert '毛发质感：' in prompt.split('\n\n')[1]
             assert not any(term in prompt for term in (
                 '真实发际线的主体位置', '局部稀疏', 'M 形', '头发不遮挡眼睛', '原照片里的毛躁',
                 '没有任何翘起的细碎毛发', '不凭空加长头发', '发际线边缘用细软的绒发',
@@ -506,8 +600,6 @@ def test_hair_prompts_omit_removed_hairline_density_and_avoid_rules():
                 '避免：照搬原照片的头发状态',
                 '头盔一样僵硬的头发', '生硬的贴片状发际线',
             ))
-        assert '首饰：两只耳垂上各戴一颗小白色珍珠耳钉。' in prompts[2]
-        assert '发际线的主体边界以这张照片为准' in bride and '发际线的主体边界以这张照片为准' in groom
     # The makeup step still leaves the hair alone.
     assert '发量' not in compose_bride_makeup_prompt('natural', 'korean_minimal')
 
@@ -535,19 +627,23 @@ def test_the_bride_wears_the_jewelry_picked_for_her_look_and_the_outfit_pictures
     from app.prompts import (JEWELRY, JEWELRY_BY_ID, STYLE_JEWELRY_SUGGESTION, STYLE_OUTFITS, OUTFIT_BY_ID, RETIRED_STYLE_IDS,
                              compose_bride_hair_prompt, compose_look_prompt, style_art_product_prompt)
     hair = compose_bride_hair_prompt('low_bun', jewelry_id='pearl_drops_necklace')
-    assert '并戴上下面写的首饰，这一步只改头发和戴首饰：' in hair
-    assert hair.endswith('\n\n首饰：' + JEWELRY_BY_ID['pearl_drops_necklace'].text)
+    assert 'put on the jewelry below; this step only changes the hair and adds the jewelry.' in hair
+    assert hair.endswith('\n\nJewelry: ' + JEWELRY_TEXT_EN['pearl_drops_necklace'])
     plain = compose_bride_hair_prompt('low_bun')
-    assert '首饰' not in plain and '这一步只改头发：' in plain
+    assert 'Jewelry' not in plain and 'jewelry' not in plain and 'this step only changes the hair.' in plain
+    assert set(JEWELRY_TEXT_EN) == set(JEWELRY_BY_ID) and all('`' + text + '`' in DOC for text in JEWELRY_TEXT_EN.values())
     side = compose_look_prompt('bride', 'low_bun', 'refined', style_id='lawn_floral', facing='left', jewelry_id='diamond_drops')
     assert '首饰：' + JEWELRY_BY_ID['diamond_drops'].text in side
     assert '首饰' not in compose_look_prompt('bride', 'low_bun', 'refined', style_id='lawn_floral', facing='left')
     for item in JEWELRY:
         assert item.text in DOC
-        assert '首饰：' + item.text in compose_bride_hair_prompt('low_bun', jewelry_id=item.id)
+        assert 'Jewelry: ' + JEWELRY_TEXT_EN[item.id] in compose_bride_hair_prompt('low_bun', jewelry_id=item.id)
         assert '首饰：' + item.text in compose_look_prompt(
             'bride', 'low_bun', 'refined', style_id='forest_film', facing='left', jewelry_id=item.id)
-    assert len(JEWELRY_BY_ID) == len(JEWELRY)
+    from app.prompts import RETIRED_JEWELRY
+    assert len(JEWELRY_BY_ID) == len(JEWELRY) + len(RETIRED_JEWELRY)
+    # V7.128 (user: 我只希望大一点 … 现在的太小巧): none is small any more.
+    assert not any('小巧' in item.text for item in JEWELRY)
     assert set(STYLE_JEWELRY_SUGGESTION) == set(STYLE_BY_ID) - RETIRED_STYLE_IDS
     for style_id, jewelry_id in STYLE_JEWELRY_SUGGESTION.items():
         assert jewelry_id in JEWELRY_BY_ID and style_id not in RETIRED_STYLE_IDS
@@ -622,3 +718,35 @@ def test_new_bride_makeups_set_the_base_so_the_t_zone_does_not_shine():
             assert finish.endswith('。') and setting.startswith('额头、鼻子、下巴和两颊不反油光')
     # Older candidates without fine settings keep their own words.
     assert '定妆：' not in compose_bride_makeup_prompt('refined', 'chinese_celebration')
+
+
+def test_height_gap_sentence_only_when_chosen():
+    """V7.180: a chosen height gap goes into the identity paragraph and the director's scene text; none says nothing."""
+    from app.prompts import HEIGHT_GAPS, STYLE_OUTFITS, compose_moment_prompt, director_scene_text, height_sentence
+    outfit = STYLE_OUTFITS['garden_lawn'][0]
+    plain = compose_moment_prompt('garden_lawn', '两人并肩站着看镜头。', '3:4', styled=True, outfit=outfit)
+    assert '身高' not in plain
+    assert '身高' not in director_scene_text('garden_lawn', single_variant=True, outfit=outfit)
+    for gap in HEIGHT_GAPS:
+        identity = compose_moment_prompt('garden_lawn', '两人并肩站着看镜头。', '3:4', styled=True, outfit=outfit,
+                                         height=gap).split('\n\n')[1]
+        assert ('不改变真实的身体比例。' + height_sentence(gap) + '风格要求与长相冲突时') in identity
+    assert set(HEIGHT_GAPS) == {'similar', 'slightly', 'half_head', 'one_head', 'bride_taller'}  # V7.181
+    assert '新郎比新娘高半个头' in director_scene_text('garden_lawn', single_variant=True, outfit=outfit, height='half_head')
+
+
+def test_height_gap_column_from_v7_180_allows_slightly(tmp_path):
+    """V7.181: a projects table made with V7.180's four-gap CHECK is upgraded in place and keeps the chosen gaps."""
+    import sqlite3
+    from app.db import Database
+    db = Database(tmp_path / 'old.db')
+    db.initialize()
+    with sqlite3.connect(db.path) as conn:
+        conn.execute('ALTER TABLE projects DROP COLUMN height_gap')
+        conn.execute("ALTER TABLE projects ADD COLUMN height_gap TEXT CHECK(height_gap IS NULL OR "
+                     "height_gap IN ('similar','half_head','one_head','bride_taller'))")
+        conn.execute("INSERT INTO projects (id,name,height_gap,created_at,updated_at) VALUES ('p','x','one_head','t','t')")
+    db.initialize()
+    with sqlite3.connect(db.path) as conn:
+        assert conn.execute("SELECT height_gap FROM projects WHERE id='p'").fetchone()[0] == 'one_head'
+        conn.execute("UPDATE projects SET height_gap='slightly' WHERE id='p'")

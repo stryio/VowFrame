@@ -43,23 +43,28 @@ class ImageGenerator(Protocol):
     # images: the references in order; none asks for a picture from the prompt alone (the style art, V7.33).
     # resolution: '1K' / '2K' / '4K' for this request; None uses the configured one (a wash asks for 4K, V7.26).
     # provider: only ProviderGenerator reads it (V7.27); a single-service generator ignores it.
+    # quality: the GPT tier a task recorded (2026-11-16); None uses the Settings one. Only GPT requests carry it.
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
                        resolution: str | None = None, provider: str | None = None,
-                       edit: RegionalEdit | None = None) -> bytes: ...
+                       edit: RegionalEdit | None = None, quality: str | None = None) -> bytes: ...
 
 
 class ProviderGenerator:
     """Sends each image request to the service its model goes to (V7.11): the one Settings selects when it offers
     the model, else the only one that does. A service without a configured client is never sent anything."""
 
-    def __init__(self, generators: dict[str, 'ImageGenerator'], selected: Callable[[], str]):
+    def __init__(self, generators: dict[str, 'ImageGenerator'], selected: Callable[[], str],
+                 gpt_quality: Callable[[], str] | None = None):
         self.generators = generators
         self._selected = selected
+        # 2026-11-16: the Settings tier, read when a request without a recorded one is sent.
+        self._gpt_quality = gpt_quality
 
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
                        resolution: str | None = None, provider: str | None = None,
-                       edit: RegionalEdit | None = None) -> bytes:
-        """provider: the service a face fix, hand fix or wash recorded (V7.27); other requests follow Settings."""
+                       edit: RegionalEdit | None = None, quality: str | None = None) -> bytes:
+        """provider: the service the task recorded (V7.27 the edits, 2026-11-18 previews and photos); without one the
+        request follows the image service in Settings."""
         from .models import PROVIDERS, get_model, provider_for
         definition = get_model(model)
         if definition is None:
@@ -75,6 +80,10 @@ class ProviderGenerator:
             extra['resolution'] = resolution
         if edit is not None:
             extra['edit'] = edit
+        if definition.family == 'openai':
+            quality = quality or (self._gpt_quality() if self._gpt_quality else None)
+            if quality:
+                extra['quality'] = quality
         return generator.generate_image(images, prompt, model, aspect_ratio, **extra)
 
 
@@ -84,11 +93,22 @@ class MockGenerator:
 
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
                        resolution: str | None = None, provider: str | None = None,
-                       edit: RegionalEdit | None = None) -> bytes:
+                       edit: RegionalEdit | None = None, quality: str | None = None) -> bytes:
         time.sleep(self.delay_seconds)
         if not images:
             return _blank_png(aspect_ratio)  # a picture from words alone (the style art, V7.33)
-        return images[0].read_bytes()
+        content = images[0].read_bytes()
+        # A shot answers with a PNG, as the models do, though its first reference, the paired looks, is a JPEG (V7.144).
+        return _as_png(content) if images[0].name.endswith(('-looks.jpg', '-sides.jpg')) else content
+
+
+def _as_png(content: bytes) -> bytes:
+    import io
+    from PIL import Image
+    with Image.open(io.BytesIO(content)) as image:
+        output = io.BytesIO()
+        image.convert('RGB').save(output, 'PNG')
+    return output.getvalue()
 
 
 def _blank_png(aspect_ratio: str) -> bytes:
