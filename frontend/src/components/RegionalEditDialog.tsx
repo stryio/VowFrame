@@ -7,7 +7,7 @@ import { useImageViewport } from "./useImageViewport";
 
 type Point = { x: number; y: number };
 type Tool = "ellipse" | "brush" | "rectangle";
-type Kind = "crop" | "reference" | "markup" | "mask";
+type Kind = "crop" | "reference" | "markup" | "mask" | "text";
 // Marks that cover the area to change (filled), rather than a ring around it.
 const filled = (kind: Kind) => kind === "mask" || kind === "crop";
 type Stroke = { tool: Tool; points: Point[]; width: number };
@@ -39,7 +39,9 @@ function translateCircle(move: CircleMove, point: Point): Stroke {
   return { ...move.original, points: move.original.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
 }
 
-const HAND_INSTRUCTION = "只修复选中区域内畸形、粘连或多余的手指，使手部结构自然。保持原有手势、牵手或握物关系，以及戒指、肤色和光线；被衣袖、捧花或另一只手遮挡的部分保持遮挡，不强行补出所有手指。";
+// V7.121 (2026-11-15, user: 把这段设成默认修手要求吧): both people's visible hands, sized to their own bodies, round
+// fingertips; works with or without a mark. No ring is named: naming one drew rings on bare hands.
+const HAND_INSTRUCTION = "两人露出来的手都按各自的体型画成正常大小，手指结构自然、不粘连、不多余，指尖圆润、带指甲，不削尖。手势、握的东西和遮挡关系保持原样，其他地方不改。";
 
 function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, fill: boolean) {
   const points = stroke.points.map((p) => ({ x: p.x * ctx.canvas.width, y: p.y * ctx.canvas.height }));
@@ -189,7 +191,7 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
       setModels(list);
       setMethods(choices);
       const chosen = list.some((m) => m.id === preferred.current) ? preferred.current : (list[0]?.id ?? "");
-      // Nano Banana 2.1 takes only "crop", so a kept method must be one the chosen model can do.
+      // Nano Banana 2.1 and Seedream 5.5 have no native markup or mask, so a kept method must be one the chosen model can do.
       setKind((value) => choices.some((choice) => choice.id === value && choice.available && choice.models.includes(chosen)) ? value : "crop");
       setModel(chosen);
     }).catch((err) => { if (alive) setError(err instanceof Error ? err.message : "无法读取模型列表"); });
@@ -347,12 +349,11 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
   };
 
   const submit = async () => {
-    if (!size || !strokes.length || !prompt.trim() || !provider || !model || sending.current || active.current || moving.current || blocked || cancelling) return;
+    if (!size || (kind !== "text" && !strokes.length) || !prompt.trim() || !provider || !model || sending.current || active.current || moving.current || blocked || cancelling) return;
     sending.current = true;
     setSubmitting(true);
     setError("");
     try {
-      const blob = await annotationBlob(size, strokes, kind);
       const data = new FormData();
       data.set("client_request_id", requestId.current);
       data.set("source_version_id", source.id);
@@ -360,8 +361,12 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
       data.set("provider", provider);
       data.set("model", model);
       if (usedAnalysis) data.set("hand_analysis", JSON.stringify(usedAnalysis));
-      data.set("method", kind === "reference" || kind === "crop" ? kind : "native");
-      data.set(kind === "reference" || kind === "crop" ? "markup" : kind, blob, `${kind}.png`);
+      // V7.120: the text edit sends the whole picture and the request, without a mark.
+      data.set("method", kind === "reference" || kind === "crop" || kind === "text" ? kind : "native");
+      if (kind !== "text") {
+        const blob = await annotationBlob(size, strokes, kind);
+        data.set(kind === "reference" || kind === "crop" ? "markup" : kind, blob, `${kind}.png`);
+      }
       await api.regionalEdit(slot.id, data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "局部编辑提交失败，请重试");
@@ -442,7 +447,8 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
                   onError={() => setImageError(true)} />
                 {size && <canvas ref={canvas} width={canvasWidth}
                   height={canvasHeight} aria-label={tool === "pan" ? "拖动移动放大后的照片" : "在照片上拖动画圈或涂抹需要编辑的区域"}
-                  style={{ cursor: tool === "ellipse" ? movePreview ? "grabbing" : overCircle ? "grab" : undefined : undefined }}
+                  style={{ cursor: tool === "ellipse" ? movePreview ? "grabbing" : overCircle ? "grab" : undefined : undefined,
+                    pointerEvents: kind === "text" ? "none" : undefined }}
                   onPointerDown={begin} onPointerMove={move} onPointerUp={end}
                   onPointerLeave={() => setOverCircle(false)}
                   onPointerCancel={cancelInteraction} onLostPointerCapture={(event) => {
@@ -453,7 +459,9 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
             </div>
             <span className="field-hint">画圈模式下，拖动已有圈的内部或边缘调整位置，从圈外开始画新圈。选择“移动照片”可拖动放大后的照片；滚轮或双指缩放，比例以适应窗口为 100%。</span>
             <span className="field-hint">{kind === "crop" ? "红色覆盖的区域会被修改并贴回原图，其余部分不变；圈要把整只手（连手指）都盖住，可以稍大一点。"
-              : kind === "mask" ? "红色覆盖的区域允许修改；圈选会填满圈内，画笔可涂抹细节。" : "圈住要改的对象，干净的原图会保留。"}</span>
+              : kind === "mask" ? "红色覆盖的区域允许修改；圈选会填满圈内，画笔可涂抹细节。"
+              : kind === "text" ? "这种方式不用标记，直接在右边写清楚要改什么、改成什么样。"
+              : "圈住要改的对象，模型看着整张图修改，大小比例参照整个人。"}</span>
           </div>
           <div className="regional-edit-options">
             <section className="hand-analysis-panel" aria-label="手部诊断">
@@ -519,19 +527,19 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
                 {models?.length === 0 && <option value="">没有可用的局部编辑模型</option>}
                 {models?.map((item) => {
                   const unsupported = methods.length > 0 && !methods.find((choice) => choice.id === kind)?.models.includes(item.id);
-                  return <option key={item.id} value={item.id} disabled={unsupported}>{item.name}{unsupported ? "（仅支持放大局部修）" : ""}</option>;
+                  return <option key={item.id} value={item.id} disabled={unsupported}>{item.name}{unsupported ? "（不支持这种方式）" : ""}</option>;
                 })}
               </select>
             </label>
             <p className="field-hint">{kind === "crop"
               ? "共 1 个付费编辑任务：只发送标记区域连同周围放大成的 1024×1024 小图，修好后只把标记区域贴回原图，原图尺寸和标记以外的部分都不变。原图保留，可在历史版本中对比和恢复。"
-              : "共 1 个付费编辑任务，中等质量，自动选择输出尺寸，PNG 格式。整张图会被重画，未选中的细节也可能变化。原图保留，可在历史版本中对比和恢复。"}</p>
+              : "共 1 个付费编辑任务：发送整张图，返回的整张图直接成为新版本。整张图会被重画，没要求改的细节也可能变化。原图保留，可在历史版本中对比和恢复。"}</p>
           </div>
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}
         <div className="modal-actions">
           <button className="btn btn-ghost" disabled={submitting} onClick={onClose}>取消</button>
-          <button className="btn btn-primary" disabled={!size || !strokes.length || !prompt.trim() || !model || submitting || draft !== null || movePreview !== null || blocked || !!cancelling}
+          <button className="btn btn-primary" disabled={!size || (kind !== "text" && !strokes.length) || !prompt.trim() || !model || submitting || draft !== null || movePreview !== null || blocked || !!cancelling}
             onClick={submit}>{analyzing ? "正在分析…" : submitting ? "正在提交…" : "提交局部编辑"}</button>
         </div>
       </div>

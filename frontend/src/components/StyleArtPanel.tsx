@@ -41,15 +41,15 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
 
   const regenerate = async (art: StyleArt) => {
     const again = Boolean(art.in_use_id);
-    const steps = art.room_id
-      ? // V7.34: a room's scene is its main picture and the outfit picture is shared, so only the combination is paid.
-        art.cost > 1
-        ? "先做这套服饰的灰底服饰图，再把它放进场景主图里"
-        : "把这套服饰的灰底服饰图放进场景主图里"
-      : "灰底服饰图、空场景图，再把两者合成";
+    const hasRoom = Boolean(art.room_id);
+    const steps = [
+      ...(art.cost > (hasRoom ? 1 : 2) ? ["生成服饰图"] : []),
+      ...(!hasRoom ? ["生成空场景图"] : []),
+      "合成服饰与场景",
+    ].join("、");
     const ok = await confirm({
       title: `${again ? "重新生成" : "现在生成"}「${label(art)}」的服饰场景图`,
-      message: `将用默认生图模型做 ${art.cost} 次付费生成：${steps}。${again ? "新图生成好之前，新拍的照片继续用现在这张；已经拍好的照片不受影响。" : "做好后，在这个场景拍的照片都用它。"}`,
+      message: `共 ${art.cost} 次付费生成，包括${steps}。${again ? "新图生成好之前，新拍的照片继续用现在这张。" : "做好后，在这个场景新拍的照片会用它。"}`,
       confirmText: again ? "重新生成" : "现在生成",
     });
     if (!ok) return;
@@ -88,8 +88,8 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
             </div>
             <div className="style-art-steps">
               {art.product_url && (
-                <a href={art.product_url} target="_blank" rel="noreferrer" title="灰底服饰图">
-                  <img src={art.product_url} alt="灰底服饰图" loading="lazy" />
+                <a href={art.product_url} target="_blank" rel="noreferrer" title="服饰图">
+                  <img src={art.product_url} alt="服饰图" loading="lazy" />
                 </a>
               )}
               {(art.scene_url ?? art.area_image_url) && (
@@ -110,6 +110,7 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
                   {replacing && art.status === "running" && "正在重新生成，暂时继续用当前这张"}
                   {replacing && art.status !== "running" && `最近一次${STATUS_TEXT[art.status]}，仍在用之前这张`}
                   {!replacing && STATUS_TEXT[art.status]}
+                  {art.status === "ready" && art.model && ` · 合成模型 ${art.model}`}
                   {art.error_message && art.status !== "ready" && `：${art.error_message}`}
                 </span>
               )}

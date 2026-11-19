@@ -7,13 +7,13 @@ import {
   type ImageProvider,
   type ImageProviderId,
   type Model,
+  type GptQuality,
   type PortraitRatio,
   type Settings,
   type StageChoice,
   type StageKind,
 } from "../api";
 import { EmptyState, useToast } from "../components/feedback";
-import { StyleArtPanel } from "../components/StyleArtPanel";
 
 // V7.29: each person on their own.
 const FACE_FIX_METHODS: [FaceFixMethod, string][] = [
@@ -23,18 +23,30 @@ const FACE_FIX_METHODS: [FaceFixMethod, string][] = [
 ];
 const methodName = (method: FaceFixMethod) => FACE_FIX_METHODS.find(([value]) => value === method)?.[1] ?? method;
 
+type PromptLanguageKey = "photo_prompt_language" | "style_art_prompt_language" | "styling_prompt_language";
+const PROMPT_LANGUAGE_FIELDS: { key: PromptLanguageKey; label: string; hint: string }[] = [
+  { key: "photo_prompt_language", label: "样片与成片提示词语言", hint: "适用于新拍摄和重新生成的样片、成片。" },
+  { key: "style_art_prompt_language", label: "服饰场景参考图提示词语言", hint: "适用于服饰素材、空场景和合成。可在拍摄方案里重新生成参考图。" },
+  { key: "styling_prompt_language", label: "造型提示词语言", hint: "妆容、新郎修脸照、正面换发型和侧面造型使用同一种语言。" },
+];
+
 // 2026-11-13: every step that makes or edits pictures can use its own service and model; "" in a select follows the
 // image service or the default model. The backend drops a model the newly chosen service does not offer.
 const STAGES: { kind: StageKind; label: string; hint: string }[] = [
+  // 2026-11-18: previews and photos too, so switching the image service does not move them.
+  { kind: "preview", label: "样片模型", hint: "每个风格的样片（试拍）都用它；样片的重新生成、换姿势、换景别也用它。" },
+  { kind: "photo", label: "成片模型", hint: "按导演方案拍组的成片都用它；成片的重新生成、换姿势、换景别也用它。" },
   { kind: "makeup", label: "妆容模型", hint: "新娘每个风格的妆容和新郎的修脸照都用它。" },
   { kind: "look", label: "造型模型", hint: "发型造型，以及拍摄时按需生成的侧面造型都用它。" },
-  { kind: "style_art", label: "服饰场景图模型", hint: "每个风格的服饰场景图（服饰灰底图、空景和合成，一次三张）都用它。" },
+  { kind: "style_art", label: "服饰场景素材模型", hint: "缺少服饰图或场景图时，用这个模型生成素材。" },
+  { kind: "style_art_combine", label: "服饰场景合成模型", hint: "用于把服饰图放进场景图。选好后，可在拍摄方案里重新生成服饰场景参考图。" },
   { kind: "face", label: "AI 修脸模型", hint: "生成后的自动 AI 修脸和照片菜单里的「AI 修脸」都用它；只修脸，按配置的尺寸输出。" },
   { kind: "face_fix", label: "修手模型", hint: "照片菜单里单独的「修手」用它。" },
   { kind: "wash", label: "洗图模型", hint: "照片菜单里的「洗图（4K）」用它，按 4K 输出；火山方舟 Seedream 最高 2K，不能用来洗图。" },
   { kind: "regional", label: "局部编辑默认模型", hint: "打开局部编辑时预选它，弹窗里仍可临时换；只列出能做局部编辑的模型。" },
 ];
 const PROVIDER_IDS: ImageProviderId[] = ["88api", "pptoken", "ark"];
+const GPT_QUALITIES: GptQuality[] = ["medium", "high", "xhigh", "max"];
 
 const stagesOf = (settings: Settings) =>
   Object.fromEntries(
@@ -54,6 +66,10 @@ export function SettingsPage() {
   const [referenceMode, setReferenceMode] = useState<BatchReferenceMode>("prompt_only");
   const [styleArtMode, setStyleArtMode] = useState<"on" | "off">("on");
   const [portraitRatio, setPortraitRatio] = useState<PortraitRatio>("3:4");
+  const [gptQuality, setGptQuality] = useState<GptQuality>("xhigh");
+  const [promptLanguages, setPromptLanguages] = useState<Pick<Settings, PromptLanguageKey>>({
+    photo_prompt_language: "zh", style_art_prompt_language: "zh", styling_prompt_language: "en",
+  });
   const [autoFaceFix, setAutoFaceFix] = useState<Record<"bride" | "groom", FaceFixMethod>>({ bride: "ai", groom: "facefusion" });
   // Each step's own service and model (V7.27, 2026-11-13); null follows `provider` / the default model.
   const [stages, setStages] = useState<Partial<Record<StageKind, StageChoice>>>({});
@@ -66,6 +82,10 @@ export function SettingsPage() {
   const [savedDirector, setSavedDirector] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [proofDir, setProofDir] = useState("");
+  const [savedProofDir, setSavedProofDir] = useState<string | null>(null);
+  const [proofWatermark, setProofWatermark] = useState("");
+  const [savedProofWatermark, setSavedProofWatermark] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -86,7 +106,13 @@ export function SettingsPage() {
         setProviders(settings.image_providers);
         setReferenceMode(settings.batch_reference_mode);
         setStyleArtMode(settings.style_art_mode);
+        setProofDir(settings.proof_dir ?? "");
+        setSavedProofDir(settings.proof_dir);
+        setProofWatermark(settings.proof_watermark ?? "");
+        setSavedProofWatermark(settings.proof_watermark);
         setPortraitRatio(settings.portrait_ratio);
+        setGptQuality(settings.gpt_quality);
+        setPromptLanguages(settings);
         setAutoFaceFix({ bride: settings.auto_face_fix_bride, groom: settings.auto_face_fix_groom });
         setDirectorModel(settings.director_model ?? "");
         setDirectorProvider(settings.director_provider);
@@ -151,15 +177,19 @@ export function SettingsPage() {
       const next = stagesOf(saved);
       const after = next[kind].model;
       setStages(next);
-      const service = providers.find((item) => item.id === (patch[providerKey] ?? saved.image_provider))?.name;
+      const isCombine = kind === "style_art_combine";
+      const defaultProvider = (isCombine ? next.style_art.provider : null) ?? saved.image_provider;
+      const service = providers.find((item) => item.id === (next[kind].provider ?? defaultProvider))?.name;
+      const providerLabel = isCombine ? "素材服务" : "生图服务";
+      const modelLabel = isCombine ? "合成模型的跟随设置" : "默认模型";
       if (providerKey in patch) {
         toast.info(
-          `${label}改为${patch[providerKey] ? `使用 ${service}` : `跟随生图服务（${service}）`}` +
-            (before && after === null ? "；它不提供原来的模型，改为跟随默认模型" : ""),
+          `${label}改为${patch[providerKey] ? `使用 ${service}` : `跟随${providerLabel}（${service}）`}` +
+            (before && after === null ? "，原模型在此服务不可用，已清除单独指定的模型" : ""),
         );
       } else {
         const name = allModels.find((m) => m?.id === after)?.name ?? after;
-        toast.info(after ? `${label}改为 ${name}` : `${label}改为跟随默认模型`);
+        toast.info(after ? `${label}改为 ${name}` : `已恢复${modelLabel}`);
       }
     } catch (err) {
       toast.error(err);
@@ -184,16 +214,28 @@ export function SettingsPage() {
     }
   };
 
-  const changeStyleArtMode = async (mode: "on" | "off") => {
-    const previous = styleArtMode;
-    setStyleArtMode(mode);
+  const saveProofDir = async () => {
     setSaving(true);
     try {
-      const saved = await api.updateSettings({ style_art_mode: mode });
-      setStyleArtMode(saved.style_art_mode);
-      toast.info(mode === "on" ? "之后新拍的照片将参照服饰场景图" : "之后新拍的照片改回用文字描述服饰和场景");
+      const saved = await api.updateSettings({ proof_dir: proofDir.trim() });
+      setProofDir(saved.proof_dir ?? "");
+      setSavedProofDir(saved.proof_dir);
+      toast.info(saved.proof_dir ? `选片会导出到 ${saved.proof_dir}` : "已清除选片文件夹");
     } catch (err) {
-      setStyleArtMode(previous);
+      toast.error(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveProofWatermark = async () => {
+    setSaving(true);
+    try {
+      const saved = await api.updateSettings({ proof_watermark: proofWatermark.trim() });
+      setProofWatermark(saved.proof_watermark ?? "");
+      setSavedProofWatermark(saved.proof_watermark);
+      toast.info(saved.proof_watermark ? `水印文字已保存：${saved.proof_watermark}` : "已清除水印文字");
+    } catch (err) {
       toast.error(err);
     } finally {
       setSaving(false);
@@ -212,6 +254,35 @@ export function SettingsPage() {
       );
     } catch (err) {
       setAutoFaceFix(previous);
+      toast.error(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeGptQuality = async (quality: GptQuality) => {
+    const previous = gptQuality;
+    setGptQuality(quality);
+    setSaving(true);
+    try {
+      const saved = await api.updateSettings({ gpt_quality: quality });
+      setGptQuality(saved.gpt_quality);
+      toast.info(`GPT 画质已改为 ${saved.gpt_quality}，之后新建的任务将使用它`);
+    } catch (err) {
+      setGptQuality(previous);
+      toast.error(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changePromptLanguage = async (key: PromptLanguageKey, language: Settings[PromptLanguageKey]) => {
+    setSaving(true);
+    try {
+      const saved = await api.updateSettings({ [key]: language });
+      setPromptLanguages(saved);
+      toast.info("提示词语言已保存");
+    } catch (err) {
       toast.error(err);
     } finally {
       setSaving(false);
@@ -268,11 +339,10 @@ export function SettingsPage() {
   const selected = models?.find((m) => m.id === defaultModel);
   const allModels = Object.values(modelsByProvider).flat();
   const providerName = (id: ImageProviderId) => providers.find((item) => item.id === id)?.name ?? id;
-  // What "follow the default model" means on a service: the default model when it offers it, else its first model.
-  const fallbackName = (id: ImageProviderId, list: Model[] = modelsByProvider[id] ?? []) => {
-    const chosen = list.find((m) => m.id === defaultModel) ?? list[0];
-    return chosen?.name ?? defaultModel;
-  };
+  const defaultFor = (list: Model[]) => list.find((model) => model.id === defaultModel) ?? list[0];
+  const artSourceProvider = stages.style_art?.provider ?? provider;
+  const artSourceModels = modelsByProvider[artSourceProvider] ?? [];
+  const artSourceModel = artSourceModels.find((model) => model.id === stages.style_art?.model) ?? defaultFor(artSourceModels);
 
   return (
     <div className="page">
@@ -401,7 +471,7 @@ export function SettingsPage() {
                 </span>
               ))}
             <span className="field-hint">
-              妆容、造型、样片、成片和 AI 修脸都发给这个服务；AI 导演写分镜仍用 88API。切换前已经在排队的任务，若用的模型只有另一个服务提供，仍发给那个服务。
+              下面设为「跟随生图服务」的步骤都发给这个服务；单独选了服务的步骤不受影响。AI 导演写分镜仍用 88API。切换前已经在排队的任务，若用的模型只有另一个服务提供，仍发给那个服务。
             </span>
           </label>
           <label className="field" style={{ maxWidth: 420 }}>
@@ -420,10 +490,47 @@ export function SettingsPage() {
             </select>
             {selected && <span className="field-hint">{selected.description}</span>}
           </label>
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span className="field-label">GPT 画质</span>
+            <select
+              className="input"
+              value={gptQuality}
+              disabled={saving}
+              onChange={(e) => changeGptQuality(e.target.value as GptQuality)}
+            >
+              {GPT_QUALITIES.map((quality) => (
+                <option key={quality} value={quality}>
+                  {quality}
+                  {quality === "xhigh" ? "（默认）" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="field-hint">
+              所有 GPT 模型的生成都用这一档，两个服务相同；Gemini 和 Seedream 没有档位，不受影响，局部标记编辑固定用 medium。新建的任务会记下当时的档位，已在排队的任务不受之后的修改影响。88API 文档只给 az 系列列了 xhigh 以上的档位，选 max 时发往 88API 的 GPT 请求可能被拒绝。
+            </span>
+          </label>
+          {PROMPT_LANGUAGE_FIELDS.map(({ key, label, hint }) => (
+            <label key={key} className="field" style={{ maxWidth: 420 }}>
+              <span className="field-label">{label}</span>
+              <select
+                className="input"
+                value={promptLanguages[key]}
+                disabled={saving}
+                onChange={(event) => changePromptLanguage(key, event.target.value as Settings[PromptLanguageKey])}
+              >
+                <option value="zh">中文</option>
+                <option value="en">English（英文）</option>
+              </select>
+              <span className="field-hint">{hint}</span>
+            </label>
+          ))}
           {STAGES.map(({ kind, label, hint }) => {
             const choice = stages[kind] ?? { model: null, provider: null };
-            const service = choice.provider ?? provider;
+            const isCombine = kind === "style_art_combine";
+            const inheritedProvider = isCombine ? artSourceProvider : provider;
+            const service = choice.provider ?? inheritedProvider;
             const list = (kind === "regional" ? regionalByProvider : modelsByProvider)[service] ?? [];
+            const inheritedModel = isCombine ? list.find((model) => model.id === artSourceModel?.id) : undefined;
             const chosen = allModels.find((m) => m?.id === choice.model);
             return (
               <div key={kind} className="field" style={{ maxWidth: 420 }}>
@@ -438,7 +545,7 @@ export function SettingsPage() {
                       changeStage(kind, label, { [`${kind}_provider`]: (e.target.value || null) as ImageProviderId | null })
                     }
                   >
-                    <option value="">跟随生图服务（{providerName(provider)}）</option>
+                    <option value="">跟随{isCombine ? "素材服务" : "生图服务"}（{providerName(inheritedProvider)}）</option>
                     {providers.map((item) => (
                       <option key={item.id} value={item.id} disabled={!item.available} title={item.reason ?? undefined}>
                         {item.name}
@@ -453,7 +560,9 @@ export function SettingsPage() {
                     disabled={saving}
                     onChange={(e) => changeStage(kind, label, { [`${kind}_model`]: e.target.value || null })}
                   >
-                    <option value="">跟随默认模型（{fallbackName(service, list)}）</option>
+                    <option value="">
+                      {inheritedModel ? `跟随素材模型（${inheritedModel.name}）` : `跟随默认模型（${defaultFor(list)?.name ?? defaultModel}）`}
+                    </option>
                     {list.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
@@ -592,50 +701,6 @@ export function SettingsPage() {
             gap: 14,
           }}
         >
-          <h3>服饰场景参考图</h3>
-          <div className="radio-group">
-            <label className={`radio-card ${styleArtMode === "on" ? "active" : ""}`}>
-              <input
-                type="radio"
-                name="style-art-mode"
-                checked={styleArtMode === "on"}
-                disabled={saving}
-                onChange={() => changeStyleArtMode("on")}
-              />
-              <span className="field-label">参照服饰场景图（推荐）</span>
-              <span className="field-hint">
-                每个风格一张图：这套服饰（看不到人）摆在这个风格的主场景里。样片和照片照着它画服饰和场景，同一组照片更统一；提示词只写光线和色调。整组都在主场景里拍。
-              </span>
-            </label>
-            <label className={`radio-card ${styleArtMode === "off" ? "active" : ""}`}>
-              <input
-                type="radio"
-                name="style-art-mode"
-                checked={styleArtMode === "off"}
-                disabled={saving}
-                onChange={() => changeStyleArtMode("off")}
-              />
-              <span className="field-label">只用文字描述</span>
-              <span className="field-hint">之前的做法：服饰和场景都靠提示词描述，细节在同一组里可能不一致。</span>
-            </label>
-          </div>
-          <span className="field-hint">
-            每张图在第一次拍这个风格时自动生成（3 次付费生成），之后所有项目共用。不满意可以重新生成；只影响之后新拍的照片。
-          </span>
-          <StyleArtPanel enabled={styleArtMode === "on"} />
-        </div>
-      )}
-
-      {models && (
-        <div
-          className="card"
-          style={{
-            padding: 24,
-            display: "flex",
-            flexDirection: "column",
-            gap: 14,
-          }}
-        >
           <h3>画幅比例</h3>
           <div className="radio-group">
             {(
@@ -662,6 +727,58 @@ export function SettingsPage() {
             样片固定为竖版。拍组时 AI
             导演会为每张决定横竖：以竖版为主，交代环境的远景用横版；也可以在方案预览中逐张切换。只影响之后新生成的照片。
           </span>
+        </div>
+      )}
+
+      {models && (
+        <div className="card" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 14 }}>
+          <h3>选片文件夹</h3>
+          <span className="field-hint">
+            相册里点「导出选片」，勾选要给客人看的照片（有瑕疵的不勾），再选尺寸（缩小到长边 1600 像素或原图）、是否在左下角印编号、是否加水印，放进这个文件夹下以项目名命名的子文件夹（文件名 01.jpg、02.jpg…）。填百度网盘客户端自动上传的文件夹，客人在网盘里看图后发编号给你，再到相册「多选 → 按编号选」。
+          </span>
+          <form
+            style={{ display: "flex", gap: 8 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveProofDir();
+            }}
+          >
+            <input
+              className="input"
+              style={{ flex: 1 }}
+              value={proofDir}
+              onChange={(e) => setProofDir(e.target.value)}
+              placeholder="例如 D:\百度网盘\选片"
+              aria-label="选片文件夹"
+            />
+            <button className="btn btn-primary" type="submit" disabled={saving || proofDir.trim() === (savedProofDir ?? "")}>
+              保存
+            </button>
+          </form>
+          <span className="field-hint">
+            可以直接粘贴 Windows 路径。文件夹要先在电脑上建好；同一张照片的编号永远不变；重新导出时，已在文件夹里的照片会自动勾上，文件夹只保留这次勾选的照片，只更新有变化的图片，没勾的和已删除的会被移出。
+          </span>
+          <form
+            style={{ display: "flex", gap: 8 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveProofWatermark();
+            }}
+          >
+            <input
+              className="input"
+              style={{ flex: 1 }}
+              value={proofWatermark}
+              maxLength={30}
+              onChange={(e) => setProofWatermark(e.target.value)}
+              placeholder="水印文字，例如 喜帧摄影 · 仅供选片"
+              aria-label="水印文字"
+            />
+            <button className="btn btn-primary" type="submit" disabled={saving || proofWatermark.trim() === (savedProofWatermark ?? "")}>
+              保存
+            </button>
+          </form>
+          <span className="field-hint">导出时勾选「加水印」，这行文字会以半透明白字印在照片右下角，最多 30 个字。</span>
         </div>
       )}
 

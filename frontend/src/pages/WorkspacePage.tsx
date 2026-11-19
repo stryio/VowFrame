@@ -9,7 +9,7 @@ import {
   isGenerating,
   FACING_NAMES,
   SIDE_FACINGS,
-  type BrideHairLength, type Facing, type GroomHairLength, type Look, type LookItem, type LookOptions, type SideFacing,
+  type BrideHairLength, type Facing, type GroomHairLength, type HeightGap, type Look, type LookItem, type LookOptions, type SideFacing,
   type Makeup, type Person, type RetouchSettings,
   type ProjectDetail,
   type Role,
@@ -150,6 +150,57 @@ const GROOM_HAIR_OPTIONS: [GroomHairLength, string][] = [
   ["medium", "中长发"],
 ];
 
+// V7.180: the couple's height gap; every new sample and shot says it (backend prompts.HEIGHT_GAPS).
+const HEIGHT_OPTIONS: [HeightGap, string][] = [
+  ["similar", "差不多高"],
+  ["slightly", "新郎略高"],
+  ["half_head", "新郎高半个头"],
+  ["one_head", "新郎高一个头"],
+  ["bride_taller", "新娘更高"],
+];
+
+/** The couple's height gap, so all photos of a set show the same gap. Only new samples and shots use it. */
+function HeightCard({ project }: { project: ProjectDetail }) {
+  const { refresh } = useCurrentProject();
+  const toast = useToast();
+
+  const choose = async (value: HeightGap) => {
+    try {
+      await api.updateProject(project.id, { height_gap: value });
+      await refresh();
+    } catch (err) {
+      toast.error(err);
+    }
+  };
+
+  return (
+    <div className="card tips makeup-card">
+      <h3>两人身高</h3>
+      <div className="makeup-rows">
+        <div className="makeup-options">
+          <span className="makeup-role">身高差</span>
+          <div className="shot-switch" role="group" aria-label="身高差">
+            {HEIGHT_OPTIONS.map(([value, text]) => (
+              <button
+                key={value}
+                className={`shot-pill ${project.height_gap === value ? "active" : ""}`}
+                disabled={project.height_gap === value}
+                onClick={() => choose(value)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        </div>
+        <span className="muted">
+          {project.height_gap ? "" : "尚未选择，照片里的身高差由模型自行判断。"}
+          按新娘穿婚鞋后、两人并肩站着的样子选。只在两人并肩站立的照片里生效，不会因此改变动作；改了只影响之后新生成的样片和作品。
+        </span>
+      </div>
+    </div>
+  );
+}
+
 type LookField = "makeup_level" | "groom_makeup_level" | "bride_hair_length" | "groom_hair_length";
 
 /** Hair lengths and makeup levels, on the looks step: they decide the hairstyles offered and how a look is made
@@ -195,7 +246,7 @@ function MakeupCard({ project }: { project: ProjectDetail }) {
         {row("groom_makeup_level", "新郎精修", MAKEUP_PRESETS.groom)}
         <span className="muted">
           头发长度请按照片里的实际长度选，它决定能做哪些发型，长度保持和照片一致。选择妆容预设会同时重设提亮、遮瑕和轮廓选项；
-          可在下面化妆或修脸的「精细调整」中分别修改。新郎只在「精致」档化淡妆；新娘的妆色和妆面按风格配。改了只影响之后新生成的候选图。
+          可在下面化妆或修脸的「精细调整」中分别修改。新郎只在「精致」档化淡妆；新娘的妆色和妆面按风格配，有备选妆色的风格（如法式复古的复古红唇）可以在化妆时换。改了只影响之后新生成的候选图。
         </span>
       </div>
     </div>
@@ -218,12 +269,62 @@ function UploadStep({ project, onNext }: { project: ProjectDetail; onNext: () =>
     }
   };
 
+  // V7.126: a couple photo is split into both front photos, left person A and right person B.
+  const pairInputRef = useRef<HTMLInputElement>(null);
+  const [splitting, setSplitting] = useState(false);
+  const uploadPair = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.info("请选择图片文件");
+      return;
+    }
+    const hadResults = project.previews.length > 0 || project.photos.length > 0;
+    setSplitting(true);
+    try {
+      await api.uploadPair(project.id, file);
+      toast.info(
+        hadResults
+          ? "合照已拆成两人的照片（左边是人物 A，右边是人物 B），之前的样片和作品都会保留；建议重新生成风格样片"
+          : "合照已拆成两人的照片：左边是人物 A，右边是人物 B；新娘新郎不对请点「互换」",
+      );
+      await refresh();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setSplitting(false);
+    }
+  };
+
   return (
     <>
+      <div className="card pair-upload">
+        <div>
+          <h3>上传合照</h3>
+          <span className="muted">
+            两人并排、都露出正脸的合照，自动拆成两张单人照：左边的人放到人物 A，右边的人放到人物 B。会替换两人现有的正面照。
+          </span>
+        </div>
+        <button className="btn btn-primary" disabled={splitting} onClick={() => pairInputRef.current?.click()}>
+          {splitting ? "正在拆分…" : "选择合照"}
+        </button>
+        <input
+          ref={pairInputRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(event) => {
+            uploadPair(event.target.files?.[0]);
+            event.target.value = "";
+          }}
+        />
+      </div>
+
       <div className="upload-grid">
         <PersonUpload projectId={project.id} which="a" person={project.person_a} onSwap={swapRoles} />
         <PersonUpload projectId={project.id} which="b" person={project.person_b} onSwap={swapRoles} />
       </div>
+
+      <HeightCard project={project} />
 
       <div className="card tips">
         <h3>照片建议</h3>
@@ -232,8 +333,8 @@ function UploadStep({ project, onNext }: { project: ProjectDetail; onNext: () =>
           <li>正面照必传：正脸或接近正脸，自然光</li>
           <li>半身照效果优于证件照；证件照可以用，但效果可能较弱</li>
           <li>侧面照可选：约 45° 侧脸，只在脸朝同一侧的镜头里使用</li>
-          <li>素颜照也可以，发型在下一步「选造型」里做，妆容在拍摄时化；不要用美颜或修过图的照片</li>
-          <li>上传后会自动裁到头部和肩膀，缩略图就是实际使用的照片；照片里只能有本人</li>
+          <li>素颜照也可以，下一步「选造型」里化妆、做发型；客户已经修好、化好妆的照片也可以，下一步可以跳过化妆或发型</li>
+          <li>上传后会自动裁到头部和肩膀，缩略图就是实际使用的照片；单人照里只能有本人，两人合照请用上面的「上传合照」</li>
         </ul>
       </div>
 
@@ -291,6 +392,44 @@ function PersonUpload({
     } finally {
       setUploading(false);
     }
+  };
+
+  const [switching, setSwitching] = useState(false);
+  const choose = async (angle: Facing, assetId: string) => {
+    setSwitching(true);
+    try {
+      await api.chooseImage(projectId, which, angle, assetId);
+      if (angle === "front" && project && (project.previews.length > 0 || project.photos.length > 0)) {
+        toast.info("已切换照片：这张照片做过的造型和妆容可以继续用；样片和作品都保留");
+      }
+      await refresh();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  // Earlier photos of this facing, to switch back to; shown once there is more than the one in use.
+  const history = (angle: Facing, current: string | null) => {
+    const ids = person.photo_history?.[angle] ?? [];
+    if (ids.length === 0 || (ids.length === 1 && ids[0] === current)) return null;
+    return (
+      <div className={`photo-history ${angle === "front" ? "" : "photo-history-sm"}`}>
+        {angle === "front" && <span className="photo-history-label">历史照片</span>}
+        {ids.map((id, index) => (
+          <button
+            key={id}
+            className={`photo-history-item ${id === current ? "active" : ""}`}
+            disabled={switching || id === current}
+            title={id === current ? "正在使用" : `切换到第 ${index + 1} 次上传的照片`}
+            onClick={() => choose(angle, id)}
+          >
+            <img src={assetUrl(id)} alt={`第 ${index + 1} 张`} />
+          </button>
+        ))}
+      </div>
+    );
   };
 
   return (
@@ -357,6 +496,7 @@ function PersonUpload({
           </button>
         </div>
       )}
+      {history("front", person.asset_id)}
       <div className="side-upload-grid">
         {SIDE_FACINGS.map((angle) => {
           const assetId = person[`${angle}_asset_id`];
@@ -369,6 +509,7 @@ function PersonUpload({
               </button>
               <input ref={sideInputRefs[angle]} type="file" accept="image/*" hidden onChange={(e) => { upload(e.target.files?.[0], angle); e.target.value = ""; }} />
               {assetId && <button className="btn btn-ghost btn-sm" onClick={async () => { try { await api.deleteSideImage(projectId, which, angle); await refresh(); } catch (err) { toast.error(err); } }}>删除</button>}
+              {history(angle, assetId)}
             </div>
           );
         })}
@@ -668,6 +809,12 @@ function PersonLooks({
     await act(() => api.createLooks(project.id, which, list, style?.id));
     setSubmitting(false);
   };
+  // V7.126: the selected makeup (retouched photo) becomes the look as it is, no hair edit.
+  const skipHair = async () => {
+    setSubmitting(true);
+    await act(() => api.skipHair(project.id, which, style?.id ?? null));
+    setSubmitting(false);
+  };
 
   const title = style ? `新娘 · ${style.name}` : `${who}的造型（所有风格共用）`;
 
@@ -683,8 +830,9 @@ function PersonLooks({
         which={which}
         role={role}
         style={style}
+        options={options}
         act={act}
-        fitsStyle={(look) => hairstyles.some((item) => item.id === look.hairstyle_id)}
+        fitsStyle={(look) => look.hair_skipped || hairstyles.some((item) => item.id === look.hairstyle_id)}
       />
 
       <h4 className="look-step-title">第二步：在选用的{noun}上换发型</h4>
@@ -743,6 +891,14 @@ function PersonLooks({
           >
             生成已勾选的 {chosen.length} 张（{chosen.length} 次修图）
           </button>
+          <button
+            className="btn btn-sm"
+            onClick={skipHair}
+            disabled={submitting || needsMakeup}
+            title={`发型已经做好时用：直接把选用的${noun}当作造型照，不改发型、不修图`}
+          >
+            跳过发型，直接用选用的{noun}（不花钱）
+          </button>
           {needsMakeup && <span className="muted">先在上面生成并选用一张{noun}</span>}
         </div>
       </div>
@@ -786,6 +942,9 @@ function PersonLooks({
                 </div>
                 <div className="look-body">
                   <strong>{lookLabel(look)}</strong>
+                  {look.model && <span className="muted">模型：{look.model}</span>}
+                  {look.hair_skipped && <span className="muted">跳过了发型，就是选用的那张{noun}</span>}
+                  {look.makeup_skipped && <span className="muted">{role === "bride" ? "没有化妆，是本人照片里的妆" : "没有修脸，是本人照片"}</span>}
                   {look.face_score !== null && (
                     <span className="muted">
                       相似度 {look.face_score.toFixed(2)}
@@ -859,7 +1018,7 @@ function PersonLooks({
                         {look.selected ? "取消选用" : "选用"}
                       </button>
                     )}
-                    {look.status === "ready" && (
+                    {look.status === "ready" && !look.hair_skipped && (
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={() => generate([{ hairstyle_id: look.hairstyle_id, jewelry_id: look.jewelry_id }])}
@@ -923,6 +1082,7 @@ function MakeupPicker({
   which,
   role,
   style,
+  options,
   act,
   fitsStyle,
 }: {
@@ -931,6 +1091,7 @@ function MakeupPicker({
   role: Role;
   /** The bride's style; none for the groom, whose retouched photo serves every style. */
   style?: Style;
+  options: LookOptions;
   act: (operation: () => Promise<unknown>) => Promise<void>;
   /** Whether a hairstyle photo can be used by this style (an updo style takes only updos). */
   fitsStyle: (look: Look) => boolean;
@@ -941,11 +1102,19 @@ function MakeupPicker({
   const viewing = project.makeups.find((makeup) => makeup.id === viewingId) ?? null;
   const noun = role === "bride" ? "妆容" : "修脸照";
   const styleId = style?.id ?? null;
+  // V7.162: the bride's colour family for new candidates: the style's recommended one unless she picks an alternate.
+  const colorChoice = role === "bride" && styleId ? options.styles[styleId] : undefined;
+  const colorIds = colorChoice ? [colorChoice.primary, ...colorChoice.alternates] : [];
+  const colorName = (id: string) => options.makeup_colors.find((item) => item.id === id)?.name ?? id;
+  const [makeupColor, setMakeupColor] = useState<string | null>(null);
   const makeups = project.makeups.filter((makeup) => makeup.person === which && makeup.style_id === styleId);
-  const label = (makeup: Makeup) => `${noun} ${makeups.indexOf(makeup) + 1}`;
+  const label = (makeup: Makeup) => (makeup.skipped ? "上传的照片" : `${noun} ${makeups.indexOf(makeup) + 1}`);
+  const step = role === "bride" ? "化妆" : "修脸";
   const level = role === "bride" ? project.makeup_level : project.groom_makeup_level;
   const settingsField = role === "bride" ? "bride_retouch_settings" : "groom_retouch_settings";
   const settings = project[settingsField];
+  const glassesField = role === "bride" ? "bride_remove_glasses" : "groom_remove_glasses";
+  const removeGlasses = project[glassesField];
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   // Different slimming requests cannot be ranked fairly by likeness alone.
@@ -986,7 +1155,13 @@ function MakeupPicker({
 
   const generate = async (n: number) => {
     setSubmitting(true);
-    await act(() => api.createMakeups(project.id, which, styleId, n));
+    await act(() => api.createMakeups(project.id, which, styleId, n, makeupColor));
+    setSubmitting(false);
+  };
+  // V7.126: the uploaded photo is used as it is, no makeup / retouch edit.
+  const skip = async () => {
+    setSubmitting(true);
+    await act(() => api.skipMakeup(project.id, which, styleId));
     setSubmitting(false);
   };
 
@@ -998,10 +1173,29 @@ function MakeupPicker({
       <MakeupAdjustments role={role} level={level} settings={settings} disabled={saving || submitting} saving={saving}
         onChange={(next: RetouchSettings) => updateSettings({ [settingsField]: next })}
         onPreset={(next) => updateSettings({ [role === "bride" ? "makeup_level" : "groom_makeup_level"]: next })} />
+      <label className="glasses-toggle">
+        <input type="checkbox" checked={removeGlasses} disabled={saving || submitting}
+          onChange={(event) => updateSettings({ [glassesField]: event.target.checked })} />
+        摘掉眼镜
+        <span className="muted">只对之后新生成的{noun}生效；发型照、侧面造型和成片都跟着不戴眼镜。镜片后的眼睛由模型补画，请对比相似度再选。</span>
+      </label>
       {(settings.slimming !== "off" || shapingGroup) && (
         <span className="muted">候选中包含瘦脸调整时，相似度不能单独代表修图效果，系统保留先选用的候选，请对比后自己选最满意的一张。</span>
       )}
       <div className="look-form-actions">
+        {colorIds.length > 1 && (
+          <label className="muted">
+            妆色{" "}
+            <select value={makeupColor ?? colorIds[0]} disabled={submitting || saving}
+              onChange={(event) => setMakeupColor(event.target.value === colorIds[0] ? null : event.target.value)}>
+              {colorIds.map((id, index) => (
+                <option key={id} value={id}>
+                  {colorName(id)}{index === 0 ? "（推荐）" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="muted">
           生成{" "}
           <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
@@ -1015,6 +1209,14 @@ function MakeupPicker({
         </label>
         <button className="btn btn-primary btn-sm" onClick={() => generate(count)} disabled={submitting || saving}>
           生成{noun}（{count} 次修图）
+        </button>
+        <button
+          className="btn btn-sm"
+          onClick={skip}
+          disabled={submitting || saving}
+          title={`照片已经${role === "bride" ? "化好妆" : "修好"}时用：直接用上传的照片，不修图；拍照时保持照片里本人的${role === "bride" ? "妆容" : "样子"}`}
+        >
+          跳过{step}，用上传的照片（不花钱）
         </button>
       </div>
       {makeups.length > 0 && (
@@ -1057,8 +1259,16 @@ function MakeupPicker({
                 </div>
                 <div className="look-body">
                   <strong>{label(makeup)}</strong>
-                  <span className="muted">{makeupPresetLabel(makeup.role, makeup.makeup_level)}</span>
-                  <span className="muted">{retouchSummary(makeup.retouch_settings)}</span>
+                  {makeup.model && <span className="muted">模型：{makeup.model}</span>}
+                  {makeup.skipped ? (
+                    <span className="muted">跳过了{step}，没有修图</span>
+                  ) : (
+                    <>
+                      <span className="muted">{makeupPresetLabel(makeup.role, makeup.makeup_level)}</span>
+                      <span className="muted">{retouchSummary(makeup.retouch_settings)}</span>
+                    </>
+                  )}
+                  {makeup.remove_glasses && <span className="muted">已摘眼镜</span>}
                   {style && makeup.makeup_style_id !== style.id && (
                     <span className="muted">复用自「{makeup.makeup_style_name}」的妆</span>
                   )}
@@ -1103,7 +1313,8 @@ function MakeupPicker({
                   <div className="look-body">
                     <strong>来自「{makeup.makeup_style_name}」</strong>
                     {makeup.makeup_color_name && <span className="muted">{makeup.makeup_color_name}</span>}
-                    <span className="muted">{retouchSummary(makeup.retouch_settings)}</span>
+                    <span className="muted">{makeup.skipped ? `跳过了${step}，是上传的照片` : retouchSummary(makeup.retouch_settings)}</span>
+                    {makeup.remove_glasses && <span className="muted">已摘眼镜</span>}
                     {makeup.face_score !== null && <span className="muted">相似度 {makeup.face_score.toFixed(2)}</span>}
                     <span className="muted">{hair > 0 ? `带 ${hair} 张发型图` : "还没有发型图"}</span>
                     <div className="look-actions">
@@ -1135,7 +1346,7 @@ function MakeupPicker({
               key: "makeup",
               assetId: viewing.asset_id,
               title: viewing.style_id === styleId ? label(viewing) : `来自「${viewing.makeup_style_name}」`,
-              subtitle: `${makeupPresetLabel(viewing.role, viewing.makeup_level)} · ${retouchSummary(viewing.retouch_settings)}${viewing.face_score !== null ? ` · 相似度 ${viewing.face_score.toFixed(2)}` : ""}`,
+              subtitle: viewing.skipped ? `跳过了${step}，没有修图` : `${makeupPresetLabel(viewing.role, viewing.makeup_level)} · ${retouchSummary(viewing.retouch_settings)}${viewing.remove_glasses ? " · 已摘眼镜" : ""}${viewing.face_score !== null ? ` · 相似度 ${viewing.face_score.toFixed(2)}` : ""}`,
               actions: [],
             },
           ]}
@@ -1224,19 +1435,33 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
 
   // V7.56: a style has a sample per room, so a style may have several samples.
   const slotByStyle = new Map(project.previews.map((s) => [s.style_id, s]));
+  // V7.115: a sample per style, room and outfit; a room has a sample in the outfit the style is now set to.
   const roomsWithSample = (styleId: string) =>
-    project.previews.filter((s) => s.style_id === styleId && s.room).map((s) => s.room!.id);
-  /** The set photos shot from this sample's style and room. */
+    project.previews
+      .filter((s) => s.style_id === styleId && s.room && (s.outfit?.id ?? null) === (project.style_outfits[styleId] ?? null))
+      .map((s) => s.room!.id);
+  /** The set photos shot from this sample's style, room and outfit. */
   const shotsOf = (slot: Slot) =>
-    project.photos.filter((p) => p.style_id === slot.style_id && (p.room?.id ?? null) === (slot.room?.id ?? null)).length;
+    project.photos.filter(
+      (p) =>
+        p.style_id === slot.style_id &&
+        (p.room?.id ?? null) === (slot.room?.id ?? null) &&
+        (p.outfit?.id ?? null) === (slot.outfit?.id ?? null),
+    ).length;
   const anyStale = project.previews.some((s) => s.is_stale);
   const allFailed =
     project.previews.length > 0 && project.previews.every((s) => !s.current_version && isBroken(s));
 
-  /** A sample to make: a style, in one of its rooms (V7.56) or without a room. */
-  type Target = { styleId: string; roomId: string | null };
-  const keyOf = (target: Target) => `${target.styleId}:${target.roomId ?? ""}`;
-  const targetOf = (slot: Slot): Target => ({ styleId: slot.style_id, roomId: slot.room?.id ?? null });
+  /** A sample to make: a style, in one of its rooms (V7.56) or without a room, in an outfit (V7.115). slotId: an
+   * existing card made again, in its own room and outfit. */
+  type Target = { styleId: string; roomId: string | null; outfitId: string | null; slotId?: string };
+  const keyOf = (target: Target) => `${target.styleId}:${target.roomId ?? ""}:${target.outfitId ?? ""}`;
+  const targetOf = (slot: Slot): Target => ({
+    styleId: slot.style_id,
+    roomId: slot.room?.id ?? null,
+    outfitId: slot.outfit?.id ?? null,
+    slotId: slot.id,
+  });
   // The samples there are; "regenerate all" covers only these, not every built-in style.
   const existing = project.previews.map(targetOf);
   /** A new sample of a style uses its selected bride look and the groom's selected look (V7.0). */
@@ -1256,7 +1481,8 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
   };
   const chosenTargets: Target[] = chosenStyles.flatMap((styleId): Target[] => {
     const style = styles.data!.find((s) => s.id === styleId)!;
-    return style.rooms.length === 0 ? [{ styleId, roomId: null }] : roomsOf(style).map((roomId) => ({ styleId, roomId }));
+    const outfitId = project.style_outfits[styleId] ?? null;
+    return style.rooms.length === 0 ? [{ styleId, roomId: null, outfitId }] : roomsOf(style).map((roomId) => ({ styleId, roomId, outfitId }));
   });
   const toggleRoom = (style: Style, roomId: string) => {
     const current = roomsOf(style);
@@ -1276,7 +1502,8 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
   const nameOf = (target: Target) => {
     const style = styles.data!.find((s) => s.id === target.styleId);
     const room = style?.rooms.find((r) => r.id === target.roomId);
-    return `${style?.name ?? target.styleId}${room ? ` · ${room.name}` : ""}`;
+    const outfit = lookOptions.data?.outfits.find((item) => item.id === target.outfitId);
+    return `${style?.name ?? target.styleId}${room ? ` · ${room.name}` : ""}${outfit ? ` · ${outfit.name}` : ""}`;
   };
 
   const regenerate = async (targets: Target[], label: string) => {
@@ -1294,27 +1521,25 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
     // V7.56: the rooms come from the cards; each picked room of a style is one sample.
     const rooms: Record<string, string[]> = {};
     for (const target of targets) if (target.roomId) (rooms[target.styleId] ??= []).push(target.roomId);
-    // V7.60: the outfit is the style's choice, picked in the style picker above its rooms.
-    const outfitLines = styleIds.flatMap((styleId) => {
-      const ids = lookOptions.data?.style_outfits[styleId] ?? [];
-      if (ids.length < 2) return [];
-      const name = lookOptions.data!.outfits.find((item) => item.id === project.style_outfits[styleId])?.name;
-      return name ? [`${styles.data!.find((s) => s.id === styleId)?.name ?? styleId}穿「${name}」`] : [];
-    });
+    // V7.115: existing cards are made again by id, each in its own room and outfit; new ones wear the style's chosen
+    // outfit (V7.60), and a room already shot in that outfit gets a new version of its card.
+    const refreshing = targets.every((target) => target.slotId);
     const again = targets.some((target) => existing.some((item) => keyOf(item) === keyOf(target)));
     const choice = await ask({
       title: label,
-      message: `将生成：${targets.map(nameOf).join("、")}。${again ? "重新生成的样片，旧图会保留为历史版本。" : ""}试拍会按所选服饰一起完成穿衣、场景、光线和构图${outfitLines.length > 0 ? `（${outfitLines.join("，")}）` : ""}。使用的妆发——${lines.join("；")}。出图后请先检查人物、服饰和整体效果，满意后再拍组照。`,
+      message: `将生成：${targets.map(nameOf).join("、")}。${again ? "重新生成的样片，旧图会保留为历史版本；换了服饰的是新样片，原来的样片保留。" : ""}试拍会按所选服饰一起完成穿衣、场景、光线和构图。使用的妆发——${lines.join("；")}。出图后请先检查人物、服饰和整体效果，满意后再拍组照。`,
       taskCount: targets.length,
+      stage: "preview",
     });
     if (!choice) return;
     setBusy(targets.length === 1 ? keyOf(targets[0]) : "all");
     try {
-      await api.createPreviews(project.id, {
-        styleIds,
-        model: choice.model,
-        rooms: Object.keys(rooms).length > 0 ? rooms : undefined,
-      });
+      await api.createPreviews(
+        project.id,
+        refreshing
+          ? { slotIds: targets.map((target) => target.slotId!), model: choice.model }
+          : { styleIds, model: choice.model, rooms: Object.keys(rooms).length > 0 ? rooms : undefined },
+      );
       setChosen([]);
       setChosenRooms({});
       await refresh();
@@ -1414,7 +1639,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
               <Fragment key={`choice-${style.id}`}>
                 {outfitIds.length > 1 && (
                   <div className="field">
-                    <span className="field-label">「{style.name}」穿哪套服饰（这个风格的所有场景都穿它；已有样片和组照保持原样）</span>
+                    <span className="field-label">「{style.name}」穿哪套服饰（下面选的场景都穿它；换一套服饰拍同一个场景会新开一张样片，原来的样片和组照保持原样）</span>
                     <div className="room-options">
                       {outfitIds.map((id) => {
                         const outfit = lookOptions.data!.outfits.find((item) => item.id === id);
@@ -1558,6 +1783,8 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
           src={assetUrl(viewing.current_version.asset_id)}
           caption={[
             viewing.style_name,
+            viewing.room?.name,
+            viewing.outfit?.name,
             `V${viewing.current_version.version_number}`,
             viewing.current_version.model,
             faceScoreText(viewing.current_version.face_scores),
@@ -1607,7 +1834,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
               key: slot.id,
               assetId: slot.current_version!.asset_id,
               scores: slot.current_version!.face_scores,
-              title: `${slot.style_name}${slot.room ? ` · ${slot.room.name}` : ""}`,
+              title: `${slot.style_name}${slot.room ? ` · ${slot.room.name}` : ""}${slot.outfit ? ` · ${slot.outfit.name}` : ""}`,
               subtitle: [`V${slot.current_version!.version_number}`, slot.current_version!.model]
                 .filter(Boolean)
                 .join(" · "),
@@ -1749,7 +1976,7 @@ function PreviewCard({
         <div className="preview-title">
           <h3>{style.name}{slot?.room ? ` · ${slot.room.name}` : ""}</h3>
           <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            {version?.model && <span className="tag">{version.model}</span>}
+            {version?.model && <span className="tag" title="生图模型">模型：{version.model}</span>}
             {version && slot && slot.version_count > 1 && <span className="tag">V{version.version_number}</span>}
             {menu && <SlotMenu items={menu} />}
           </div>
@@ -1758,6 +1985,7 @@ function PreviewCard({
           {style.description}
         </p>
         {slot?.room && <span className="field-hint">场景：{slot.room.name}（整组在这个场景里拍）</span>}
+        {slot?.outfit && <span className="field-hint">服饰：{slot.outfit.name}（整组都穿这套）</span>}
         {slot?.style_art_asset_id && (
           <a className="preview-art" href={assetUrl(slot.style_art_asset_id)} target="_blank" rel="noreferrer" title="这张样片用的服饰场景参考图（衣服和场景照它画，图里没有人）">
             <img src={assetUrl(slot.style_art_asset_id)} alt="服饰场景参考图" loading="lazy" />

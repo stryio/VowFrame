@@ -1,6 +1,6 @@
 import type { FaceScores } from "../api";
 
-const HINT = "与这张图所用造型照的人脸相似度（FaceFusion 人脸识别），越接近 1 越像造型照；造型和本人像不像，看造型卡片上的相似度。未识别表示画面里没找到这个人的脸";
+const HINT = "与本人上传的正面照（合照拆出的那张）的人脸相似度（FaceFusion 人脸识别），越接近 1 越像本人；化妆、修脸后的造型本来就和素颜原照有差距，分数只作参考。未识别表示画面里没找到这个人的脸";
 
 const value = (score: number | null) => (score === null ? "未识别" : score.toFixed(2));
 

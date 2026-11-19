@@ -63,7 +63,7 @@
 - `source_version_id`：换脸、AI 修脸和修手版本的来源版本（修正时输入的那个版本）；其他版本为 null。
 - `regenerate_mode`（V7.25）：生成该版本的任务类型，同 VersionDetail；界面据此把修正标成「修脸 · 对比」或「修手 · 对比」。
 - `size_warning`：服务商返回的尺寸和请求不同时的说明，例如 `要求 1536×2048，实际 1086×1448`；相同或不比较（Gemini、模拟生成）时为 null。换脸版本沿用来源版本的值。
-- `face_scores`：新娘、新郎各自与生成该版本所用正脸照（V7.33 起为正面造型照；V4.0 以前的作品为上传照片）的人脸相似度（FaceFusion ArcFace 余弦相似度，保留 3 位小数，PRD 4.6）。某人为 null 表示画面里没找到这个人的脸；整个字段为 null 表示尚未测量（FaceFusion 不可用、细节特写、或排队中）。
+- `face_scores`：新娘、新郎各自与本人上传的正面照的人脸相似度（V7.127 起：生成该版本所用的正面造型照背后的上传照，`image_assets.source_asset_id`；V7.33～V7.126 是与造型照比较，这些旧分数在后端启动后按上传照重算，`photo_versions.face_scores_basis` 记 `'upload'`；重算不触发 AI 修脸的自动退回）的人脸相似度（FaceFusion ArcFace 余弦相似度，保留 3 位小数，PRD 4.6）。某人为 null 表示画面里没找到这个人的脸；整个字段为 null 表示尚未测量（FaceFusion 不可用、细节特写、或排队中）。
   - 测量时机：换脸任务在同一次 FaceFusion 调用里测量换脸前后两张图，换脸前的分数写到来源版本（来源版本已有分数时保留原值）；没有排队换脸的生成版本，在换脸通道空闲时单独测量（每次最多 20 张）。后端启动时为所有尚未测量的版本补算。测量失败只记日志，不重试，下次启动再试。
 
 ### TaskBrief
@@ -152,6 +152,8 @@ ProjectSummary 加上：
   "groom_makeup_level": "natural",
   "bride_retouch_settings": RetouchSettings,
   "groom_retouch_settings": RetouchSettings,
+  "bride_remove_glasses": false,
+  "groom_remove_glasses": false,
   "bride_hair_length": "long",
   "groom_hair_length": "short",
   "person_a": Person,
@@ -192,6 +194,7 @@ interface RetouchSettings {
 - `AdjustmentLevel` 从 0～10 依次为 `off`、`minimal`、`subtle`、`light`、`mild`、`balanced`、`moderate`、`enhanced`、`strong`、`intense`、`maximum`。`ConcealingLevel` 同样为十一档，第 5 档使用 `standard`，第 10 档使用 `full`，其余与通用调整一致。原值的含义不变。界面用滑杆展示，松手、键盘调整结束或离开控件时保存，拖动途中不提交请求。
 - 项目的 `bride_retouch_settings` / `groom_retouch_settings` 保存两人的设置，新娘各风格共用。`PATCH /api/projects/{id}` 可提交某一人的完整设置，不影响妆感档位和另一人；仅修改姓名、头发等不重置设置。
 - 提交 `makeup_level` / `groom_makeup_level` 表示选择快捷预设，会重置对应人的精细设置。`light` 默认 `{slimming: off, brightening: light, concealing: light, chin: off, nasolabial: off}`；`natural` 默认 `{slimming: off, brightening: moderate, concealing: standard, chin: light, nasolabial: light}`；`refined` 默认 `{slimming: light, brightening: moderate, concealing: full, chin: light, nasolabial: light}`。同一请求同时提供完整设置时，以显式设置为准。
+- `bride_remove_glasses` / `groom_remove_glasses`（V7.125，默认 false，不能为 null）：这个人新生成的妆容／修脸照是否摘掉眼镜，可单独 `PATCH`，选择快捷预设不会重置它。创建妆容时一并读取，存入 `Makeup.remove_glasses`；在它上面做的 `Look.remove_glasses` 和侧面造型都继承，与项目之后的设置无关（提示词见 docs/prompts.md 第 8.5.3 节）。
 - 创建妆容时在同一事务内读取项目设置，并把完整设置存入 `Makeup.retouch_settings`；之后更改项目、重复提交同一 `client_request_id`、失败重试或跨风格复用，都不会改写原候选的设置与提示词。发型记录 `Look.retouch_settings` 和 `makeup_level` 从其选中的妆容继承，之后的侧脸沿用该记录，与项目当前设置无关。
 - 旧数据库自动补列；旧候选按自己记录的妆容档位返回对应设置，其图片、提示词与可用状态保持不变，不因新增控制而要求重新生成。
 
@@ -210,6 +213,7 @@ interface RetouchSettings {
   "makeup_level": "light" | "natural" | "refined",
   "hair_length": "long",
   "retouch_settings": RetouchSettings,
+  "remove_glasses": false,
   "status": "waiting" | "running" | "ready" | "failed" | "interrupted",
   "error_code": string | null,
   "error_message": string | null,
@@ -259,6 +263,7 @@ interface RetouchSettings {
   "makeup_level": "light" | "natural" | "refined",
   "status": "waiting" | "running" | "ready" | "failed" | "interrupted",
   "retouch_settings": RetouchSettings,
+  "remove_glasses": false,
   "error_code": string | null,
   "error_message": string | null,
   "asset_id": "…" | null,
@@ -377,6 +382,7 @@ interface RetouchSettings {
 - `faces_clear`：两人面部是否清晰可见。背影、剪影、人物很小、被遮挡的氛围镜头为 `false`，这时提示词改用氛围画面质感段，作品不自动换脸（docs/prompts.md 第 2.5 节）。V3.35 以前的方案读取为 `true`；可以通过 PATCH 修改。
 - `scene`：导演所选场景变体的编号（从 1 开始），成片提示词据此附上该场景的原文。V3.34 以前的方案为 `null`；不能通过 PATCH 修改，「换一个」会重新选择，改景别沿用原值。
 - `text`：「镜头：」之后的正文，不含该前缀，以「。」结尾，最多 220 个字。
+- `requested_action`（V7.134）：这个镜头是按用户指定的动作写的时，记录用户写的原话；导演自己设计的镜头为 `null`（旧方案读取时也是 `null`）。只在方案里显示，不进生图提示词。改景别时保留，「换一个」后清空，「按我的动作重写」后换成新写的动作；不能通过 PATCH 修改。
 
 ### MomentDraft（拍组前的导演方案）
 
@@ -388,6 +394,7 @@ interface RetouchSettings {
   "style_id": "seaside_sunset",
   "style_name": "海边日落",
   "director_model": "gpt-6.1-sol",
+  "purpose": "album" | "welcome",
   "moments": [Moment],
   "used_by_batch_id": null,
   "created_at": "…",
@@ -431,7 +438,7 @@ interface RetouchSettings {
 | `gpt-image-2.6-sunburst` | openai | 10 | `88api`、`pptoken` |
 | `gpt-image-2.6-flare` | openai | 10 | `88api`、`pptoken` |
 
-GPT 系列的画质参数（2026-11-05）：发往 PPTOKEN 用 `max`，发往 88API 用 `xhigh`（88API 文档只给 az 系列列了更高档位）。
+GPT 系列的画质参数（2026-11-16）：由设置 `gpt_quality` 决定（见 Settings），两个服务相同，默认 `xhigh`。2026-11-05 至 11-16 期间 PPTOKEN 固定用 `max`；11-16 同一镜头对比 high / xhigh / max，相似度差别在随机波动之内。
 | `gemini-nano-banana-2.1` | gemini | 6 | `88api` |
 | `gemini-3-pro-image`（Nano Banana Pro，V7.28） | gemini | 14 | `88api` |
 | `doubao-seedream-5-5-261028`（Seedream 5.5，2026-11-13） | seedream | 10 | `ark` |
@@ -452,8 +459,11 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 { "default_model": "gpt-image-2", "batch_reference_mode": "prompt_only", "director_model": "gpt-6.1-sol" | null, "portrait_ratio": "3:4", "auto_face_fix": "split" | "ai" | "facefusion" | "off" | "custom", "auto_face_fix_bride": "ai" | "facefusion" | "off", "auto_face_fix_groom": "ai" | "facefusion" | "off", "face_fix_model": "gemini-nano-banana-2.1" | null, "wash_model": "gpt-image-2.5" | null, "face_fix_provider": "88api" | "pptoken" | "ark" | null, "wash_provider": "88api" | "pptoken" | "ark" | null,
   "image_provider": "88api" | "pptoken" | "ark",
   "image_providers": [{"id": "88api", "name": "88API", "available": true, "reason": null}, {"id": "pptoken", "name": "PPTOKEN", "available": false, "reason": "没有配置 PPTOKEN 的密钥：…"}],
-  "style_art_mode": "on" | "off" }
+  "style_art_mode": "on" | "off",
+  "gpt_quality": "medium" | "high" | "xhigh" | "max" }
 ```
+
+`gpt_quality`（2026-11-16）：GPT 系列生图请求的 `quality`，所有服务共用一个设置，默认 `xhigh`。Gemini 和 Seedream 的请求没有这个参数；带标记的局部编辑固定用 `medium`。镜头、AI 修脸、修手、洗图任务建立时，若用的是 GPT 模型，在模型快照里记录 `gpt_quality`，任务（包括「继续剩余」重试）按记录的档位发送，之后改设置不影响已建立的任务；没有记录的旧任务和妆容、造型、服饰场景图按发送时的设置。88API 文档只给 az 系列列了 `xhigh` 以上的档位，选 `max` 时发往 88API 的 GPT 请求可能被拒（任务失败为「请求未通过模型服务审核或参数无效」）。无效值 422。
 
 `style_art_mode`（V7.33）：`on`（默认）时，在用风格的新样片和新照片把这个风格的服饰场景参考图作为最后一张参考图，提示词不再描述服饰和场景物件（docs/prompts.md 第 12 节）；这时整组只在主场景里拍，`batch_reference_mode` 不生效（不发样片）。`off` 与 V7.32 相同。只影响之后新建的任务。
 
@@ -469,7 +479,7 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 
 `id` / `status` 等是这个风格最近一次生成；`in_use_id` 是新镜头实际在用的那张（最近一次正在重做或失败时，仍是之前那张）。图片地址优先给在用的那张，没有时给最近一次已做好的步骤。
 
-`image_provider`（V7.11）：生图服务，默认 `88api`。妆容、造型、样片、成片和 AI 修脸的修图请求发给它（AI 导演用 `director_provider` 单独设置）。请求按模型分发：选中的服务提供这个模型就发给它，否则发给唯一提供它的服务（例如切换前排队的 Sunburst 任务、重放旧任务）。`image_providers` 列出每个服务能否选择：PPTOKEN 要在 `config.local.json` 里填 `pptoken_api_key`（地址 `pptoken_base_url`，默认 `https://api.pptoken.cc`），模拟生图模式下都可选。PPTOKEN 与 88API 用同一个客户端：`/v1/images/edits`、同一套尺寸和同一套结果判断，GPT Image 系列的 `quality` 一律为 `xhigh`（2026-11-03 起，此前为 `high`；常量 `OPENAI_QUALITY`），日志里记为 `PPTOKEN`。镜头任务的模型快照记录 `provider`。
+`image_provider`（V7.11）：生图服务，默认 `88api`。妆容、造型、样片、成片和 AI 修脸的修图请求发给它（AI 导演用 `director_provider` 单独设置）。请求按模型分发：选中的服务提供这个模型就发给它，否则发给唯一提供它的服务（例如切换前排队的 Sunburst 任务、重放旧任务）。`image_providers` 列出每个服务能否选择：PPTOKEN 要在 `config.local.json` 里填 `pptoken_api_key`（地址 `pptoken_base_url`，默认 `https://api.pptoken.cc`），模拟生图模式下都可选。PPTOKEN 与 88API 用同一个客户端：`/v1/images/edits`、同一套尺寸和同一套结果判断，GPT Image 系列的 `quality` 按设置 `gpt_quality`（2026-11-16 起；此前 2026-11-03 起为 `xhigh`，更早为 `high`），日志里记为 `PPTOKEN`。镜头任务的模型快照记录 `provider`。
 
 `batch_reference_mode`（PRD 3.3）：
 
@@ -507,11 +517,13 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | GET | `/api/health` | — | `{"ok": true, "generator": "mock" \| "88api", "model": "<当前默认模型>", "face_swap": FaceSwapStatus}` |
 | GET | `/api/models` | 可选查询参数 `provider`（`88api` / `pptoken` / `ark`，V7.27） | `Model[]`；指定 `provider` 时列出那个服务的模型，否则列出设置里 `image_provider` 的模型 |
 | GET | `/api/settings` | — | `Settings` |
-| PATCH | `/api/settings` | `{"default_model"?: string, "batch_reference_mode"?: string, "director_provider"?: string, "director_model"?: string \| null, "portrait_ratio"?: string, "auto_face_fix"?: "split" \| "ai" \| "facefusion" \| "off", "auto_face_fix_bride"?: "ai" \| "facefusion" \| "off", "auto_face_fix_groom"?: "ai" \| "facefusion" \| "off", "face_fix_model"?: string \| null, "wash_model"?: string \| null, "face_fix_provider"?: "88api" \| "pptoken" \| "ark" \| null, "wash_provider"?: "88api" \| "pptoken" \| "ark" \| null, "face_model" / "makeup_model" / "look_model" / "style_art_model" / "regional_model"?: string \| null, "face_provider" / "makeup_provider" / "look_provider" / "style_art_provider" / "regional_provider"?: "88api" \| "pptoken" \| "ark" \| null, "image_provider"?: "88api" \| "pptoken" \| "ark"}` | `Settings`；切换服务时默认模型不是它提供的，改为它的第一个模型；服务没有配置密钥时 409 `provider_unavailable`；`default_model` 或 `face_fix_model` 不在列表中或不是（切换后的）服务提供的时 422 `invalid_model`，参考方式无效时 422 `invalid_reference_mode`，竖版比例无效时 422 `invalid_portrait_ratio`，`director_model` 为空字符串时 422 `invalid_director_model` |
+| PATCH | `/api/settings` | `{"photo_prompt_language"?: "zh" \| "en", "style_art_prompt_language"?: "zh" \| "en", "styling_prompt_language"?: "zh" \| "en"}` | `Settings`。分别设置样片与成片、服饰场景参考图和造型的提示词语言。此前造型选择「原有写法」时，升级后使用英文。 |
+| PATCH | `/api/settings` | `{"style_art_combine_model"?: string \| null, "style_art_combine_provider"?: "88api" \| "pptoken" \| "ark" \| null}` | `Settings`。指定服饰场景的合成模型和服务，未单独设置时跟随 `style_art_model` 和 `style_art_provider` 的实际选择 |
+| PATCH | `/api/settings` | `{"default_model"?: string, "batch_reference_mode"?: string, "director_provider"?: string, "director_model"?: string \| null, "portrait_ratio"?: string, "auto_face_fix"?: "split" \| "ai" \| "facefusion" \| "off", "auto_face_fix_bride"?: "ai" \| "facefusion" \| "off", "auto_face_fix_groom"?: "ai" \| "facefusion" \| "off", "face_fix_model"?: string \| null, "wash_model"?: string \| null, "face_fix_provider"?: "88api" \| "pptoken" \| "ark" \| null, "wash_provider"?: "88api" \| "pptoken" \| "ark" \| null, "face_model" / "makeup_model" / "look_model" / "style_art_model" / "regional_model"?: string \| null, "face_provider" / "makeup_provider" / "look_provider" / "style_art_provider" / "regional_provider"?: "88api" \| "pptoken" \| "ark" \| null, "image_provider"?: "88api" \| "pptoken" \| "ark", "gpt_quality"?: "medium" \| "high" \| "xhigh" \| "max"}` | `Settings`；切换服务时默认模型不是它提供的，改为它的第一个模型；服务没有配置密钥时 409 `provider_unavailable`；`default_model` 或 `face_fix_model` 不在列表中或不是（切换后的）服务提供的时 422 `invalid_model`，参考方式无效时 422 `invalid_reference_mode`，竖版比例无效时 422 `invalid_portrait_ratio`，`director_model` 为空字符串时 422 `invalid_director_model` |
 | GET | `/api/styles` | — | `Style[]`（内置风格，固定顺序，见 docs/prompts.md 第 3 节） |
 | GET | `/api/style-arts` | — | `StyleArt[]`（V7.33）：每个在用风格一项，按风格顺序；有房间的风格（V7.34）每个房间的每个区域一项，带 `room_id`、`room_name`、`area`、`area_name`、`area_image_url` |
 | GET | `/api/styles/{style_id}/rooms/{room_id}/areas/{n}/image` | — | 房间主图（V7.34，仓库里的文件；V7.50 起只有 `n = 1`）；没有这个区域时 404 `asset_not_found` |
-| POST | `/api/style-arts/{style_id}/generate` | 有房间的风格必填查询参数 `room`、`area`（V7.34，只重做合成，一次付费生成，白底服饰图共用；缺少或不对时 422 `invalid_room`） | `StyleArt`（202）：用默认模型在后台重新生成这个风格的服饰场景图（三次付费生成，三步全部重做）；做好之前新镜头继续用旧图。风格不存在或已停用时 404 `style_not_found`；正在生成时 409 `style_art_busy` |
+| POST | `/api/style-arts/{style_id}/generate` | 有房间的风格通过查询参数 `room` 指定房间，`area` 默认 1。房间不合法时返回 422 `invalid_room` | `StyleArt`（202）。在后台重新生成服饰场景图。已有服饰图直接参与合成。有场景主图和服饰图时，`cost` 为 1。缺少的素材各需一次付费生成。做好之前新镜头继续用旧图。风格不存在或已停用时返回 404 `style_not_found`。正在生成时返回 409 `style_art_busy` |
 | GET | `/api/style-arts/{id}/files/{kind}` | `kind` = `product` / `scene` / `image` | 图片文件；没有这张时 404 `asset_not_found`，文件丢失时 404 `asset_missing` |
 | GET | `/api/projects` | — | `ProjectSummary[]`，按 `updated_at` 倒序 |
 | POST | `/api/projects` | `{"name"?: string}` | `ProjectDetail`（201），默认名「我的婚纱照」 |
@@ -519,9 +531,10 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | PATCH | `/api/projects/{id}` | `{"name"?: string, "person_a_role"?: Role, "makeup_level"?: "light" \| "natural" \| "refined", "groom_makeup_level"?: "light" \| "natural" \| "refined", "bride_retouch_settings"?: RetouchSettings, "groom_retouch_settings"?: RetouchSettings, "bride_hair_length"?: "long" \| "medium" \| "short", "groom_hair_length"?: "buzz" \| "short" \| "medium"}` | `ProjectDetail`；字段为 null、精细设置不完整或档位无效时 422；选择预设重置对应人的精细设置，同请求显式设置优先 |
 | DELETE | `/api/projects/{id}` | — | 204；存在 `running` 任务或正在生成的造型时 409 `project_busy`（先取消剩余任务和排队的造型） |
 | POST | `/api/projects/{id}/images` | multipart：`person` = `a`/`b`，`angle` = `front`/`left`/`right`/`left_full`/`right_full`（默认 `front`；V7.48 起 `_full` 是正侧面），`file` | `ProjectDetail`；先检查人脸并裁到头肩（见下文），不合格时 422 `unusable_photo`，无法读取时 422 `invalid_image` |
+| POST | `/api/projects/{id}/images/pair` | multipart：`file`（两人合照） | `ProjectDetail`（V7.126）：把合照拆成两人的正面照，左边的人是人物 A，右边的是人物 B（角色不对用 PATCH 互换），替换两人现有的正面照；拆不开时 422 `unusable_photo`（见下文），无法读取时 422 `invalid_image` |
 | DELETE | `/api/projects/{id}/images/{person}/{angle}` | `person` = `a`/`b`，`angle` = `left`/`right`/`left_full`/`right_full` | 204；只清空侧照引用，保留图片资产 |
 | GET | `/api/assets/{id}` | — | 图片文件 |
-| GET | `/api/look-options` | — | `{"hairstyles": [{"id", "name", "role", "lengths", "updo"}], "makeup_colors": [{"id", "name", "text"}], "styles": {style_id: {"primary", "alternates", "needs_updo"}}}`（docs/prompts.md 第 8 节） |
+| GET | `/api/look-options` | — | `{"hairstyles": [{"id", "name", "role", "lengths", "updo"}], "makeup_colors": [{"id", "name", "text"}], "styles": {style_id: {"primary", "alternates", "needs_updo"}}, "jewelry": [{"id", "name", "text"}], "style_jewelry": {style_id: jewelry_id}}`（docs/prompts.md 第 8 节） |
 | PUT | `/api/projects/{id}/style-outfits/{style_id}` | `{"outfit_id": string}` | ProjectDetail；选用这个风格新样片的服饰（V7.17），风格没有这套时 422 `invalid_outfit` |
 | POST | `/api/projects/{id}/looks` | `{"client_request_id": string, "person": "a" \| "b", "style_id"?: string, "items": [LookItem]}`（1～16 项；新娘必须给 `style_id`，新郎不能给） | `Look[]`（201；同一 `client_request_id` 再次提交返回原来的候选，200；这个编号已用于别的项目、另一个人或另一个风格时 409 `request_id_reused`）；没有这个人的正面照时 409 `photos_missing`；新娘缺少或给了无效的风格、新郎给了风格、风格已停用且项目没有它的样片时 422 `invalid_style`；发型不适合当前头发长度或这个风格（要求盘发）时 422 `invalid_hairstyle`；新娘在这个风格还没有选用的妆容时（V7.8）、新郎还没有选用的修脸照时（V7.22）409 `makeup_required` |
 | POST | `/api/projects/{id}/makeups` | `{"client_request_id": string, "person": "a" \| "b", "style_id"?: string, "count": 1～4}` | `Makeup[]`（201；同一 `client_request_id` 再次提交返回原来的候选，200；编号已用于别的项目、另一个人或另一个风格时 409 `request_id_reused`）。新娘：每张是这个风格的妆容，必须带 `style_id`，风格无效、缺少或已停用（且项目没有它的样片）时 422 `invalid_style`。新郎（V7.22）：每张是所有风格共用的修脸照，不能带 `style_id`，带了时 422 `invalid_style`。没有正面照时 409 `photos_missing` |
@@ -529,6 +542,8 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | POST | `/api/makeups/{id}/select` | — | `Makeup`；替换这个风格原来选用的妆容，已经做好的造型不变；不能使用时 409 `makeup_unusable` |
 | POST | `/api/makeups/{id}/reuse` | `{"style_id": string}` | `Makeup`（V7.21）：把另一个风格已经生成好的新娘妆容用于 `style_id`（新郎的修脸照所有风格共用，复用它时 422 `invalid_person`），不再修图、不花钱。目标风格得到一条指向同一张图的妆容记录（已经有同一张图时直接用它，不重复添加），并成为这个风格选用的妆容（`selected_by: "user"`）；这张妆容图上做过的正面发型图（任何风格做的，按图片去重）和它们的侧面图一起复制到目标风格，目标风格不能用的发型（要求盘发的风格）跳过；目标风格的造型没有用户选过时，自动选用最像的一张。妆容不能使用时 409 `makeup_unusable`；风格无效或已停用时 422 `invalid_style` |
 | DELETE | `/api/makeups/{id}` | — | 204；隐藏候选；删掉的是选用的那张时，自动选用剩下最像的一张；用它做好的造型不变；还在生成时 409 `makeup_busy` |
+| POST | `/api/projects/{id}/makeups/skip` | `{"person": "a"\|"b", "style_id"?: string}` | `Makeup`（201，V7.126）：跳过化妆（新郎：跳过修脸），直接把上传的正面照当作这个风格（新郎：所有风格）的妆容，不修图、不花钱；立即 `ready`，`skipped: true`，并成为选用的妆容（`selected_by: "user"`）。图片是一条新的 `styled` 资产，和上传照共用同一个文件。同一张上传照已经跳过过时返回原来那条（200）并重新选用。`style_id` 规则同创建妆容（新娘必填、新郎不填） |
+| POST | `/api/projects/{id}/looks/skip` | `{"person": "a"\|"b", "style_id"?: string}` | `Look`（201，V7.126）：跳过发型，直接把这个风格选用的妆容（新郎：选用的修脸照）当作造型，不修图、不花钱；立即 `ready`，`hair_skipped: true`，`hairstyle_id` 记为 `keep`、`hairstyle_name` 为「未改发型」，`face_score` 沿用妆容的分数，并成为选用的造型。没有选用的妆容时 409 `makeup_required`；同一张妆容已经跳过过时返回原来那条（200）并重新选用 |
 | POST | `/api/looks/{id}/retry` | — | `Look`；只有 `failed` / `interrupted` 可以重试，否则 409 `look_not_retryable`；照片已更换或是 V7.0 以前的造型时 409 `look_unusable` |
 | POST | `/api/looks/{id}/select` | — | `Look`；替换这个风格原来选用的新娘造型（新郎：替换原来选用的新郎造型）；不能用于新照片时 409 `look_unusable` |
 | POST | `/api/looks/{id}/unselect` | — | `Look` |
@@ -536,10 +551,10 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | POST | `/api/looks/{id}/side-looks` | — | `SideLook[]`（201，V7.30）：为这套正面造型做侧面造型，这个人每个已上传、还没有侧面造型（或上次失败）的侧脸方向排一张，每张一次修图；返回这套造型的侧面造型。造型没生成好或不能用时 409 `look_unusable`；这个人没有侧脸照时 409 `side_photos_missing`；已有排队中、生成中或做好的不会重复做 |
 | DELETE | `/api/side-looks/{id}` | — | 204（V7.24）；隐藏这张侧面造型，下一张需要这个角度的新照片（新拍组、加强长相、换动作、换景别）会重新修一张；已经拍好的照片和它们的「重新生成」仍用原来那张。V7.31 起同一张正面造型图在各风格的这张侧面造型一起隐藏。不存在、已删除或是正面造型时 404 `look_not_found`；还在排队或生成时 409 `look_busy` |
 | POST | `/api/projects/{id}/previews` | `{"client_request_id": string, "style_ids"?: string[], "model"?: string}` | `Batch`（201）；`model` 缺省用默认模型，不在列表中时 422 `invalid_model`；某个风格还没有选用的新娘造型或新郎造型时 409 `looks_required`（V7.0 起不再接受 `looks`，带上会 422） |
-| POST | `/api/projects/{id}/moment-drafts` | `{"preview_slot_id": string, "count": 4 \| 8 \| 12 \| 20}` | `MomentDraft`（201）；同步调用 AI 导演 |
+| POST | `/api/projects/{id}/moment-drafts` | `{"preview_slot_id": string, "count": 4 \| 8 \| 12 \| 20, "purpose"?: "album" \| "welcome", "actions"?: string[]}` | `MomentDraft`（201）；同步调用 AI 导演；`purpose` 默认 `album`，`welcome` 为迎宾照（docs/prompts.md 7.7），其他值 422；`actions`（V7.134）是用户指定的动作，前几张依次按它们写（docs/prompts.md 7.8） |
 | GET | `/api/moment-drafts/{id}` | — | `MomentDraft` |
 | PATCH | `/api/moment-drafts/{id}/moments/{index}` | `{"title"?: string, "shot_size"?: string, "orientation"?: string, "bride_facing"?: string, "groom_facing"?: string, "text"?: string, "faces_clear"?: boolean}` | `MomentDraft`；用户手动修改第 `index`（从 0 开始）个瞬间 |
-| POST | `/api/moment-drafts/{id}/moments/{index}/rewrite` | `{"shot_size"?: string}` | `MomentDraft`；请 AI 导演只重写这一个。不传 `shot_size`：换一个新瞬间；传入：保持该瞬间的动作和画幅，改写为指定景别 |
+| POST | `/api/moment-drafts/{id}/moments/{index}/rewrite` | `{"shot_size"?: string, "action"?: string}` | `MomentDraft`；请 AI 导演只重写这一个。都不传：换一个新瞬间；传 `shot_size`：保持该瞬间的动作和画幅，改写为指定景别；传 `action`（V7.134）：按用户写的这个动作重写，景别和画幅不变（docs/prompts.md 7.4）。两个同时传 422 `invalid_rewrite` |
 | POST | `/api/projects/{id}/photo-batches` | `{"client_request_id": string, "draft_id": string, "model"?: string}` | `Batch`（201，`batch_type = "photo"`），张数 = 方案中瞬间的数量 |
 | GET | `/api/projects/{id}/batches` | — | `Batch[]`，按创建时间倒序 |
 | GET | `/api/batches/{id}` | — | `Batch` |
@@ -555,10 +570,13 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | POST | `/api/slots/{id}/face-fix` | `{"client_request_id": string, "model"?: string}` | `Batch`（201，`batch_type = "regenerate"`）；AI 修脸（V7.1，V7.2 起修整张照片），样片与相册作品均可；校验见下文，不需要 FaceFusion |
 | POST | `/api/slots/{id}/hand-fix` | `{"client_request_id": string, "model"?: string}` | `Batch`（201，`batch_type = "regenerate"`）；修手（V7.25），样片与相册作品均可，局部特写也可以；校验见下文 |
 | POST | `/api/slots/{id}/wash` | `{"client_request_id": string, "model"?: string}` | `Batch`（201，`batch_type = "regenerate"`）；洗图（V7.26），按 4K 输出，样片与相册作品均可；校验见下文 |
+| POST | `/api/slots/{id}/grade` | `{"client_request_id": string, "grade"?: "ektar" \| "portra" \| "cool" \| "portra_pushed"}` | `Batch`（201，`batch_type = "regenerate"`）；调色（V7.146）：本地用胶片 LUT 只改颜色和影调，不调用模型、不收费；不传 `grade` 时按风格选（`korean_fresh` 用 `cool`，其余 `ektar`；`portra_pushed` 只能手动选（V7.152））；调色后的图再调色时从调色之前的版本开始；新版本 `regenerate_mode = "grade"`，不触发自动修脸 |
+| GET | `/api/grades` | — | `[{id, name, note}]`：可选的调色（V7.146） |
 | GET | `/api/slots/{id}/versions` | — | `VersionDetail[]`，按 `version_number` 倒序 |
 | POST | `/api/slots/{id}/restore` | `{"version_id": string}` | `Slot` |
 | DELETE | `/api/slots/{id}` | — | 204；仅 `kind = "photo"`；存在 `running` 任务时 409 `slot_busy` |
-| POST | `/api/projects/{id}/export` | `{"slot_ids"?: string[]}` | `application/zip`（附件下载），缺省为全部有版本的作品 |
+| POST | `/api/projects/{id}/export` | `{"slot_ids"?: string[]}` | `application/zip`（附件下载），缺省为全部有版本的相册照片；`slot_ids` 可包含样片（2026-11-16） |
+| POST | `/api/projects/{id}/proofs` | `{slot_ids, original?, watermark?, number?}` | `{folder, count, written, removed}`：把勾选的已完成样片和照片（2026-11-17 起只导出勾选的）缩小（长边 1600）、左下角印选片编号，写入设置 `proof_dir` 下以项目名命名的子文件夹（`01.jpg`…）；文件夹之后只保留这些图片，没勾选的（和已删除的）移出，并记在 `photo_slots.proof_shown`（作品里的 `proof_shown`）。编号在照片第一次被导出时按相册顺序分配、永不复用（`photo_slots.proof_number`），只重写有变化的图片。未设置文件夹 409 `proof_dir_missing`；没有勾选 422 `no_photos`；不属于项目或未完成 422 `invalid_slots`（2026-11-16）。2026-11-17 起可选：`original`（默认 false，true 为原尺寸；不印编号也不加水印时直接复制原文件，可能是 `01.png`，否则存为质量 95 的 JPEG）、`number`（默认 true，左下角印编号；不印时文件名仍是编号）、`watermark`（默认 false，右下角印设置 `proof_watermark` 的文字，未设置时 409 `proof_watermark_missing`）。设置 `PATCH /api/settings` 新增 `proof_watermark`（最多 30 字，空串清除） |
 | GET | `/api/tasks` | 查询参数 `project_id`、`batch_id`、`target_slot_id`、`status`（均可选） | `Task[]`，按创建时间倒序；`target_slot_id` 用于查询同一张照片的全部历史任务，不能只根据最新任务判断是否占用 |
 | POST | `/api/tasks/{id}/retry` | — | 新 `Task`（201）；仅 `failed`/`interrupted` 可重试；批次暂停时新任务为 `held`，否则为 `waiting` |
 | POST | `/api/tasks/{id}/cancel` | 可选查询参数 `expected_status`（`TaskStatus`） | `Task`；`waiting`/`held` → `cancelled`；V7.12 起 `running` 也可以中断：→ `cancelled`，`error_code = "stopped"`，结果回来后丢弃；其他状态 409 `task_not_cancellable`。提供 `expected_status` 时，在同一事务内先核对状态，不匹配则 409 `task_state_changed` 且不取消任务；局部编辑器使用 `expected_status=held`，防止误停已经恢复运行的任务 |
@@ -571,6 +589,7 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 - 裁剪：以主脸为中心，宽 3 个脸宽，脸上方 0.7 个脸高、下方 1.3 个脸高，超出照片的部分不补边；长边超过 2048 像素时缩小。按 EXIF 方向转正，透明图保存为 PNG，其余为 JPEG。
 - 不做 AI 放大或人脸修复（会改变长相），也不抠图换背景。
 - 原样的上传另存为 `asset_type = 'upload'`；裁好的照片是 `asset_type = 'original'`，`source_asset_id` 指向原样的上传。项目引用、生图和换脸都用裁好的照片。在此以前上传的照片没有裁剪，保持原样。
+- 合照（V7.126，`/images/pair`）：取面积最大的两张脸，按脸的中心从左到右排；每人按上面的规则裁头肩，但裁剪框不越过另一个人的脸框（左边的人右边界最多到右边那张脸的左边缘，反之亦然），所以每张只有一个人的脸，可能比单人照窄。拒绝：不到两张脸；有第三张面积不小于两张里较小那张 25% 的脸（不止两个人）；任一张脸短边小于 120 像素；两张脸左右重叠、裁剪框装不下自己的整张脸。原样的合照存一份 `upload`，两张裁好的照片都指向它。
 
 ### 规则补充
 
@@ -586,7 +605,7 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 - **上传照片**：替换照片不删除、不清除任何已有内容；用旧照片生成的样片和作品通过 `is_stale` 标出（PRD 15.3）。旧图片文件不删除，因为可能仍被任务引用。
 - **生成样片**：两张照片齐全才允许，否则 409 `photos_missing`。`style_ids` 缺省为默认风格（`Style.default_preview` 为 true 的前 6 种）；前端在用户未选风格时不传该字段，「重新生成全部」只传已有样片的风格。每种风格复用该项目已有的样片位置（没有则新建），所以重生样片会产生新版本。每个风格用 `ProjectDetail.style_looks` 里的造型（V7.0）。
 - **妆容（V7.8，docs/prompts.md 第 8.1 节）**：新娘每个风格先生成妆容候选并选用一张，这个风格的新娘造型都是在它上面只改发型（一次付费编辑），不再每张自己化妆。妆容候选和造型候选一样排在拍摄任务前面（妆容先于造型），后端重启时的处理也相同；删除项目时还在排队的妆容取消，正在生成的要等它结束。
-- **造型（V5.0，docs/prompts.md 第 8 节）**：造型候选由用户点按钮生成，每张是一次付费编辑（从这个人上传的正面照修一次，图片类型 `styled`，`source_asset_id` 指向上传照片），在任务队列里排在拍摄任务前面；后端重启时正在生成的候选变为 `interrupted`，还在排队的变为 `failed`（`not_started`），都不会自动重发。V7.0 起造型放在选风格之后：新娘每个风格做造型（`style_id`），一次修图做好这个风格适合的发型和这个风格的妆容（主推色系和妆面），新郎的造型所有风格共用；修图走项目当前的生图模型，编辑结果原样保存，不带遮罩、不贴回原脸（V6.x 的遮罩和 PPTOKEN 已删除，`pptoken_api_key` 不再读取）。每个风格只选用一套新娘造型，新郎只选用一套；第一套生成好的自动选用，之后选别的会替换。生成样片时直接用这个风格选用的造型，没有就 409 `looks_required`；样片和照片的提示词照着造型照的妆拍，不再写档位。镜头任务在模型快照里记录 `looks`（`{"version": 4, "bride": look_id, "groom": look_id}`；V6.x 为 3，V5.x 为 2）和每张参考图是谁的哪个角度 `reference_slots`；正面参考图就是两人造型的图片。拍组沿用样片的造型，加强长相、换动作、换景别沿用来源作品的造型；来源作品没有记录造型（V5.0 以前）时 409 `looks_required`，造型已不能用于新照片时 409 `look_unusable`。镜头需要某人的侧面参考时，任务开始生成时按这套造型的发型和妆容编辑侧面照，得到一张侧面造型（V7.46 起只发侧面照；同一套造型、同一角度、同一张侧面照只编辑一次，文件丢失时重新编辑），并写回任务的 `reference_image_ids`；编辑失败按生成失败的同一套规则处理，不退回用原侧面照。作品的「重新生成」原样重放任务记录的参考图。换脸用作品自己的参考图：正面是它的造型，用到的侧面是它的侧面造型，其他侧面优先用这套造型的侧面造型，没有就用原侧面照；V4.0 以前的作品用项目当前的上传照片。V4.0 的任务没做完造型照就重试时失败，`error_code` 为 `styling_retired`。服饰场景参考图（V7.33，docs/prompts.md 第 12 节）：`style_art_mode` 为 `on` 时，在用风格的新镜头（样片、拍组、加强长相、换动作、换景别）在参考图最后加这个风格的服饰场景图，模型快照记录 `style_art: {"style", "outfit", "version"}`，`reference_slots` 末尾多一个 `null`。图已做好时建任务时就放进 `reference_image_ids`；还没做好时任务开始生成时先做（三次付费生成，同风格只做一张，等着的任务共用），再写回 `reference_image_ids`，所以「重新生成」原样重放。图是所有项目共用的文件（`data/style_art/<id>/`），每个项目第一次用到时添加一条指向它的 `image_assets`（`asset_type = 'style_art'`），删除项目或作品不会删掉共用文件。做图失败按生成失败处理，记录保留做好的步骤，下次接着做。参考图张数超过模型上限时与其他参考图一样 422 `invalid_model`。后端重启时正在做的图标为 `interrupted`。人脸相似度：造型与上传照片比较（`face_score`）；样片和作品（V7.33 起）与生成它所用的正面造型照比较，衡量「画面把造型还原得多像」，换脸程序按造型照测出的前后分数直接记录。V7.33 以前打的分是与上传照片比较的，已有的分数不重算；V4.0 以前的作品本来就用上传照片生成，仍与上传照片比较。
+- **造型（V5.0，docs/prompts.md 第 8 节）**：造型候选由用户点按钮生成，每张是一次付费编辑（从这个人上传的正面照修一次，图片类型 `styled`，`source_asset_id` 指向上传照片），在任务队列里排在拍摄任务前面；后端重启时正在生成的候选变为 `interrupted`，还在排队的变为 `failed`（`not_started`），都不会自动重发。V7.0 起造型放在选风格之后：新娘每个风格做造型（`style_id`），一次修图做好这个风格适合的发型和这个风格的妆容（主推色系和妆面），新郎的造型所有风格共用；修图走项目当前的生图模型，编辑结果原样保存，不带遮罩、不贴回原脸（V6.x 的遮罩和 PPTOKEN 已删除，`pptoken_api_key` 不再读取）。每个风格只选用一套新娘造型，新郎只选用一套；第一套生成好的自动选用，之后选别的会替换。生成样片时直接用这个风格选用的造型，没有就 409 `looks_required`；样片和照片的提示词照着造型照的妆拍，不再写档位。镜头任务在模型快照里记录 `looks`（`{"version": 4, "bride": look_id, "groom": look_id}`；V6.x 为 3，V5.x 为 2）和每张参考图是谁的哪个角度 `reference_slots`；正面参考图就是两人造型的图片。拍组沿用样片的造型，加强长相、换动作、换景别沿用来源作品的造型；来源作品没有记录造型（V5.0 以前）时 409 `looks_required`，造型已不能用于新照片时 409 `look_unusable`。镜头需要某人的侧面参考时，任务开始生成时按这套造型的发型和妆容编辑侧面照，得到一张侧面造型（V7.46 起只发侧面照；同一套造型、同一角度、同一张侧面照只编辑一次，文件丢失时重新编辑），并写回任务的 `reference_image_ids`；编辑失败按生成失败的同一套规则处理，不退回用原侧面照。作品的「重新生成」原样重放任务记录的参考图。换脸用作品自己的参考图：正面是它的造型，用到的侧面是它的侧面造型，其他侧面优先用这套造型的侧面造型，没有就用原侧面照；V4.0 以前的作品用项目当前的上传照片。V4.0 的任务没做完造型照就重试时失败，`error_code` 为 `styling_retired`。服饰场景参考图（V7.33，docs/prompts.md 第 12 节）：`style_art_mode` 为 `on` 时，在用风格的新镜头（样片、拍组、加强长相、换动作、换景别）在参考图最后加这个风格的服饰场景图，模型快照记录 `style_art: {"style", "outfit", "version"}`，`reference_slots` 末尾多一个 `null`。图已做好时建任务时就放进 `reference_image_ids`；还没做好时任务开始生成时先做（三次付费生成，同风格只做一张，等着的任务共用），再写回 `reference_image_ids`，所以「重新生成」原样重放。图是所有项目共用的文件（`data/style_art/<id>/`），每个项目第一次用到时添加一条指向它的 `image_assets`（`asset_type = 'style_art'`），删除项目或作品不会删掉共用文件。做图失败按生成失败处理，记录保留做好的步骤，下次接着做。参考图张数超过模型上限时与其他参考图一样 422 `invalid_model`。后端重启时正在做的图标为 `interrupted`。人脸相似度：造型与上传照片比较（`face_score`）；样片和作品（V7.127 起）与生成它所用的正面造型照背后的上传照片比较，衡量「像不像本人」；换脸后两张图都按上传照片重新打分，换脸程序自己按造型照测出的前后分数不再记录。V7.33～V7.126 是与造型照比较，这些分数在后端启动后重算。
 - **防重复提交**：同一 `client_request_id` 再次提交，返回已存在的批次（200），不新建任务。
 - **手动重试**：任务只能成功手动重试一次。原任务行永不修改，新任务通过 `retry_of_task_id` 指向原任务；再次重试已被替代的任务返回 409 `task_already_retried`（`该任务已经重试过，请查看最新的任务`）。批次统计、项目任务统计和 `Slot.latest_task` 均只考虑重试链中最新的任务。
 - **AI 导演（moment-drafts）**（PRD 3.3）：
@@ -595,6 +614,7 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
   - 后端校验（每个瞬间与整组）：字段齐全且合法；`title` 2～12 个汉字、组内不重复且不与避开列表重复；`text` ≤ 220 个字、以「。」结尾、不含 docs/prompts.md 第 7.3 节的禁用词；`shot_size` 是四种之一。**不校验整组的景别数量分布**，景别由导演按场景自由选择。不通过时把具体问题告诉文字模型并自动重写一次；仍不通过返回 502 `director_invalid_output`（「AI 导演没有写出符合要求的方案，请重试」）。
   - 文字模型调用失败（网络、鉴权、余额、超时）返回 502 `director_failed`，附中文原因（鉴权/余额与图片模型使用相同提示）；不产生任何生成任务。
   - 用户修改（PATCH）同样执行单个瞬间的校验，不通过时 422 `invalid_moment` 并说明原因。
+  - 指定动作（V7.134，`actions` 和 rewrite 的 `action`）：每个动作里多余的空格和换行合并成一个空格；合并后是空的 422 `invalid_action`，超过 80 个字 422 `invalid_action`（「第 N 个动作超过 80 个字，请写短一些」），个数多于 `count` 时 422 `too_many_actions`。这些检查在调用 AI 导演之前做，不产生费用。
   - 方案被用于拍组后（`used_by_batch_id` 非空），PATCH / rewrite / 再次拍组均返回 409 `draft_used`。
 - **拍一组（photo-batches）**：
   - 使用 `draft_id` 指定的导演方案，按方案顺序为每个瞬间创建一个作品位置和任务；任务记录 `moment_title`、`moment_shot_size`，`pose_id` 为 null；镜头段为「镜头：」+ `text`。创建成功后将方案标记为已使用。
@@ -666,6 +686,12 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 - V7.56：每个风格的每个房间各有一张样片（之前每个风格只有一张，换房间会覆盖）。`rooms` 的值也可以是房间数组 `{style_id: [room_id, ...]}`，每个房间生成一张样片；已有样片的房间生成新版本，没有的新建。空数组、重复或不存在的房间 422 `invalid_room`。`GET /api/projects/{id}` 的 `previews` 按风格顺序、再按房间顺序排列，每项的 `room` 是它的房间。拍组照（带样片参考时）用的是同风格同房间的那张样片。旧数据库升级时，已有样片按最近一次生成的房间补上。
 - 镜头任务的模型快照记录 `room: {"id", "area"}`；有服饰场景参考图时 `style_art` 也带 `room`、`area`。拍组、导演方案（新建和改写）用样片的房间，导演在房间的区域里选 `scene`；方案的区域编号超出样片房间时建组 409 `draft_stale`。加强长相、换景别沿用原镜头的区域，换动作由导演重新选。没有记录房间的旧作品照旧用风格的场景变体。
 - `Slot` 多 `room: {id, name, area, area_name} | null`：当前版本拍在哪个房间、哪个区域。
+- V7.115（2026-11-15，用户：不同服饰相同场景也可以单独开卡片）：样片按「风格 + 房间 + 服饰」各一张（`photo_slots.outfit_id`，唯一索引 `preview_style_room_outfit`）。用当前服饰生成的样片，如果同房间同服饰已经有一张，就生成新版本；换了服饰就新开一张，原样片和它的组照不变。
+  - `POST /api/projects/{id}/previews` 可改带 `slot_ids: [slot_id, ...]`：按卡片重新生成，每张用它自己的风格、房间和服饰，不受项目当前服饰选择影响；不能和 `style_ids`/`rooms`/`outfits` 同时带（422 `invalid_slots`），样片不存在 404 `slot_not_found`。没有服饰记录的旧样片重新生成时穿当前选择的服饰并记下它（这个服饰已有卡片时合并到那张）。
+  - 已停用的风格用 `style_ids` 时只重新生成它已有的每张样片，各用自己的房间和服饰，不新建。
+  - `Slot` 多 `outfit: {id, name} | null`：样片是卡片对应的服饰，组照是拍它时的服饰；没有服饰记录的旧图为 null。
+  - 带样片参考重拍组照时，优先用同风格、同房间、同服饰的样片；找不到（V7.115 之前换过服饰的旧组）时用同房间最新的样片，和以前一样。
+  - 旧数据库升级时，已有样片按最近一次生成的快照补上服饰。
 
 ## 样片页面的服饰场景参考图（V7.35）
 
@@ -768,3 +794,5 @@ PPTOKEN 接受 `mask`，但九宫格样例未正确遵循区域，因此界面�
 结果保存为可对比、恢复的历史版本。若编辑期间用户恢复了其他版本，晚到的结果只保存到历史，不覆盖用户恢复的版本。
 局部编辑不会追加自动 AI 修脸或换脸任务，避免随后整图编辑覆盖圈选修改。
 「重新生成」「换动作」「换景别」等拍摄操作仍追溯到原拍摄任务，而不是把局部编辑指令当作拍摄提示词。
+
+**跳过化妆或发型（V7.126）**：客户发来的已经化好妆、做好发型的照片，可以跳过任一步或两步。跳过的一步就是它前一步的照片原样使用：不修图、不付费、立即可用、算作用户选用。跳过的候选不参与「自动选用最像的」——它和上传照几乎完全一样，按分数一定排第一，会把用户真正生成的候选挤掉；删掉选用的跳过候选时，自动从剩下的正常候选里选。`Makeup.skipped`、`Look.makeup_skipped` / `Look.hair_skipped` 标出跳过了哪一步；造型、它的侧面造型和后来在跳过的妆容上做的发型都继承 `makeup_skipped`。影响：跳过化妆后，发型这一步在上传照（背景、衣服原样）上改头发；侧面造型保持侧脸照里本人的妆（`KEEP_OWN_MAKEUP`），只按发型修；样片和成片不写风格的妆色和妆面，改写「照造型照里新娘已有的妆容」（docs/prompts.md 第 8.5.4 节）。

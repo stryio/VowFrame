@@ -11,10 +11,16 @@ interface GenerateRequest {
   shotChoice?: { current: StoredShotSize | null };
   /** An edit with its own service and model in Settings (hand fix "face_fix", AI face fix "face", wash "wash"):
    * list that service's models and preselect that model instead of the default model. */
-  stage?: "face_fix" | "face" | "wash";
+  stage?: "face_fix" | "face" | "wash" | "preview" | "photo";
 }
 
-const STAGE_SETTING = { face_fix: "「修手模型」", face: "「AI 修脸模型」", wash: "「洗图模型」" } as const;
+const STAGE_SETTING = {
+  face_fix: "「修手模型」",
+  face: "「AI 修脸模型」",
+  wash: "「洗图模型」",
+  preview: "「样片模型」",
+  photo: "「成片模型」",
+} as const;
 
 export interface GenerateChoice {
   model: string;
@@ -75,7 +81,8 @@ function GenerateDialog({
     api
       .settings()
       .then(async (settings) => {
-        // V7.27: a face fix, hand fix or wash goes to its own service when Settings picks one; list that service's models.
+        // V7.27: a face fix, hand fix or wash (2026-11-18: a preview or photo) goes to its own service when Settings
+        // picks one; list that service's models.
         const stage = request.stage;
         const provider = (stage && settings[`${stage}_provider`]) || settings.image_provider;
         const list = await api.models(provider);

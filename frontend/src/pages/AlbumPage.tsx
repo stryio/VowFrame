@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, assetUrl, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type Slot, type SlotAction } from "../api";
+import { api, assetUrl, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type ProofOptions, type Slot, type SlotAction } from "../api";
 import { AttemptNotice } from "../components/AttemptNotice";
 import { CompareView } from "../components/CompareView";
 import { ZoomableImage } from "../components/ZoomableImage";
 import { FaceScore, faceScoreText } from "../components/FaceScore";
 import { EmptyState, useToast } from "../components/feedback";
+import { ProofExportDialog } from "../components/ProofExportDialog";
 import { useCurrentProject } from "../components/Layout";
 import {
   download,
@@ -20,6 +21,8 @@ import {
 const MAX_COMPARE = 4;
 
 const ALL = "all";
+/** 2026-11-16: the finished samples, shown in the album too so every proof number can be picked here. */
+const SAMPLES = "samples";
 
 // A slot can take a new paid attempt only when nothing is queued or running for it.
 const isIdle = (slot: Slot) => !isGenerating(slot) && slot.latest_task?.status !== "held";
@@ -35,19 +38,31 @@ export function AlbumPage() {
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
+  const [proofing, setProofing] = useState(false);
+  // 2026-11-17: the export options dialog is open for these picked slots.
+  const [proofPicks, setProofPicks] = useState<Slot[] | null>(null);
+  const [pickedNumbers, setPickedNumbers] = useState("");
   const [sourceCompare, setSourceCompare] = useState<Slot | null>(null);
   const [comparing, setComparing] = useState(false);
   const actions = useSlotActions(refresh);
   const faceSwap = useFaceSwapStatus();
 
   const photos = project?.photos ?? [];
+  const previews = project?.previews;
+  const samples = useMemo(() => (previews ?? []).filter((p) => p.current_version), [previews]);
   const sets = project?.photo_sets ?? [];
   const requested = params.get("style") ?? ALL;
-  const active = requested === ALL || sets.some((s) => s.style_id === requested) ? requested : ALL;
-  const visible = useMemo(
-    () => (active === ALL ? photos : photos.filter((p) => p.style_id === active)),
-    [photos, active],
-  );
+  const active =
+    requested === ALL ||
+    (requested === SAMPLES && samples.length > 0) ||
+    sets.some((s) => s.style_id === requested)
+      ? requested
+      : ALL;
+  const visible = useMemo(() => {
+    if (active === SAMPLES) return samples;
+    const everything = [...samples, ...photos];
+    return active === ALL ? everything : everything.filter((p) => p.style_id === active);
+  }, [samples, photos, active]);
 
   // Drop selections that disappeared (deleted) or are filtered out.
   useEffect(() => {
@@ -69,6 +84,13 @@ export function AlbumPage() {
   const swapUnavailable = faceSwap && !faceSwap.available ? (faceSwap.reason ?? "换脸修正不可用") : undefined;
 
   const selectTab = (style: string) => setParams(style === ALL ? {} : { style }, { replace: true });
+
+  /** Changing the pose or shot size and deleting are for album photos only; samples are skipped with a note. */
+  const photosOnly = (slots: Slot[], what: string) => {
+    const kept = slots.filter((p) => p.kind === "photo");
+    if (kept.length < slots.length) toast.info(`已跳过 ${slots.length - kept.length} 张样片，样片不能${what}`);
+    return kept;
+  };
 
   const toggle = (slot: Slot) =>
     setSelected((prev) => {
@@ -107,6 +129,69 @@ export function AlbumPage() {
     }
   };
 
+  /** 2026-11-17 (user: 我导出肯定希望可以选择啊？有明显瑕疵的也导出给客户看？): picking starts from what the
+   * customer can already see, so new good photos are added and flawed ones unticked before exporting. */
+  const pickProofs = () => {
+    selectTab(ALL);
+    setSelecting(true);
+    setSelected(new Set([...samples, ...photos].filter((p) => p.proof_shown && p.current_version).map((p) => p.id)));
+    toast.info("勾选要给客人看的照片（已在选片文件夹里的已勾上），再点下方的「导出选片」");
+  };
+
+  /** Writes the picked pictures, numbered, into the proof folder the Netdisk client uploads (2026-11-16); the folder
+   * then holds exactly them, so anything unticked leaves it. */
+  const exportProofs = async () => {
+    if (active !== ALL) {
+      toast.info("请切到「全部」再导出：选片文件夹只会保留勾选的照片，其他风格里没勾的会被移出");
+      return;
+    }
+    const picked = chosen.filter((p) => p.current_version);
+    if (picked.length === 0) {
+      toast.info("请先勾选要给客人看的照片");
+      return;
+    }
+    setProofPicks(picked);
+  };
+
+  const runProofExport = async (picked: Slot[], options: ProofOptions) => {
+    setProofPicks(null);
+    setProofing(true);
+    try {
+      const result = await api.exportProofs(project.id, picked.map((p) => p.id), options);
+      await refresh();
+      const parts = [`共 ${result.count} 张，本次写入 ${result.written} 张`];
+      if (result.removed.length > 0) parts.push(`移出没勾选的 ${result.removed.join("、")}`);
+      toast.info(`选片已导出到 ${result.folder}（${parts.join("，")}）`);
+      exitSelecting();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setProofing(false);
+    }
+  };
+
+  /** Selects the photos whose proof numbers the customer sent back, e.g. 「3、7、12」. */
+  const selectByNumbers = () => {
+    const numbers = [...new Set((pickedNumbers.match(/\d+/g) ?? []).map(Number))];
+    if (numbers.length === 0) {
+      toast.info("请输入客人发来的编号，例如：3 7 12");
+      return;
+    }
+    const byNumber = new Map(
+      [...samples, ...photos].filter((p) => p.proof_number != null).map((p) => [p.proof_number!, p]),
+    );
+    const unknown = numbers.filter((n) => !byNumber.has(n));
+    if (unknown.length > 0) {
+      toast.info(`找不到这些编号：${unknown.map((n) => String(n).padStart(2, "0")).join("、")}，请核对后再选`);
+      return;
+    }
+    const picked = numbers.map((n) => byNumber.get(n)!);
+    if (picked.some((p) => !visible.includes(p))) selectTab(ALL);
+    setSelected(new Set(picked.map((p) => p.id)));
+    setPickedNumbers("");
+    toast.info(`已按编号选中 ${picked.length} 张`);
+  };
+
   /** Detail shots have no faces, so face-only actions skip them instead of failing the whole batch. */
   const withoutDetailShots = (slots: Slot[]) => {
     const kept = slots.filter(hasFaces);
@@ -118,7 +203,14 @@ export function AlbumPage() {
     if (chosenIdle.length < chosen.length) {
       toast.info(`已跳过 ${chosen.length - chosenIdle.length} 张正在生成或尚未完成的作品`);
     }
-    const slots = action === "identity_boost" ? withoutDetailShots(chosenIdle) : chosenIdle;
+    const slots =
+      action === "identity_boost"
+        ? withoutDetailShots(chosenIdle)
+        : action === "change_pose"
+          ? photosOnly(chosenIdle, "换动作")
+          : action === "change_shot"
+            ? photosOnly(chosenIdle, "换景别")
+            : chosenIdle;
     if (slots.length > 0 && (await actions.run(slots, action))) exitSelecting();
   };
 
@@ -157,8 +249,18 @@ export function AlbumPage() {
         disabled: !idle || !hasFaces(slot),
         title: hasFaces(slot) ? undefined : "局部特写没有人脸，无需加强长相",
       },
-      { label: "换动作", onSelect: () => actions.run([slot], "change_pose"), disabled: !idle },
-      { label: "换景别…", onSelect: () => actions.run([slot], "change_shot"), disabled: !idle },
+      {
+        label: "换动作",
+        onSelect: () => actions.run([slot], "change_pose"),
+        disabled: !idle || slot.kind !== "photo",
+        title: slot.kind === "photo" ? undefined : "样片不能换动作",
+      },
+      {
+        label: "换景别…",
+        onSelect: () => actions.run([slot], "change_shot"),
+        disabled: !idle || slot.kind !== "photo",
+        title: slot.kind === "photo" ? undefined : "样片不能换景别",
+      },
       {
         label: "AI 修脸",
         divider: true,
@@ -181,6 +283,13 @@ export function AlbumPage() {
         title: "整张重绘得更干净清晰，按 4K 输出；洗一次，按模型计费。建议在修脸、修手之后最后再洗",
       },
       {
+        label: "调色（按风格推荐）",
+        onSelect: () => actions.grade([slot]),
+        disabled: !idle,
+        // V7.171 (user: 调色选项只显示对应推荐的风格的调色，不要全部显示出来): only the style's own grade.
+        title: "按这张照片所属风格推荐的胶片调色，只改颜色和影调，不动人脸；本地处理、不产生费用，原图保留",
+      },
+      {
         label: "换脸修正",
         onSelect: () => actions.faceSwap([slot]),
         disabled: !idle || !faceSwap?.available || !hasFaces(slot),
@@ -195,7 +304,14 @@ export function AlbumPage() {
         onSelect: () => slot.current_version && download(slot.current_version.asset_id),
         disabled: !slot.current_version,
       },
-      { label: "删除", divider: true, onSelect: () => actions.remove([slot]), danger: true, disabled: isGenerating(slot) },
+      {
+        label: "删除",
+        divider: true,
+        onSelect: () => actions.remove([slot]),
+        danger: true,
+        disabled: isGenerating(slot) || slot.kind !== "photo",
+        title: slot.kind === "photo" ? undefined : "样片不能在相册里删除",
+      },
     ];
   };
 
@@ -204,15 +320,26 @@ export function AlbumPage() {
       <div className="page-header">
         <div>
           <h1>婚纱相册</h1>
-          <p>{sets.length > 0 ? `${sets.length} 组风格 · 已完成 ${done} / ${total} 张` : "还没有拍组"}</p>
+          <p>
+            {sets.length > 0 ? `${sets.length} 组风格 · 已完成 ${done} / ${total} 张` : "还没有拍组"}
+            {samples.length > 0 && ` · 样片 ${samples.length} 张`}
+          </p>
         </div>
-        {sets.length > 0 && (
+        {(sets.length > 0 || samples.length > 0) && (
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn" onClick={() => (selecting ? exitSelecting() : setSelecting(true))}>
               {selecting ? "退出多选" : "多选"}
             </button>
             <button className="btn" onClick={() => exportZip()} disabled={exporting || done === 0}>
               {exporting ? "正在打包…" : "下载全部"}
+            </button>
+            <button
+              className="btn"
+              onClick={pickProofs}
+              disabled={proofing || selecting || done + samples.length === 0}
+              title="勾选要给客人看的照片，再选尺寸、编号和水印，放进设置里的选片文件夹，由百度网盘自动上传给客人选"
+            >
+              导出选片…
             </button>
             <button className="btn btn-primary" onClick={() => navigate(`/projects/${project.id}/workspace`)}>
               ＋ 拍新的一组
@@ -221,7 +348,7 @@ export function AlbumPage() {
         )}
       </div>
 
-      {sets.length === 0 ? (
+      {sets.length === 0 && samples.length === 0 ? (
         <EmptyState
           icon="▦"
           title="相册还没有照片"
@@ -236,8 +363,13 @@ export function AlbumPage() {
         <>
           <div className="tabs">
             <button className={`tab ${active === ALL ? "active" : ""}`} onClick={() => selectTab(ALL)}>
-              全部 <span className="tab-count">{total}</span>
+              全部 <span className="tab-count">{total + samples.length}</span>
             </button>
+            {samples.length > 0 && (
+              <button className={`tab ${active === SAMPLES ? "active" : ""}`} onClick={() => selectTab(SAMPLES)}>
+                样片 <span className="tab-count">{samples.length}</span>
+              </button>
+            )}
             {sets.map((s) => (
               <button
                 key={s.style_id}
@@ -258,7 +390,7 @@ export function AlbumPage() {
                 key={slot.id}
                 slot={slot}
                 number={index + 1}
-                showStyle={active === ALL}
+                showStyle={active === ALL || active === SAMPLES}
                 selecting={selecting}
                 selected={selected.has(slot.id)}
                 retrying={retrying === slot.id}
@@ -288,6 +420,24 @@ export function AlbumPage() {
           <button className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set())} disabled={chosen.length === 0}>
             取消全选
           </button>
+          <form
+            className="proof-pick"
+            onSubmit={(e) => {
+              e.preventDefault();
+              selectByNumbers();
+            }}
+          >
+            <input
+              className="input"
+              value={pickedNumbers}
+              onChange={(e) => setPickedNumbers(e.target.value)}
+              placeholder="客人选的编号，如 3 7 12"
+              aria-label="按选片编号选择"
+            />
+            <button className="btn btn-ghost btn-sm" type="submit">
+              按编号选
+            </button>
+          </form>
           <span className="selection-spacer" />
           <SlotMenu
             label="重新生成"
@@ -320,6 +470,13 @@ export function AlbumPage() {
                 },
               },
               {
+                label: "调色（按风格推荐）",
+                title: "胶片色调调色，只改颜色和影调，不动人脸；本地处理、不产生费用，原图保留",
+                onSelect: async () => {
+                  if (await actions.grade(idleSelection())) exitSelecting();
+                },
+              },
+              {
                 label: "换脸修正",
                 title: swapUnavailable ?? "本地处理、不产生费用",
                 onSelect: faceSwapSelection,
@@ -337,6 +494,14 @@ export function AlbumPage() {
           </button>
           <button
             className="btn btn-sm"
+            onClick={exportProofs}
+            disabled={proofing || chosenViewable.length === 0}
+            title="选片文件夹只保留勾选的这些照片：新勾的加进去，没勾的移出，编号不变"
+          >
+            {proofing ? "正在导出…" : `导出选片${chosenViewable.length > 0 ? `（${chosenViewable.length}）` : ""}`}
+          </button>
+          <button
+            className="btn btn-sm"
             onClick={() => exportZip(chosen.filter((p) => p.current_version))}
             disabled={exporting || !chosen.some((p) => p.current_version)}
           >
@@ -345,7 +510,8 @@ export function AlbumPage() {
           <button
             className="btn btn-sm btn-danger"
             onClick={async () => {
-              if (await actions.remove(chosen.filter((p) => !isGenerating(p)))) exitSelecting();
+              const removable = photosOnly(chosen.filter((p) => !isGenerating(p)), "在相册里删除");
+              if (removable.length > 0 && (await actions.remove(removable))) exitSelecting();
             }}
             disabled={chosen.length === 0 || actions.busy}
           >
@@ -366,6 +532,13 @@ export function AlbumPage() {
       {versionsFor && (
         <VersionsDialog slot={versionsFor} onClose={() => setVersionsFor(null)} onChanged={refresh} />
       )}
+      {proofPicks && (
+        <ProofExportDialog
+          count={proofPicks.length}
+          onCancel={() => setProofPicks(null)}
+          onConfirm={(options) => runProofExport(proofPicks, options)}
+        />
+      )}
       {sourceCompare && (
         <SourceCompare slot={sourceCompare} onClose={() => setSourceCompare(null)} onChanged={refresh} />
       )}
@@ -379,7 +552,7 @@ export function AlbumPage() {
             assetId: slot.current_version!.asset_id,
             scores: slot.current_version!.face_scores,
             title: `${String(visible.indexOf(slot) + 1).padStart(2, "0")} ${slot.pose_name ?? slot.style_name}`,
-            subtitle: [slot.shot_size ? SHOT_LABEL[slot.shot_size] : null, active === ALL ? slot.style_name : null]
+            subtitle: [slot.shot_size ? SHOT_LABEL[slot.shot_size] : null, active === ALL || active === SAMPLES ? slot.style_name : null]
               .filter(Boolean)
               .join(" · "),
             actions: [
@@ -493,9 +666,11 @@ function PhotoCard({
       <AttemptNotice slot={slot} busy={retrying} onRetry={onRetry} />
       <div className="photo-card-body">
         <div className="photo-card-text">
-          <span className="photo-card-pose">{slot.pose_name ?? "—"}</span>
+          <span className="photo-card-pose">{slot.pose_name ?? slot.outfit?.name ?? "—"}</span>
           <span className="muted">
             {[
+              slot.proof_number != null && slot.proof_shown ? `选片 ${String(slot.proof_number).padStart(2, "0")}` : null,
+              slot.kind === "preview" ? "样片" : null,
               slot.shot_size ? SHOT_LABEL[slot.shot_size] : null,
               showStyle ? slot.style_name : null,
               slot.version_count > 1 ? `V${version?.version_number}` : null,
@@ -503,6 +678,7 @@ function PhotoCard({
               .filter(Boolean)
               .join(" · ")}
           </span>
+          {version?.model && <span className="muted">模型：{version.model}</span>}
           <FaceScore scores={version?.face_scores} />
           {version?.size_warning && <span className="error-text">尺寸不符：{version.size_warning}</span>}
         </div>

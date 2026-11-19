@@ -13,6 +13,7 @@ export interface RetouchSettings {
 }
 export type BrideHairLength = "long" | "medium" | "short";
 export type GroomHairLength = "buzz" | "short" | "medium";
+export type HeightGap = "similar" | "slightly" | "half_head" | "one_head" | "bride_taller";
 export type Stage = "upload" | "style" | "shooting";
 export type TaskStatus =
   | "waiting"
@@ -62,6 +63,8 @@ export interface Person {
   left_full_asset_id: string | null;
   right_full_asset_id: string | null;
   role: Role;
+  /** Every photo uploaded per facing, oldest first: replacing a photo keeps the old one to switch back to. */
+  photo_history: Partial<Record<Facing, string[]>>;
 }
 
 /** Similarity to each person's uploaded front photo (FaceFusion's ArcFace); null when that face was not found. */
@@ -118,6 +121,13 @@ export interface Slot {
   room?: ShotRoom | null;
   /** The style art (outfit in the scene) the current version was shot from (V7.35); null without one. */
   style_art_asset_id?: string | null;
+  /** V7.115: the outfit a sample's card is for (a sample per style, room and outfit), or a set photo's; null for
+   * pictures from before outfits. */
+  outfit?: { id: string; name: string } | null;
+  /** 2026-11-16: its number in the customer's proof sheet (选片包); null until first exported there. */
+  proof_number?: number | null;
+  /** 2026-11-17: whether its picture is in the proof folder now (picked at the last export). */
+  proof_shown?: boolean;
 }
 
 export interface ShotRoom {
@@ -160,7 +170,10 @@ export interface Look {
   makeup_level: MakeupLevel;
   hair_length: string;
   retouch_settings: RetouchSettings;
+  /** V7.125: the glasses were taken off in the makeup / retouch edit this look was made on. */
+  remove_glasses: boolean;
   status: LookStatus;
+  model: string | null;
   error_code: string | null;
   error_message: string | null;
   asset_id: string | null;
@@ -180,6 +193,9 @@ export interface Look {
   makeup_id: string | null;
   /** V7.21: the style whose colour family and finish the bride's makeup was painted in; null for the groom's. */
   makeup_style_id: string | null;
+  /** V7.126: the makeup step was skipped (own makeup from the photo) / the hair step was skipped (no hair edit). */
+  makeup_skipped: boolean;
+  hair_skipped: boolean;
 }
 
 /** A side photo edited into the same look as its front look (V5.0), made when a shot first needs that angle. */
@@ -217,7 +233,10 @@ export interface Makeup {
   makeup_color_name: string | null;
   makeup_level: MakeupLevel;
   status: LookStatus;
+  model: string | null;
   retouch_settings: RetouchSettings;
+  /** V7.125: this edit took off the person's glasses. */
+  remove_glasses: boolean;
   error_code: string | null;
   error_message: string | null;
   asset_id: string | null;
@@ -226,6 +245,8 @@ export interface Makeup {
   /** "user" when the user picked it, "auto" when it was picked as the most similar; null when not selected. */
   selected_by: "user" | "auto" | null;
   usable: boolean;
+  /** V7.126: the step was skipped: this is the uploaded photo itself, with no edit. */
+  skipped: boolean;
   unusable_reason: string | null;
   face_score: number | null;
   created_at: string;
@@ -276,8 +297,13 @@ export interface ProjectDetail extends ProjectSummary {
   groom_makeup_level: MakeupLevel;
   bride_retouch_settings: RetouchSettings;
   groom_retouch_settings: RetouchSettings;
+  /** V7.125: take off this person's glasses in their next makeup / retouched photos. */
+  bride_remove_glasses: boolean;
+  groom_remove_glasses: boolean;
   bride_hair_length: BrideHairLength;
   groom_hair_length: GroomHairLength;
+  /** V7.180: the couple's height gap, written into every new shot; null until the user picks one. */
+  height_gap: HeightGap | null;
   person_a: Person;
   person_b: Person;
   previews: Slot[];
@@ -336,7 +362,20 @@ export type RegenerateMode = "same" | "identity_boost";
 /** Paid actions: they go through the model / cost confirmation dialog. */
 export type SlotAction = RegenerateMode | "change_pose" | "change_shot";
 /** Everything that can produce a version; face_swap is local and free, face_fix and hand_fix are one paid edit each. */
-export type VersionMode = SlotAction | "face_swap" | "face_fix" | "hand_fix" | "wash" | "regional_edit";
+/** "grade" (V7.146) is a local film-look colour grade: no model, no charge. */
+export type VersionMode = SlotAction | "face_swap" | "face_fix" | "hand_fix" | "wash" | "grade" | "regional_edit";
+/** V7.146: the film-look grades; the style picks one when none is given (韩系清新 the cool one, 法式复古 法式 Portra 160 since V7.163, 街拍故事 街拍 Portra 400 since V7.166, 喜嫁新中式 喜嫁 Portra 160 since V7.173, the rest Ektar; Portra 400 Pushed by hand since V7.152). */
+export type GradeId = "ektar" | "portra" | "cool" | "portra_pushed" | "french_portra" | "city_portra" | "xijia_velvet" | "xijia_portra";
+export const GRADE_OPTIONS: { id: GradeId; name: string; note: string }[] = [
+  { id: "ektar", name: "胶片 Ektar", note: "收高光、找回白纱细节，偏暖、偏胶片" },
+  { id: "portra", name: "柔和 Portra", note: "最轻的一档，几乎不改变原图" },
+  { id: "cool", name: "清透冷调", note: "白纱更干净，清透，适合浅色布景" },
+  { id: "portra_pushed", name: "深绿 Portra 400 Pushed", note: "暗部更深、绿色沉稳，适合森林和阴天" },
+  { id: "french_portra", name: "法式 Portra 160", note: "暖黄偏橄榄、压暗中间调，适合法式室内" },
+  { id: "city_portra", name: "街拍 Portra 400", note: "收高光、压深阴影、黄绿更克制，适合晴天街拍" },
+  { id: "xijia_velvet", name: "喜嫁丝绒", note: "红色更沉、像丝绒，不刺眼，暗部扎实，适合喜嫁" },
+  { id: "xijia_portra", name: "喜嫁 Portra 160", note: "红色鲜明不刺眼、肤色红润，适合喜嫁" },
+];
 /** What follows each generated picture with faces; "split" fixes the bride by AI, then swaps the groom locally. */
 export type AutoFaceFix = "split" | "ai" | "facefusion" | "off";
 /** V7.29: what one person gets after a picture is generated. */
@@ -385,7 +424,15 @@ export interface Moment {
   bride_facing: Facing;
   groom_facing: Facing;
   text: string;
+  /** V7.134: the user's own action this shot was written from; null for the director's own shots. */
+  requested_action?: string | null;
 }
+
+/** V7.134: the longest action the user may give the director, in characters. */
+export const MAX_ACTION_LENGTH = 80;
+
+/** What a set is shot for (V7.122): album photos, or photos for the welcome board at the banquet door. */
+export type ShootPurpose = "album" | "welcome";
 
 export interface MomentDraft {
   id: string;
@@ -394,6 +441,9 @@ export interface MomentDraft {
   style_id: string;
   style_name: string;
   director_model: string | null;
+  purpose: ShootPurpose;
+  /** V7.187: 强制正脸 */
+  front_faces: boolean;
   moments: Moment[];
   used_by_batch_id: string | null;
   created_at: string;
@@ -441,7 +491,8 @@ export interface Model {
 export type ImageProviderId = "88api" | "pptoken" | "ark";
 
 /** Steps with their own image service and model in Settings ("face_fix" is the hand fix; "face" the AI face fix). */
-export type StageKind = "makeup" | "look" | "style_art" | "face_fix" | "face" | "wash" | "regional";
+/** 2026-11-18: "preview" (样片) and "photo" (成片) are the slot kinds. */
+export type StageKind = "makeup" | "look" | "style_art" | "style_art_combine" | "face_fix" | "face" | "wash" | "regional" | "preview" | "photo";
 export type StageChoice = { model: string | null; provider: ImageProviderId | null };
 
 export interface ImageProvider {
@@ -453,6 +504,9 @@ export interface ImageProvider {
 }
 
 export type BatchReferenceMode = "prompt_only" | "with_preview";
+
+/** 2026-11-16: the `quality` of GPT image requests, one setting for every service. */
+export type GptQuality = "medium" | "high" | "xhigh" | "max";
 
 export interface Settings {
   default_model: string;
@@ -481,6 +535,12 @@ export interface Settings {
   look_provider: ImageProviderId | null;
   style_art_model: string | null;
   style_art_provider: ImageProviderId | null;
+  style_art_combine_model: string | null;
+  style_art_combine_provider: ImageProviderId | null;
+  preview_model: string | null;
+  preview_provider: ImageProviderId | null;
+  photo_model: string | null;
+  photo_provider: ImageProviderId | null;
   /** V7.11: the image service models both services offer go to. */
   image_provider: ImageProviderId;
   image_providers: ImageProvider[];
@@ -489,6 +549,33 @@ export interface Settings {
   director_providers: ImageProvider[];
   /** V7.33: whether new shots of a live style copy the clothes and the place from its style art. */
   style_art_mode: "on" | "off";
+  /** 2026-11-16: the folder proof sheets go to, as typed; null when not set. */
+  proof_dir: string | null;
+  /** 2026-11-17: the watermark text proof pictures may carry; null when not set. */
+  proof_watermark: string | null;
+  /** 2026-11-16: the GPT tier; each new task records the one it was made with. */
+  gpt_quality: GptQuality;
+  photo_prompt_language: "zh" | "en";
+  style_art_prompt_language: "zh" | "en";
+  styling_prompt_language: "zh" | "en";
+}
+
+/** The choices of one proof export (2026-11-17): full size instead of 1600 px, the settings' watermark text, and the
+ * number drawn on the picture (the file is named by the number either way). */
+export interface ProofOptions {
+  original: boolean;
+  watermark: boolean;
+  number: boolean;
+}
+
+/** A proof sheet written to the proof folder (2026-11-16). */
+export interface ProofExport {
+  folder: string;
+  count: number;
+  /** Pictures written this time; the others were already there unchanged. */
+  written: number;
+  /** Files of photos no longer in the album, taken out of the folder. */
+  removed: string[];
 }
 
 /** V7.33: a live style's art, its outfit worn by no one in its main scene; shared by every project. */
@@ -615,8 +702,11 @@ export const api = {
     groom_makeup_level?: MakeupLevel;
     bride_retouch_settings?: RetouchSettings;
     groom_retouch_settings?: RetouchSettings;
+    bride_remove_glasses?: boolean;
+    groom_remove_glasses?: boolean;
     bride_hair_length?: BrideHairLength;
     groom_hair_length?: GroomHairLength;
+    height_gap?: HeightGap;
   }) =>
     request<ProjectDetail>(`/projects/${id}`, json("PATCH", patch)),
   deleteProject: (id: string) => request<void>(`/projects/${id}`, { method: "DELETE" }),
@@ -628,24 +718,36 @@ export const api = {
     form.append("file", file);
     return request<ProjectDetail>(`/projects/${id}/images`, { method: "POST", body: form });
   },
+  /** V7.126: a couple photo split into the two front photos: the left person is A, the right one B. */
+  uploadPair: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<ProjectDetail>(`/projects/${id}/images/pair`, { method: "POST", body: form });
+  },
+  /** Use an earlier uploaded photo of this person and facing again. */
+  chooseImage: (id: string, person: "a" | "b", angle: Facing, assetId: string) =>
+    request<ProjectDetail>(`/projects/${id}/images/${person}/${angle}`, json("PUT", { asset_id: assetId })),
   deleteSideImage: (id: string, person: "a" | "b", angle: SideFacing) =>
     request<void>(`/projects/${id}/images/${person}/${angle}`, { method: "DELETE" }),
 
   /** rooms: the room each style with rooms is shot in (V7.34); a style left out takes its first room. */
   createPreviews: (
     id: string,
-    options: { styleIds: string[]; model?: string; rooms?: Record<string, string[]>; outfits?: Record<string, string> },
+    options:
+      | { styleIds: string[]; model?: string; rooms?: Record<string, string[]>; outfits?: Record<string, string> }
+      // V7.115: samples made again by id, each in its own style, room and outfit.
+      | { slotIds: string[]; model?: string },
   ) =>
     request<Batch>(
       `/projects/${id}/previews`,
       json("POST", {
         client_request_id: crypto.randomUUID(),
-        style_ids: options.styleIds,
+        ...("slotIds" in options ? { slot_ids: options.slotIds } : { style_ids: options.styleIds }),
         model: options.model,
         // V7.56: one sample per picked room of a style.
-        rooms: options.rooms,
+        rooms: "rooms" in options ? options.rooms : undefined,
         // V7.37: the outfit picked with the room; it also becomes the project's choice for the style.
-        outfits: options.outfits,
+        outfits: "outfits" in options ? options.outfits : undefined,
       }),
     ),
   lookOptions: () => request<LookOptions>("/look-options"),
@@ -657,6 +759,9 @@ export const api = {
       `/projects/${projectId}/looks`,
       json("POST", { client_request_id: crypto.randomUUID(), person, style_id: styleId, items }),
     ),
+  /** V7.126: skip the hair step: the selected makeup (retouched photo) becomes the look as it is, no edit. */
+  skipHair: (projectId: string, person: "a" | "b", styleId: string | null) =>
+    request<Look>(`/projects/${projectId}/looks/skip`, json("POST", { person, style_id: styleId })),
   retryLook: (lookId: string) => request<Look>(`/looks/${lookId}/retry`, { method: "POST" }),
   selectLook: (lookId: string) => request<Look>(`/looks/${lookId}/select`, { method: "POST" }),
   unselectLook: (lookId: string) => request<Look>(`/looks/${lookId}/unselect`, { method: "POST" }),
@@ -665,30 +770,43 @@ export const api = {
   makeSideLooks: (lookId: string) => request<SideLook[]>(`/looks/${lookId}/side-looks`, { method: "POST" }),
   /** count makeup candidates of the bride for one style, one paid edit each (V7.8). */
   /** styleId null: the groom's retouched photos (V7.22), shared by every style. */
-  createMakeups: (projectId: string, person: "a" | "b", styleId: string | null, count: number) =>
+  /** V7.162: makeupColor, an alternate colour family of the style; null for the recommended one. */
+  createMakeups: (projectId: string, person: "a" | "b", styleId: string | null, count: number, makeupColor: string | null = null) =>
     request<Makeup[]>(
       `/projects/${projectId}/makeups`,
-      json("POST", { client_request_id: crypto.randomUUID(), person, style_id: styleId, count }),
+      json("POST", { client_request_id: crypto.randomUUID(), person, style_id: styleId, count, makeup_color: makeupColor }),
     ),
+  /** V7.126: skip the makeup (retouch) step: the uploaded photo is used as it is, no edit. */
+  skipMakeup: (projectId: string, person: "a" | "b", styleId: string | null) =>
+    request<Makeup>(`/projects/${projectId}/makeups/skip`, json("POST", { person, style_id: styleId })),
   retryMakeup: (makeupId: string) => request<Makeup>(`/makeups/${makeupId}/retry`, { method: "POST" }),
   selectMakeup: (makeupId: string) => request<Makeup>(`/makeups/${makeupId}/select`, { method: "POST" }),
   deleteMakeup: (makeupId: string) => request<void>(`/makeups/${makeupId}`, { method: "DELETE" }),
   /** Use a ready makeup of another style for this style too, with its hairstyle photos; no new edit (V7.21). */
   reuseMakeup: (makeupId: string, styleId: string) =>
     request<Makeup>(`/makeups/${makeupId}/reuse`, json("POST", { style_id: styleId })),
-  createDraft: (projectId: string, previewSlotId: string, count: number) =>
+  /** actions (V7.134): the user's own actions; the first shots follow them in order, one each. */
+  /** frontFaces (V7.187): 强制正脸, every clearly visible face looks into the lens; album sets only. */
+  createDraft: (
+    projectId: string,
+    previewSlotId: string,
+    count: number,
+    purpose: ShootPurpose = "album",
+    actions: string[] = [],
+    frontFaces = false,
+  ) =>
     request<MomentDraft>(
       `/projects/${projectId}/moment-drafts`,
-      json("POST", { preview_slot_id: previewSlotId, count }),
+      json("POST", { preview_slot_id: previewSlotId, count, purpose, actions, front_faces: frontFaces }),
     ),
   updateMoment: (draftId: string, index: number, patch: Partial<Moment>) =>
     request<MomentDraft>(`/moment-drafts/${draftId}/moments/${index}`, json("PATCH", patch)),
-  /** Without shotSize: a brand-new moment. With shotSize: same action at another shot size. */
-  rewriteMoment: (draftId: string, index: number, shotSize?: ShotSize) =>
-    request<MomentDraft>(
-      `/moment-drafts/${draftId}/moments/${index}/rewrite`,
-      json("POST", shotSize ? { shot_size: shotSize } : {}),
-    ),
+  /**
+   * Nothing: a brand-new moment. shot_size: same action at another shot size. action (V7.134): the user's own
+   * action at the same shot size and orientation.
+   */
+  rewriteMoment: (draftId: string, index: number, change: { shot_size?: ShotSize; action?: string } = {}) =>
+    request<MomentDraft>(`/moment-drafts/${draftId}/moments/${index}/rewrite`, json("POST", change)),
   createPhotoBatch: (projectId: string, draftId: string, model?: string) =>
     request<Batch>(
       `/projects/${projectId}/photo-batches`,
@@ -724,6 +842,8 @@ export const api = {
     request<Batch>(`/slots/${slotId}/face-fix`, json("POST", { client_request_id: crypto.randomUUID(), model })),
   wash: (slotId: string, model: string) =>
     request<Batch>(`/slots/${slotId}/wash`, json("POST", { client_request_id: crypto.randomUUID(), model })),
+  grade: (slotId: string, grade?: GradeId) =>
+    request<Batch>(`/slots/${slotId}/grade`, json("POST", { client_request_id: crypto.randomUUID(), ...(grade ? { grade } : {}) })),
   handFix: (slotId: string, model: string) =>
     request<Batch>(`/slots/${slotId}/hand-fix`, json("POST", { client_request_id: crypto.randomUUID(), model })),
   batchFaceFix: (slotIds: string[], model: string) =>
@@ -740,6 +860,10 @@ export const api = {
   restoreVersion: (slotId: string, versionId: string) =>
     request<Slot>(`/slots/${slotId}/restore`, json("POST", { version_id: versionId })),
   deleteSlot: (slotId: string) => request<void>(`/slots/${slotId}`, { method: "DELETE" }),
+  /** Writes the picked samples and photos as numbered proof pictures into the proof folder, which then holds exactly
+   * them (2026-11-16; picked since 2026-11-17). */
+  exportProofs: (projectId: string, slotIds: string[], options: ProofOptions) =>
+    request<ProofExport>(`/projects/${projectId}/proofs`, json("POST", { slot_ids: slotIds, ...options })),
   /** Downloads a ZIP of current versions; resolves after the browser save starts. */
   exportZip: async (projectId: string, slotIds?: string[]) => {
     let res: Response;
@@ -814,13 +938,14 @@ export const VERSION_MODE_LABEL: Record<VersionMode, string> = {
   face_fix: "AI 修脸",
   hand_fix: "修手",
   wash: "洗图",
+  grade: "调色",
   regional_edit: "局部编辑",
 };
 
 /** What the fix chip on a picture says: the current version corrects faces or hands of the version it came from. */
 export const fixLabel = (slot: Slot) => {
   const mode = slot.current_version?.regenerate_mode;
-  return mode === "regional_edit" ? "局部编辑" : mode === "hand_fix" ? "修手" : mode === "wash" ? "洗图" : "修脸";
+  return mode === "regional_edit" ? "局部编辑" : mode === "hand_fix" ? "修手" : mode === "wash" ? "洗图" : mode === "grade" ? "调色" : "修脸";
 };
 
 /** The current version is a face swap, AI face fix or hand fix whose source can be compared in place. */

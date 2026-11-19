@@ -3,9 +3,11 @@ import { createPortal } from "react-dom";
 import {
   api,
   assetUrl,
+  GRADE_OPTIONS,
   SLOT_ACTION_LABEL,
   VERSION_MODE_LABEL,
   type FaceSwapStatus,
+  type GradeId,
   type Slot,
   type SlotAction,
   type VersionDetail,
@@ -43,6 +45,8 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
       taskCount: slots.length,
       // Multi-select may mix shot sizes, so no single "current" is excluded there.
       shotChoice: action === "change_shot" ? { current: slots.length === 1 ? slots[0].shot_size : null } : undefined,
+      // 2026-11-18: previews and photos each use their own model in Settings; a mixed selection lists the photos'.
+      stage: slots.every((slot) => slot.kind === "preview") ? "preview" : "photo",
     });
     if (!choice) return false;
     setBusy(true);
@@ -70,6 +74,24 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
       if (slots.length === 1) await api.faceSwap(slots[0].id);
       else await api.batchFaceSwap(slots.map((s) => s.id));
       toast.info(`已开始换脸修正 ${slots.length} 张，本地处理、不产生费用，原图保留在历史版本中`);
+      await onChanged();
+      return true;
+    } catch (err) {
+      toast.error(err);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // V7.146: a film-look colour grade, local and free like the face swap; the original stays in history.
+  const grade = async (slots: Slot[], gradeId?: GradeId) => {
+    if (slots.length === 0) return false;
+    setBusy(true);
+    try {
+      for (const slot of slots) await api.grade(slot.id, gradeId);
+      const name = gradeId ? GRADE_OPTIONS.find((option) => option.id === gradeId)?.name : "按风格推荐";
+      toast.info(`已开始调色 ${slots.length} 张（${name}），本地处理、不产生费用，原图保留在历史版本中`);
       await onChanged();
       return true;
     } catch (err) {
@@ -187,7 +209,7 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
   // V7.79: 修手 is a crop edit of the marked hands (whole-picture hand fixes left the small hands as they were).
   const regionalEdit = (slot: Slot, purpose?: "hands") => setEditingSlot({ slot, purpose });
   const handFix = (slot: Slot) => regionalEdit(slot, "hands");
-  return { run, faceSwap, faceFix, handFix, wash, regionalEdit, retryFailed, remove, busy, dialogs: (
+  return { run, faceSwap, faceFix, handFix, wash, grade, regionalEdit, retryFailed, remove, busy, dialogs: (
     <>
       {generateDialog}
       {confirmDialog}
