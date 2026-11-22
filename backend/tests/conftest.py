@@ -1,6 +1,7 @@
 """Isolated local apps and deterministic provider controls."""
 
 import base64
+import io
 import os
 import threading
 import time
@@ -10,7 +11,9 @@ from pathlib import Path
 
 import pytest
 import httpx
+import numpy as np
 from fastapi.testclient import TestClient
+from PIL import Image
 
 # Set before importing app.main: its module-level app must never select a paid
 # provider from a developer's local configuration during test collection.
@@ -19,7 +22,7 @@ os.environ['VOWFRAME_LOCAL_CONFIG'] = str(Path(__file__).resolve().parent / 'con
 
 from app.config import Config
 from app.main import create_app
-from app.photo_prep import PassthroughPhotoPreparer
+from app.photo_prep import Face, PassthroughPhotoPreparer
 from app.prompts import DEFAULT_PREVIEW_STYLE_IDS
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/EcAAAAASUVORK5CYII=')
@@ -45,15 +48,20 @@ class ScriptedGenerator:
         self.aspect_ratios = []
         self.providers = []
         self.qualities = []
+        self.resolutions = []
+        self.edits = []
         self.lock = threading.Lock()
 
     def generate_image(self, images: list[Path], prompt: str, model: str, aspect_ratio: str,
-                       resolution: str | None = None, provider: str | None = None, quality: str | None = None) -> bytes:
+                       resolution: str | None = None, provider: str | None = None, quality: str | None = None,
+                       edit=None) -> bytes:
         with self.lock:
             self.calls.append((list(images), prompt, time.monotonic()))
             self.models.append(model)
             self.providers.append(provider)
             self.qualities.append(quality)
+            self.resolutions.append(resolution)
+            self.edits.append(edit)
             self.aspect_ratios.append(aspect_ratio)
             outcome = self.outcomes.pop(0) if self.outcomes else None
         if isinstance(outcome, Exception):
@@ -64,9 +72,28 @@ class ScriptedGenerator:
 def _png_of(path: Path) -> bytes:
     """The first reference, as the picture the model answers with. The paired looks are a JPEG since V7.144; a shot
     made from them comes back as a PNG, as the models answer."""
-    from app.generator import _as_png
     content = path.read_bytes()
-    return _as_png(content) if path.name.endswith(('-looks.jpg', '-sides.jpg')) else content
+    if not path.name.endswith(('-looks.jpg', '-sides.jpg')):
+        return content
+    with Image.open(io.BytesIO(content)) as source:
+        picture = source.convert('RGB')
+    if picture.width < 120 or picture.height < 80:
+        picture = picture.resize((160, 120))
+    output = io.BytesIO()
+    picture.save(output, 'PNG')
+    return output.getvalue()
+
+
+def _test_faces(picture: Image.Image) -> list[Face]:
+    return [Face(picture.width * left, picture.height / 4, picture.width / 5, picture.height / 3)
+            for left in (0.15, 0.65)]
+
+
+def _test_face_mask(picture: Image.Image, box: tuple[float, float, float, float]) -> np.ndarray:
+    left, top, width, height = map(round, box)
+    probability = np.zeros((picture.height, picture.width), np.float32)
+    probability[top:top + height, left:left + width] = 1
+    return probability
 
 
 class BlockingGenerator(ScriptedGenerator):
@@ -99,6 +126,8 @@ def app_factory(tmp_path, monkeypatch):
         stylist = stylist or ScriptedGenerator()
         app = create_app(config, generator, face_swapper, PassthroughPhotoPreparer(), stylist)
         app.state.stylist = stylist
+        monkeypatch.setattr('app.task_manager.detect_photo_faces', _test_faces)
+        monkeypatch.setattr(app.state.task_manager._face_parser, 'face_skin', _test_face_mask)
         monkeypatch.setattr(app.state.director, 'translate_image_prompt', lambda prompt, target_language='en': prompt)
         # uvicorn[standard] uses uvloop on this Linux/Python 3.14 environment.
         # Match that loop in TestClient to avoid the stdlib portal wake-up stall.

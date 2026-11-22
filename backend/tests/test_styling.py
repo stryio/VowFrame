@@ -59,12 +59,15 @@ def test_look_options_list_hairstyles_and_the_style_table(client_app):
     options = client.get('/api/look-options').json()
     assert [item['id'] for item in options['hairstyles'] if item['role'] == 'bride'] == [
         'keep', 'low_bun', 'high_bun', 'french_bun', 'chinese_bun', 'finger_waves', 'half_up', 'big_waves', 'soft_waves',
-        'low_ponytail', 'side_braid', 'short_inward', 'short_curls', 'slick_short']
+        'low_ponytail', 'side_braid', 'short_inward', 'short_curls', 'slick_short', 'short_side_wave', 'short_tucked',
+        'short_flipped']
     assert [item['id'] for item in options['hairstyles'] if item['role'] == 'groom'] == [
         'keep', 'side_part', 'textured', 'side_back', 'korean_part', 'slick_side', 'quiff', 'slick_back']
     assert all('default_color' not in item for item in options['hairstyles'])
     assert {item['id'] for item in options['hairstyles'] if item['updo']} == {
         'low_bun', 'high_bun', 'french_bun', 'chinese_bun', 'finger_waves', 'slick_short'}
+    assert all(item['lengths'] == ['short'] and not item['updo'] for item in options['hairstyles']
+               if item['id'] in {'short_side_wave', 'short_tucked', 'short_flipped'})
     assert len(options['makeup_colors']) == 9 and 'max_selected' not in options
     assert options['styles']['hanfu'] == {'primary': 'soft_pink', 'alternates': ['classic_red', 'rose_bean'], 'needs_updo': True}
     assert options['styles']['city_story'] == {'primary': 'rose_bean', 'alternates': ['peach_coral'], 'needs_updo': False}
@@ -108,7 +111,7 @@ def test_candidates_are_one_edit_each_of_the_uploaded_photo_with_the_project_set
         # V7.5: a bride look is makeup on the uploaded photo, then only the hair on that made-up photo; since V7.8
         # the style's looks share one selected makeup candidate, so two looks are one makeup and two hair edits.
         assert len(calls) == 3 and all(len(call[0]) == 1 for call in calls)
-        makeup_calls = [call for call in calls if '这一步只化妆、修整皮肤和换背景' in call[1]]
+        makeup_calls = [call for call in calls if '这一步只化妆、修整皮肤、补光和换背景' in call[1]]
         hair_calls = [call for call in calls if 'this step only changes the hair' in call[1]]
         assert len(makeup_calls) == 1 and len(hair_calls) == 2
         assert all(call[0][0].stem == project['person_a']['asset_id'] for call in makeup_calls)

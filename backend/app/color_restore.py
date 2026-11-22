@@ -37,6 +37,24 @@ def channel_gains(source: Image.Image, result: Image.Image) -> np.ndarray | None
     return gains
 
 
+def match_face_color(source: Image.Image, edited: Image.Image, blend: Image.Image) -> Image.Image:
+    """Match the face's overall lightness and color to the source while keeping the edit's local detail."""
+    import cv2
+
+    original_lab = cv2.cvtColor(np.asarray(source, dtype=np.float32) / 255, cv2.COLOR_RGB2LAB)
+    edited_lab = cv2.cvtColor(np.asarray(edited, dtype=np.float32) / 255, cv2.COLOR_RGB2LAB)
+    original_lightness, edited_lightness = original_lab[..., 0], edited_lab[..., 0]
+    samples = ((np.asarray(blend) >= 128) & (original_lightness > 8) & (original_lightness < 97)
+               & (edited_lightness > 8) & (edited_lightness < 97))
+    if np.count_nonzero(samples) < 32:
+        return edited
+    offset = np.median(original_lab[samples] - edited_lab[samples], axis=0)
+    if np.max(np.abs(offset)) < 0.25:
+        return edited
+    corrected = cv2.cvtColor(edited_lab + offset, cv2.COLOR_LAB2RGB)
+    return Image.fromarray(np.rint(corrected * 255).astype(np.uint8))
+
+
 def restore_colors(source_path, content: bytes) -> bytes:
     """The edited picture with the source's colour balance; the content unchanged when no safe correction exists."""
     with Image.open(source_path) as source, Image.open(io.BytesIO(content)) as result:

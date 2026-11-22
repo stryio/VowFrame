@@ -1,0 +1,156 @@
+[
+  {
+    "name": "01-full",
+    "source": "data/projects/46c62a13b3054de6b635e5c70ff226ed/images/ca7f0fa93b1841528aa80d159eab83ac.png",
+    "size": [
+      1536,
+      2048
+    ],
+    "face_sides": [
+      148,
+      139
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "no_strong_highlights"
+    }
+  },
+  {
+    "name": "02-half",
+    "source": "data/projects/46c62a13b3054de6b635e5c70ff226ed/images/354a3a342e2c41e09a0ef2025120094d.png",
+    "size": [
+      1536,
+      2048
+    ],
+    "face_sides": [
+      291,
+      296
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "applied"
+    }
+  },
+  {
+    "name": "03-three_quarter",
+    "source": "data/projects/46c62a13b3054de6b635e5c70ff226ed/images/8faa1f3b60ca49eb8ece7d2dd920ea80.png",
+    "size": [
+      1536,
+      2048
+    ],
+    "face_sides": [
+      174,
+      181
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "no_strong_highlights"
+    }
+  },
+  {
+    "name": "04-wide",
+    "source": "data/projects/46c62a13b3054de6b635e5c70ff226ed/images/4854b5891e214264a057244def276abf.png",
+    "size": [
+      2048,
+      1536
+    ],
+    "face_sides": [
+      58,
+      54
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "no_clear_pair",
+      "face_highlights": "no_clear_pair"
+    }
+  },
+  {
+    "name": "05-preview",
+    "source": "data/projects/46c62a13b3054de6b635e5c70ff226ed/images/ab45fec2c3374277b5538fe6706cf34f.png",
+    "size": [
+      1536,
+      2048
+    ],
+    "face_sides": [
+      283,
+      256
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "no_strong_highlights"
+    }
+  },
+  {
+    "name": "06-preview",
+    "source": "data/projects/46c62a13b3054de6b635e5c70ff226ed/images/f64596d616354b3c992bc7a52e5e36c4.png",
+    "size": [
+      1536,
+      2048
+    ],
+    "face_sides": [
+      282,
+      259
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "no_strong_highlights"
+    }
+  },
+  {
+    "name": "07-preview",
+    "source": "data/projects/7f1d7f831bff4de2a0209fb026772fba/images/117acfb1b0aa47fca24126bd5e75fdc2.png",
+    "size": [
+      1536,
+      2048
+    ],
+    "face_sides": [
+      252,
+      232,
+      42
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "applied"
+    }
+  },
+  {
+    "name": "08-preview",
+    "source": "data/projects/7f1d7f831bff4de2a0209fb026772fba/images/89b6d46243924b409dbd1d8cb8bb5922.png",
+    "size": [
+      1728,
+      2304
+    ],
+    "face_sides": [
+      376,
+      342
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "applied",
+      "face_highlights": "applied"
+    }
+  },
+  {
+    "name": "09-preview",
+    "source": "data/projects/7f1d7f831bff4de2a0209fb026772fba/images/cb3fd0e6010d4a5490227523861a2b96.png",
+    "size": [
+      1728,
+      2304
+    ],
+    "face_sides": [
+      368,
+      345
+    ],
+    "actions": {
+      "vegetation": "applied",
+      "fabric": "no_reliable_bright_fabric",
+      "face_highlights": "applied"
+    }
+  }
+]

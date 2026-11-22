@@ -11,8 +11,10 @@ from __future__ import annotations
 import io
 import threading
 from dataclasses import dataclass
+from functools import lru_cache
+from math import hypot
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Callable, Literal, Protocol
 
 from PIL import Image, ImageOps
 
@@ -28,11 +30,18 @@ CROP_WIDTH, CROP_ABOVE, CROP_BELOW = 3.0, 0.7, 1.3
 NO_FACE = '没有检测到人脸，请换一张五官清晰、正脸或接近正脸的照片'
 SEVERAL_PEOPLE = '照片里不止一个人，请换一张只有本人的照片，或先把其他人裁掉'
 FACE_TOO_SMALL = '脸在照片里太小或照片太模糊，请换一张离得更近、更清晰的照片'
+FRONT_PHOTO_REQUIRED = '这张照片的脸太侧或五官看不清，请上传一张两只眼睛都清楚可见的正面照'
+PAIR_FRONT_PHOTOS_REQUIRED = '合照中有人脸太侧或五官看不清，请换一张两人都露出正脸的合照，或分别上传正面照'
 # V7.126: a couple photo split into the two people.
 PAIR_NOT_TWO = '合照里没有检测到两张清晰的人脸，请换一张两人都露出正脸的合照，或分别上传单人照'
 PAIR_MORE_PEOPLE = '合照里不止两个人，请换一张只有你们两人的照片，或先把其他人裁掉'
 PAIR_OVERLAP = '合照里两人的脸挨得太近或前后重叠，拆不开，请换一张两人并排的合照，或分别上传单人照'
 PAIR_FACE_TOO_SMALL = '合照里有人的脸太小或照片太模糊，请换一张离得更近、更清晰的合照，或分别上传单人照'
+
+FrontPose = Literal['front', 'adjust', 'unusable']
+FRONT_NOSE_OFFSET = 0.16
+MAX_NOSE_OFFSET = 0.45
+MIN_EYE_SPAN = 0.28
 
 
 @dataclass(frozen=True)
@@ -41,6 +50,24 @@ class Face:
     y: float
     width: float
     height: float
+    eyes_and_nose: tuple[float, ...] = ()
+
+
+def _front_pose(face: Face) -> FrontPose:
+    """Estimate sideways turn from the nose offset along the eye line, in units of eye spacing."""
+    if not face.eyes_and_nose:
+        return 'unusable'
+    first_x, first_y, second_x, second_y, nose_x, nose_y = face.eyes_and_nose
+    eye_line_x, eye_line_y = second_x - first_x, second_y - first_y
+    eye_span = hypot(eye_line_x, eye_line_y)
+    if eye_span < MIN_EYE_SPAN * face.width:
+        return 'unusable'
+    nose_from_center_x = nose_x - (first_x + second_x) / 2
+    nose_from_center_y = nose_y - (first_y + second_y) / 2
+    offset = abs(nose_from_center_x * eye_line_x + nose_from_center_y * eye_line_y) / eye_span**2
+    if offset >= MAX_NOSE_OFFSET:
+        return 'unusable'
+    return 'adjust' if offset >= FRONT_NOSE_OFFSET else 'front'
 
 
 class PhotoRejected(Exception):
@@ -50,21 +77,27 @@ class PhotoRejected(Exception):
 
 
 class PhotoPreparer(Protocol):
-    def prepare(self, content: bytes) -> bytes: ...
+    def prepare(self, content: bytes, *, require_front: bool = False) -> bytes: ...
 
     def prepare_pair(self, content: bytes) -> tuple[bytes, bytes]: ...
+
+    def front_pose(self, content: bytes) -> FrontPose: ...
 
 
 class PassthroughPhotoPreparer:
     """Keeps the upload as it is (tests and tools that have no real faces); a couple photo becomes both people."""
 
-    def prepare(self, content: bytes) -> bytes:
+    def prepare(self, content: bytes, *, require_front: bool = False) -> bytes:
         return content
 
     def prepare_pair(self, content: bytes) -> tuple[bytes, bytes]:
         return content, content
 
+    def front_pose(self, content: bytes) -> FrontPose:
+        return 'front'
 
+
+@lru_cache(maxsize=1)
 def _yunet_detector() -> Callable[[Image.Image], list[Face]]:
     import cv2
     import numpy as np
@@ -78,17 +111,20 @@ def _yunet_detector() -> Callable[[Image.Image], list[Face]]:
         with lock:
             detector.setInputSize((array.shape[1], array.shape[0]))
             _, rows = detector.detect(array)
-        return [Face(*map(float, row[:4])) for row in ([] if rows is None else rows)]
+        return [Face(*map(float, row[:4]), eyes_and_nose=tuple(map(float, row[4:10])))
+                for row in ([] if rows is None else rows)]
 
     return detect
 
 
-def detect_photo_faces(image: Image.Image, detect: Callable[[Image.Image], list[Face]]) -> list[Face]:
+def detect_photo_faces(image: Image.Image, detect: Callable[[Image.Image], list[Face]] | None = None) -> list[Face]:
+    detect = detect or _yunet_detector()
     scale = min(1.0, DETECT_LONG_SIDE / max(image.size))
     reduced = image.convert('RGB')
     if scale < 1.0:
         reduced = reduced.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.BILINEAR)
-    return sorted((Face(face.x / scale, face.y / scale, face.width / scale, face.height / scale)
+    return sorted((Face(face.x / scale, face.y / scale, face.width / scale, face.height / scale,
+                        tuple(value / scale for value in face.eyes_and_nose))
                    for face in detect(reduced)), key=lambda face: face.width * face.height, reverse=True)
 
 
@@ -96,10 +132,17 @@ class FacePhotoPreparer:
     def __init__(self, detect: Callable[[Image.Image], list[Face]] | None = None):
         self._detect = detect or _yunet_detector()
 
-    def prepare(self, content: bytes) -> bytes:
+    def prepare(self, content: bytes, *, require_front: bool = False) -> bytes:
         image, icc_profile = _open(content)
         face = self._main_face(image)
+        if require_front and _front_pose(face) == 'unusable':
+            raise PhotoRejected(FRONT_PHOTO_REQUIRED)
         return _encode(image.crop(_head_and_shoulders(face, image.size)), icc_profile)
+
+    def front_pose(self, content: bytes) -> FrontPose:
+        image, _ = _open(content)
+        faces = self._faces(image)
+        return _front_pose(faces[0]) if faces else 'unusable'
 
     def prepare_pair(self, content: bytes) -> tuple[bytes, bytes]:
         """A couple photo (V7.126): the head and shoulders of the left person and of the right one, each crop stopping
@@ -124,6 +167,8 @@ class FacePhotoPreparer:
                 box_left = max(box_left, round(other.x + other.width))
             if box_left > face.x or box_right < face.x + face.width:
                 raise PhotoRejected(PAIR_OVERLAP)  # one face in front of the other: no crop holds only one
+            if _front_pose(face) == 'unusable':
+                raise PhotoRejected(PAIR_FRONT_PHOTOS_REQUIRED)
             result.append(_encode(image.crop((box_left, top, box_right, bottom)), icc_profile))
         return result[0], result[1]
 

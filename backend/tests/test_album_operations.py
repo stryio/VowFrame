@@ -6,9 +6,11 @@ import sqlite3
 import zipfile
 
 import pytest
+from PIL import Image
 
+from app.color_grade import grade_image
 from app.db import Database, new_id
-from app.prompts import QUALITY_PARAGRAPH, STYLE_BY_ID
+from app.prompts import STYLE_BY_ID
 from conftest import BlockingGenerator, PNG, ScriptedGenerator, create_director_photo_batch, create_project, preview_batch, uploaded_ids, wait_batch
 
 
@@ -79,7 +81,37 @@ def test_regenerate_same_copies_current_version_context_after_photo_replacement(
         assert current['version_count'] == 2 and current['latest_task']['id'] == regenerated['id']
 
 
-def test_identity_boost_keeps_the_looks_takes_the_style_preview_and_exact_section_six_rules(app_factory):
+def test_finished_makeup_creates_a_comparable_version_with_requested_adjustments(app_factory):
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project = create_project(client)
+        _, photos = ready_photos(client, project['id'])
+        slot = next(photo for photo in photos if photo['shot_size'] != 'detail')
+        body = {
+            'client_request_id': 'finished-makeup',
+            'person': 'a',
+            'level': 'refined',
+            'retouch_settings': {
+                'slimming': 'off', 'brightening': 'light', 'concealing': 'full',
+                'chin': 'off', 'nasolabial': 'off',
+            },
+        }
+        response = client.post(f"/api/slots/{slot['id']}/makeup", json=body)
+        assert response.status_code == 201, response.text
+        wait_batch(client, response.json()['id'])
+        task = task_for_batch(client, response.json()['id'])
+        with app.state.db.connect() as conn:
+            row = conn.execute('SELECT * FROM generation_tasks WHERE id=?', (task['id'],)).fetchone()
+        assert row['regenerate_mode'] == 'makeup'
+        assert row['source_version_id'] == slot['current_version']['id']
+        assert '只调整这张婚纱成片里新娘' in row['prompt']
+        assert '遮瑕' in row['prompt']
+        versions = client.get(f"/api/slots/{slot['id']}/versions").json()
+        assert len(versions) == 2
+        assert next(version for version in versions if version['regenerate_mode'] == 'makeup')['source_version_id'] == slot['current_version']['id']
+
+
+def test_identity_boost_keeps_the_looks_and_the_directors_lighting(app_factory):
     generator = ScriptedGenerator()
     with app_factory(generator=generator, concurrency=1) as (client, app):
         project = create_project(client)
@@ -104,12 +136,12 @@ def test_identity_boost_keeps_the_looks_takes_the_style_preview_and_exact_sectio
         assert references == [*look_images, preview_asset]
         assert uploaded_ids(app, references) == [project['person_a']['asset_id'], project['person_b']['asset_id'], preview_asset]
         paragraphs = task['prompt'].split('\n\n')
-        assert len(paragraphs) == 6
-        assert paragraphs[1].endswith('风格要求与长相冲突时，以长相为准。本次是加强长相的重新生成：两人的长相比风格和动作更重要，宁可画面朴素，也要像本人。')
-        assert paragraphs[2].endswith('保持所选场景的主光方向与明暗关系，减少夸张光效，不把面部补成均匀平光。')
+        assert len(paragraphs) == 5
+        assert paragraphs[1].endswith('本次是加强长相的重新生成：两人的长相比风格和动作更重要，宁可画面朴素，也要像本人。')
+        assert paragraphs[2].endswith('具体布光以「镜头」段为准。')
         assert paragraphs[3].endswith('，两人面部正对或接近正对镜头，面部完整、清晰、占画面较大比例。')
-        assert paragraphs[4] == QUALITY_PARAGRAPH
-        assert paragraphs[5].endswith(STYLE_BY_ID['city_story']['avoid'] + '、侧脸、低头、头发遮挡眼睛。')
+        assert paragraphs[4].startswith('画面质感：超写实婚纱摄影')
+        assert '避免：' not in task['prompt']
         # A look made from a replaced photo no longer makes new pictures.
         client.post(f"/api/projects/{project['id']}/images", data={'person': 'a'}, files={'file': ('current.png', PNG, 'image/png')})
         refused = client.post(f"/api/slots/{with_faces['id']}/regenerate", json={'client_request_id': 'boost-again', 'mode': 'identity_boost'})
@@ -315,7 +347,7 @@ def test_versions_restore_pose_and_foreign_version_rejection(app_factory):
         assert [version['version_number'] for version in versions] == [2, 1]
         assert set(versions[0]) == {'id', 'asset_id', 'version_number', 'created_at', 'model', 'pose_id',
                                     'pose_name', 'shot_size', 'regenerate_mode', 'source_version_id', 'is_current',
-                                    'face_scores', 'size_warning'}
+                                    'face_scores', 'lvface_scores', 'size_warning'}
         assert versions[0]['regenerate_mode'] == 'same' and versions[0]['is_current'] is True
         assert versions[1]['regenerate_mode'] is None and versions[1]['is_current'] is False
         restored = client.post(f"/api/slots/{slot['id']}/restore", json={'version_id': versions[1]['id']})
@@ -330,7 +362,7 @@ def test_versions_restore_pose_and_foreign_version_rejection(app_factory):
         assert photos[1]['id'] not in restore_message and versions[1]['id'] not in restore_message
 
 
-def test_delete_photo_removes_version_files_keeps_tasks_and_rejects_preview(app_factory):
+def test_delete_photo_removes_version_files_and_keeps_tasks(app_factory):
     with app_factory(generator=ScriptedGenerator(), concurrency=1) as (client, app):
         project = create_project(client)
         preview, photos = ready_photos(client, project['id'])
@@ -339,10 +371,6 @@ def test_delete_photo_removes_version_files_keeps_tasks_and_rejects_preview(app_
             'client_request_id': 'delete-version', 'mode': 'same',
         }).json()
         wait_batch(client, regenerated['id'])
-        preview_delete = client.delete(f"/api/slots/{preview['id']}")
-        assert preview_delete.status_code == 409
-        assert preview_delete.json()['detail']['message'] == f"「{preview['style_name']}」样片不能删除"
-        assert preview['id'] not in preview_delete.json()['detail']['message']
         with app.state.db.connect() as conn:
             tasks = [dict(row) for row in conn.execute('SELECT * FROM generation_tasks WHERE target_slot_id=?', (slot['id'],))]
             files = [app.state.config.data_dir / row['file_path'] for row in conn.execute(
@@ -375,6 +403,51 @@ def test_delete_photo_removes_version_files_keeps_tasks_and_rejects_preview(app_
             assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
         assert client.post(f"/api/tasks/{tasks[0]['id']}/retry").status_code == 409
         assert client.get(f"/api/projects/{project['id']}").json()['photo_count'] == 3
+
+
+def test_delete_preview_removes_shot_photos_and_all_versions(app_factory):
+    with app_factory(generator=ScriptedGenerator(), concurrency=1) as (client, app):
+        project = create_project(client)
+        preview, _photos = ready_photos(client, project['id'])
+        with app.state.db.connect() as conn:
+            preview_versions = [row[0] for row in conn.execute(
+                'SELECT id FROM photo_versions WHERE photo_slot_id=?', (preview['id'],))]
+            draft_count = conn.execute('SELECT COUNT(*) FROM moment_drafts WHERE preview_slot_id=?',
+                                       (preview['id'],)).fetchone()[0]
+            assert draft_count > 0
+            files = [app.state.config.data_dir / row[0] for row in conn.execute(
+                'SELECT asset.file_path FROM photo_versions version JOIN image_assets asset '
+                'ON asset.id=version.image_asset_id WHERE version.photo_slot_id=? OR version.photo_slot_id IN '
+                '(SELECT photo_slots.id FROM photo_slots JOIN generation_batches ON generation_batches.id=photo_slots.batch_id '
+                'WHERE generation_batches.reference_preview_version_id IN '
+                '(SELECT id FROM photo_versions WHERE photo_slot_id=?))', (preview['id'], preview['id']))]
+        deleted = client.delete(f"/api/slots/{preview['id']}")
+        assert deleted.status_code == 204, deleted.text
+        detail = client.get(f"/api/projects/{project['id']}").json()
+        assert all(slot['id'] != preview['id'] for slot in detail['previews'])
+        assert not detail['photos']
+        assert all(not path.exists() for path in files)
+        with app.state.db.connect() as conn:
+            assert conn.execute('SELECT COUNT(*) FROM moment_drafts WHERE preview_slot_id=?',
+                                (preview['id'],)).fetchone()[0] == 0
+            assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
+            if preview_versions:
+                placeholders = ','.join('?' for _ in preview_versions)
+                assert conn.execute(f'SELECT COUNT(*) FROM generation_batches WHERE reference_preview_version_id '
+                                    f'IN ({placeholders})', preview_versions).fetchone()[0] == 0
+
+
+def test_delete_running_preview_returns_busy(app_factory):
+    generator = BlockingGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, _app):
+        project = create_project(client)
+        batch = preview_batch(client, project['id'], style_ids=['city_story'])
+        assert generator.started.wait(2)
+        preview = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        response = client.delete(f"/api/slots/{preview['id']}")
+        assert response.status_code == 409
+        assert response.json()['detail']['code'] == 'slot_busy'
+        generator.release.set()
 
 
 def test_delete_running_photo_returns_busy_and_cancels_waiting_tasks(app_factory):
@@ -445,8 +518,8 @@ def test_export_zip_has_album_names_current_versions_only_and_validates_slots(ap
         with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
             names = archive.namelist()
             assert len(names) == 4
-            assert names[0] == f"01_街拍故事_{photos[0]['pose_name']}.png"
-            assert all(name.endswith('.png') for name in names)
+            assert names[0] == f"街拍故事/01_街拍故事_{photos[0]['pose_name']}.png"
+            assert all(name.startswith('街拍故事/') and name.endswith('.png') for name in names)
             assert archive.read(names[0]) == b'CURRENT-VERSION'
             assert all(archive.read(name).startswith(PNG[:8]) for name in names[1:])
         assert list(app.state.config.temp_dir.iterdir()) == []
@@ -455,14 +528,17 @@ def test_export_zip_has_album_names_current_versions_only_and_validates_slots(ap
         assert selected.status_code == 200
         with zipfile.ZipFile(io.BytesIO(selected.content)) as archive:
             assert len(archive.namelist()) == 2
-            assert archive.namelist()[0].startswith('01_')
-            assert archive.namelist()[1].startswith('02_')
+            assert archive.namelist()[0].startswith('街拍故事/01_')
+            assert archive.namelist()[1].startswith('街拍故事/02_')
 
         # A chosen sample downloads too (2026-11-16: the customer picks samples and photos alike).
-        sample = client.post(f"/api/projects/{project['id']}/export", json={'slot_ids': [preview['id']]})
+        other_style_preview = ready_preview(client, project['id'], 'chinese_celebration')
+        sample = client.post(f"/api/projects/{project['id']}/export", json={
+            'slot_ids': [other_style_preview['id'], preview['id']],
+        })
         assert sample.status_code == 200
         with zipfile.ZipFile(io.BytesIO(sample.content)) as archive:
-            assert archive.namelist() == ['01_街拍故事_样片.png']
+            assert archive.namelist() == ['街拍故事/01_街拍故事_样片.png', '喜嫁新中式/02_喜嫁新中式_样片.png']
         other = create_project(client)
         other_preview = ready_preview(client, other['id'])
         foreign = client.post(f"/api/projects/{project['id']}/export", json={'slot_ids': [other_preview['id']]})
@@ -470,6 +546,33 @@ def test_export_zip_has_album_names_current_versions_only_and_validates_slots(ap
         empty_slot = add_empty_photo_slot(app, project['id'], photos[0]['batch_id'])
         no_current = client.post(f"/api/projects/{project['id']}/export", json={'slot_ids': [empty_slot]})
         assert no_current.status_code == 422 and no_current.json()['detail']['code'] == 'invalid_slots'
+
+
+def test_zip_export_applies_one_grade_to_all_selected_photos(app_factory):
+    with app_factory(concurrency=1) as (client, app):
+        project = create_project(client)
+        previews = [ready_preview(client, project['id'], style) for style in ('city_story', 'chinese_celebration')]
+        originals = [Image.new('RGB', (32, 48), color) for color in ((219, 184, 164), (208, 175, 150))]
+        stored_files = {}
+        with app.state.db.connect() as conn:
+            for preview, original in zip(previews, originals):
+                asset_id = preview['current_version']['asset_id']
+                row = conn.execute('SELECT file_path FROM image_assets WHERE id=?', (asset_id,)).fetchone()
+                path = app.state.config.data_dir / row['file_path']
+                original.save(path, 'PNG')
+                stored_files[path] = path.read_bytes()
+        url = f"/api/projects/{project['id']}/export"
+        data = {'slot_ids': [preview['id'] for preview in previews], 'grade': 'cool'}
+        response = client.post(url, json=data)
+        assert response.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            assert len(archive.namelist()) == len(originals)
+            for name, original in zip(archive.namelist(), originals):
+                with Image.open(io.BytesIO(archive.read(name))) as exported:
+                    assert exported.format == 'PNG' and exported.size == original.size
+                    assert exported.tobytes() == grade_image(original, 'cool').tobytes() != original.tobytes()
+        assert all(path.read_bytes() == content for path, content in stored_files.items())
+        assert client.post(url, json={**data, 'grade': 'invalid'}).status_code == 422
 
 
 def test_previous_generation_task_schema_migrates_without_losing_rows_or_versions(tmp_path):

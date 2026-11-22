@@ -11,3 +11,4 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 backend/config.local.json
+LVFace-B_Glint360K.onnx

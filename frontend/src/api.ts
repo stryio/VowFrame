@@ -1,6 +1,7 @@
 // Typed client for the backend contract in docs/API.md.
 
 export type Role = "bride" | "groom";
+export type FaceFixTarget = Role | "both";
 export type MakeupLevel = "light" | "natural" | "refined";
 export type AdjustmentLevel = "off" | "minimal" | "subtle" | "light" | "mild" | "balanced" | "moderate" | "enhanced" | "strong" | "intense" | "maximum";
 export type ConcealingLevel = Exclude<AdjustmentLevel, "balanced" | "maximum"> | "standard" | "full";
@@ -67,7 +68,7 @@ export interface Person {
   photo_history: Partial<Record<Facing, string[]>>;
 }
 
-/** Similarity to each person's uploaded front photo (FaceFusion's ArcFace); null when that face was not found. */
+/** Similarity to each person's uploaded front photo from one face-recognition model. */
 export interface FaceScores {
   bride: number | null;
   groom: number | null;
@@ -85,6 +86,7 @@ export interface VersionRef {
   regenerate_mode?: VersionMode | null;
   /** Null until measured (and for pictures without faces to measure). */
   face_scores?: FaceScores | null;
+  lvface_scores?: FaceScores | null;
   /** The service returned another size than requested. */
   size_warning?: string | null;
 }
@@ -126,7 +128,7 @@ export interface Slot {
   outfit?: { id: string; name: string } | null;
   /** 2026-11-16: its number in the customer's proof sheet (选片包); null until first exported there. */
   proof_number?: number | null;
-  /** 2026-11-17: whether its picture is in the proof folder now (picked at the last export). */
+  /** Whether this slot is marked as exported to the proof folder. */
   proof_shown?: boolean;
 }
 
@@ -156,6 +158,8 @@ export type LookStatus = "waiting" | "running" | "ready" | "failed" | "interrupt
 /** A styled photo candidate (V5.0): hair and makeup in one edit; a bride look is made for one style (V7.0). */
 export interface Look {
   id: string;
+  candidate_number: number;
+  regional_edited: boolean;
   person: "a" | "b";
   role: Role;
   /** The style a bride look was made for; null for the groom's (shared by every style) and older looks. */
@@ -183,10 +187,12 @@ export interface Look {
   usable: boolean;
   unusable_reason: string | null;
   face_score: number | null;
+  lvface_face_score: number | null;
   created_at: string;
   /** V7.5: the bride's made-up photo before the hair edit, and its likeness; null for one-edit looks. */
   makeup_asset_id: string | null;
   makeup_face_score: number | null;
+  lvface_makeup_face_score: number | null;
   /** "user" when the user picked the selected look, "auto" when it was picked as the most similar. */
   selected_by: "user" | "auto" | null;
   /** V7.8: the makeup candidate the hair was done on; null for the groom's and older looks. */
@@ -216,11 +222,14 @@ export interface SideLook {
   created_at: string;
   /** V7.45: likeness to that side photo; null until scored or when no face was found. */
   face_score: number | null;
+  lvface_face_score: number | null;
 }
 
 /** The bride's makeup for one style, hair unchanged (V7.8); new bride looks of the style use the selected one. */
 export interface Makeup {
   id: string;
+  candidate_number: number;
+  regional_edited: boolean;
   person: "a" | "b";
   /** V7.22: the groom's retouched photo has no style or colour and serves every style. */
   role: Role;
@@ -249,6 +258,7 @@ export interface Makeup {
   skipped: boolean;
   unusable_reason: string | null;
   face_score: number | null;
+  lvface_face_score: number | null;
   created_at: string;
 }
 
@@ -353,26 +363,42 @@ export interface Task {
   regenerate_mode: VersionMode | null;
   source_version_id: string | null;
   model: string | null;
+  face_fix_inputs: {
+    role: "bride" | "groom";
+    clean_asset_id: string;
+    marked_asset_id: string;
+    reference_asset_id: string;
+  }[];
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
 }
 
 export type RegenerateMode = "same" | "identity_boost";
+
+export interface RegeneratePrompt {
+  source_version_id: string;
+  prompt: string;
+}
 /** Paid actions: they go through the model / cost confirmation dialog. */
 export type SlotAction = RegenerateMode | "change_pose" | "change_shot";
 /** Everything that can produce a version; face_swap is local and free, face_fix and hand_fix are one paid edit each. */
 /** "grade" (V7.146) is a local film-look colour grade: no model, no charge. */
-export type VersionMode = SlotAction | "face_swap" | "face_fix" | "hand_fix" | "wash" | "grade" | "regional_edit";
-/** V7.146: the film-look grades; the style picks one when none is given (韩系清新 the cool one, 法式复古 法式 Portra 160 since V7.163, 街拍故事 街拍 Portra 400 since V7.166, 喜嫁新中式 喜嫁 Portra 160 since V7.173, the rest Ektar; Portra 400 Pushed by hand since V7.152). */
-export type GradeId = "ektar" | "portra" | "cool" | "portra_pushed" | "french_portra" | "city_portra" | "xijia_velvet" | "xijia_portra";
+export type VersionMode = SlotAction | "face_swap" | "face_fix" | "hand_fix" | "wash" | "grade" | "regional_edit" | "makeup";
+/** V7.146: the grade presets; a single-photo grade uses the style's recommended preset when none is given. */
+export type GradeId = "ektar" | "portra" | "cool" | "portra_pushed"
+  | "french_portra" | "french_reference" | "french_soft"
+  | "city_portra" | "city_reference" | "xijia_velvet" | "xijia_portra";
 export const GRADE_OPTIONS: { id: GradeId; name: string; note: string }[] = [
   { id: "ektar", name: "胶片 Ektar", note: "收高光、找回白纱细节，偏暖、偏胶片" },
   { id: "portra", name: "柔和 Portra", note: "最轻的一档，几乎不改变原图" },
   { id: "cool", name: "清透冷调", note: "白纱更干净，清透，适合浅色布景" },
   { id: "portra_pushed", name: "深绿 Portra 400 Pushed", note: "暗部更深、绿色沉稳，适合森林和阴天" },
   { id: "french_portra", name: "法式 Portra 160", note: "暖黄偏橄榄、压暗中间调，适合法式室内" },
+  { id: "french_reference", name: "法式复古参考色", note: "基于法式 Portra 160，稍收白纱黄调，保留象牙白" },
+  { id: "french_soft", name: "法式复古轻调", note: "淡淡胶片感，略收白纱的黄调，保留窗光和自然肤色" },
   { id: "city_portra", name: "街拍 Portra 400", note: "收高光、压深阴影、黄绿更克制，适合晴天街拍" },
+  { id: "city_reference", name: "街拍参考色", note: "白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次" },
   { id: "xijia_velvet", name: "喜嫁丝绒", note: "红色更沉、像丝绒，不刺眼，暗部扎实，适合喜嫁" },
   { id: "xijia_portra", name: "喜嫁 Portra 160", note: "红色鲜明不刺眼、肤色红润，适合喜嫁" },
 ];
@@ -462,6 +488,7 @@ export interface VersionDetail {
   source_version_id: string | null;
   is_current: boolean;
   face_scores?: FaceScores | null;
+  lvface_scores?: FaceScores | null;
   /** The service returned another size than requested. */
   size_warning?: string | null;
 }
@@ -541,6 +568,9 @@ export interface Settings {
   preview_provider: ImageProviderId | null;
   photo_model: string | null;
   photo_provider: ImageProviderId | null;
+  preview_resolution: "2K" | "4K";
+  photo_resolution: "2K" | "4K";
+  face_score_model: "arcface" | "lvface";
   /** V7.11: the image service models both services offer go to. */
   image_provider: ImageProviderId;
   image_providers: ImageProvider[];
@@ -566,6 +596,7 @@ export interface ProofOptions {
   original: boolean;
   watermark: boolean;
   number: boolean;
+  grade?: GradeId;
 }
 
 /** A proof sheet written to the proof folder (2026-11-16). */
@@ -574,7 +605,7 @@ export interface ProofExport {
   count: number;
   /** Pictures written this time; the others were already there unchanged. */
   written: number;
-  /** Files of photos no longer in the album, taken out of the folder. */
+  /** Previous file formats of the selected photos replaced by this export. */
   removed: string[];
 }
 
@@ -672,6 +703,8 @@ export const api = {
     methods: { id: "crop" | "reference" | "markup" | "mask"; name: string; available: boolean; description: string; models: string[] }[];
   }>(`/regional-edit/options?provider=${provider}`),
   regionalEdit: (slotId: string, data: FormData) => request<Batch>(`/slots/${slotId}/regional-edit`, { method: "POST", body: data }),
+  regionalEditCandidate: (kind: "looks" | "makeups", id: string, data: FormData) =>
+    request<Look | Makeup>(`/styling/${kind}/${id}/regional-edit`, { method: "POST", body: data }),
   analyzeHands: (slotId: string, data: FormData) => request<HandAnalysis>(`/slots/${slotId}/hand-analysis`, { method: "POST", body: data }),
   settings: () => request<Settings>("/settings"),
   updateSettings: (patch: Partial<Settings>) => request<Settings>("/settings", json("PATCH", patch)),
@@ -794,10 +827,11 @@ export const api = {
     purpose: ShootPurpose = "album",
     actions: string[] = [],
     frontFaces = false,
+    landscapeCount = 0,
   ) =>
     request<MomentDraft>(
       `/projects/${projectId}/moment-drafts`,
-      json("POST", { preview_slot_id: previewSlotId, count, purpose, actions, front_faces: frontFaces }),
+      json("POST", { preview_slot_id: previewSlotId, count, purpose, actions, front_faces: frontFaces, landscape_count: landscapeCount }),
     ),
   updateMoment: (draftId: string, index: number, patch: Partial<Moment>) =>
     request<MomentDraft>(`/moment-drafts/${draftId}/moments/${index}`, json("PATCH", patch)),
@@ -813,10 +847,11 @@ export const api = {
       json("POST", { client_request_id: crypto.randomUUID(), draft_id: draftId, model }),
     ),
 
-  regenerateSlot: (slotId: string, mode: RegenerateMode, model?: string) =>
+  regeneratePrompt: (slotId: string) => request<RegeneratePrompt>(`/slots/${slotId}/regenerate-prompt`),
+  regenerateSlot: (slotId: string, mode: RegenerateMode, model?: string, promptEdit?: RegeneratePrompt) =>
     request<Batch>(
       `/slots/${slotId}/regenerate`,
-      json("POST", { client_request_id: crypto.randomUUID(), mode, model }),
+      json("POST", { client_request_id: crypto.randomUUID(), mode, model, prompt_edit: promptEdit }),
     ),
   changePose: (slotId: string, model?: string) =>
     request<Batch>(`/slots/${slotId}/change-pose`, json("POST", { client_request_id: crypto.randomUUID(), model })),
@@ -838,18 +873,22 @@ export const api = {
     ),
   faceSwap: (slotId: string) =>
     request<Batch>(`/slots/${slotId}/face-swap`, json("POST", { client_request_id: crypto.randomUUID() })),
-  faceFix: (slotId: string, model: string) =>
-    request<Batch>(`/slots/${slotId}/face-fix`, json("POST", { client_request_id: crypto.randomUUID(), model })),
+  faceFix: (slotId: string, model: string, faceTarget: FaceFixTarget) =>
+    request<Batch>(`/slots/${slotId}/face-fix`, json("POST", { client_request_id: crypto.randomUUID(), model, face_target: faceTarget })),
+  makeup: (slotId: string, person: "a" | "b", level: MakeupLevel, retouchSettings: RetouchSettings, model: string) =>
+    request<Batch>(`/slots/${slotId}/makeup`, json("POST", {
+      client_request_id: crypto.randomUUID(), person, level, retouch_settings: retouchSettings, model,
+    })),
   wash: (slotId: string, model: string) =>
     request<Batch>(`/slots/${slotId}/wash`, json("POST", { client_request_id: crypto.randomUUID(), model })),
   grade: (slotId: string, grade?: GradeId) =>
     request<Batch>(`/slots/${slotId}/grade`, json("POST", { client_request_id: crypto.randomUUID(), ...(grade ? { grade } : {}) })),
   handFix: (slotId: string, model: string) =>
     request<Batch>(`/slots/${slotId}/hand-fix`, json("POST", { client_request_id: crypto.randomUUID(), model })),
-  batchFaceFix: (slotIds: string[], model: string) =>
+  batchFaceFix: (slotIds: string[], model: string, faceTarget: FaceFixTarget) =>
     request<Batch>(
       "/slots/batch-action",
-      json("POST", { client_request_id: crypto.randomUUID(), slot_ids: slotIds, action: "face_fix", model }),
+      json("POST", { client_request_id: crypto.randomUUID(), slot_ids: slotIds, action: "face_fix", model, face_target: faceTarget }),
     ),
   batchFaceSwap: (slotIds: string[]) =>
     request<Batch>(
@@ -865,10 +904,10 @@ export const api = {
   exportProofs: (projectId: string, slotIds: string[], options: ProofOptions) =>
     request<ProofExport>(`/projects/${projectId}/proofs`, json("POST", { slot_ids: slotIds, ...options })),
   /** Downloads a ZIP of current versions; resolves after the browser save starts. */
-  exportZip: async (projectId: string, slotIds?: string[]) => {
+  exportZip: async (projectId: string, slotIds?: string[], grade?: GradeId) => {
     let res: Response;
     try {
-      res = await fetch(`/api/projects/${projectId}/export`, json("POST", { slot_ids: slotIds }));
+      res = await fetch(`/api/projects/${projectId}/export`, json("POST", { slot_ids: slotIds, grade }));
     } catch {
       throw new ApiError(0, "network", "无法连接本地服务，请确认后端已启动");
     }
@@ -940,12 +979,13 @@ export const VERSION_MODE_LABEL: Record<VersionMode, string> = {
   wash: "洗图",
   grade: "调色",
   regional_edit: "局部编辑",
+  makeup: "化妆",
 };
 
 /** What the fix chip on a picture says: the current version corrects faces or hands of the version it came from. */
 export const fixLabel = (slot: Slot) => {
   const mode = slot.current_version?.regenerate_mode;
-  return mode === "regional_edit" ? "局部编辑" : mode === "hand_fix" ? "修手" : mode === "wash" ? "洗图" : mode === "grade" ? "调色" : "修脸";
+  return mode === "makeup" ? "化妆" : mode === "regional_edit" ? "局部编辑" : mode === "hand_fix" ? "修手" : mode === "wash" ? "洗图" : mode === "grade" ? "调色" : "修脸";
 };
 
 /** The current version is a face swap, AI face fix or hand fix whose source can be compared in place. */

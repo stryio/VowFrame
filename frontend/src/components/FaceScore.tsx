@@ -1,20 +1,40 @@
+import { createContext, useContext } from "react";
 import type { FaceScores } from "../api";
 
-const HINT = "与本人上传的正面照（合照拆出的那张）的人脸相似度（FaceFusion 人脸识别），越接近 1 越像本人；化妆、修脸后的造型本来就和素颜原照有差距，分数只作参考。未识别表示画面里没找到这个人的脸";
+export type FaceScoreModel = "arcface" | "lvface";
+export const FaceScoreDisplayContext = createContext<{
+  model: FaceScoreModel;
+  setModel: (model: FaceScoreModel) => void;
+}>({ model: "arcface", setModel: () => {} });
+
+export const useFaceScoreDisplay = () => useContext(FaceScoreDisplayContext);
+
+const HINT = "与本人上传的正面照比较的余弦相似度。ArcFace 和 LVFace 使用不同模型，分数刻度不能直接互比；化妆、修脸后的分数只作参考。未识别表示画面里没找到这个人的脸";
 
 const value = (score: number | null) => (score === null ? "未识别" : score.toFixed(2));
 
 /** "新娘 0.62 · 新郎 0.55", or null when the picture has not been measured. */
-export function faceScoreText(scores?: FaceScores | null) {
-  return scores ? `新娘 ${value(scores.bride)} · 新郎 ${value(scores.groom)}` : null;
+export function faceRoleScoreText(arcface: number | null, lvface: number | null, model: FaceScoreModel = "arcface") {
+  const score = model === "arcface" ? arcface : lvface;
+  return score === null ? null : `${model === "arcface" ? "ArcFace" : "LVFace"} ${score.toFixed(2)}`;
 }
 
-export function FaceScore({ scores }: { scores?: FaceScores | null }) {
-  const text = faceScoreText(scores);
-  if (!text) return null;
+function modelText(name: string, scores: FaceScores) {
+  return `${name} · 新娘 ${value(scores.bride)} · 新郎 ${value(scores.groom)}`;
+}
+
+export function faceScoreText(scores?: FaceScores | null, lvfaceScores?: FaceScores | null, model: FaceScoreModel = "arcface") {
+  const selected = model === "arcface" ? scores : lvfaceScores;
+  return selected ? modelText(model === "arcface" ? "ArcFace" : "LVFace", selected) : null;
+}
+
+export function FaceScore({ scores, lvfaceScores }: { scores?: FaceScores | null; lvfaceScores?: FaceScores | null }) {
+  const { model } = useFaceScoreDisplay();
+  const selected = model === "arcface" ? scores : lvfaceScores;
+  if (!selected) return null;
   return (
     <span className="face-score" title={HINT}>
-      相似度 {text}
+      <span>{modelText(model === "arcface" ? "ArcFace" : "LVFace", selected)}</span>
     </span>
   );
 }

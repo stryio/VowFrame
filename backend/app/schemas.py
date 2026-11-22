@@ -7,7 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .retouch import RetouchSettings
 
 Role = Literal['bride', 'groom']
+FaceFixTarget = Literal['bride', 'groom', 'both']
 TaskStatus = Literal['waiting', 'held', 'running', 'completed', 'failed', 'cancelled', 'interrupted']
+GradeId = Literal[
+    'ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'french_reference', 'french_soft',
+    'city_portra', 'city_reference', 'xijia_velvet', 'xijia_portra',
+]
 # Shots written from now on; stored works may also carry the retired V3.4–V3.11 ladder.
 ShotSize = Literal['wide', 'full', 'three_quarter', 'half', 'close']
 StoredShotSize = Literal['full', 'three_quarter', 'half', 'close', 'wide', 'medium', 'extreme_close', 'detail']
@@ -18,7 +23,7 @@ class InputModel(BaseModel):
 
 
 class ProjectCreate(InputModel):
-    name: str = '我的婚纱照'
+    name: str = ''
 
 
 MakeupLevel = Literal['light', 'natural', 'refined']
@@ -88,6 +93,7 @@ class PhotoBatchCreate(InputModel):
 class MomentDraftCreate(InputModel):
     preview_slot_id: str
     count: int
+    landscape_count: int = 0
     # V7.122: 'welcome' asks the director for photos for the welcome board at the banquet door.
     purpose: Literal['album', 'welcome'] = 'album'
     # V7.134: the user's own actions; the first shots follow them in order, one each, at most `count`.
@@ -96,10 +102,16 @@ class MomentDraftCreate(InputModel):
     front_faces: bool = False
 
 
+class RegeneratePrompt(InputModel):
+    source_version_id: str = Field(min_length=1)
+    prompt: str = Field(pattern=r'\S')
+
+
 class RegenerateCreate(InputModel):
     client_request_id: str = Field(min_length=1)
     mode: Literal['same', 'identity_boost']
     model: str | None = None
+    prompt_edit: RegeneratePrompt | None = None
 
     @field_validator('model')
     @classmethod
@@ -127,6 +139,7 @@ class BatchActionCreate(InputModel):
     action: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix']
     shot_size: ShotSize | None = None
     model: str | None = None
+    face_target: FaceFixTarget = 'both'
 
     @field_validator('model')
     @classmethod
@@ -180,16 +193,17 @@ class RestoreCreate(InputModel):
 
 class ExportCreate(InputModel):
     slot_ids: list[str] | None = None
+    grade: GradeId | None = None
 
 
 class ProofExportCreate(InputModel):
-    # 2026-11-17: the samples and photos the customer may pick from; the proof folder then holds exactly these.
     slot_ids: list[str]
     # 2026-11-17 (user: 我希望导出可以选择原图导出，也可以选择带不带水印，编号): full size instead of 1600 px, the
     # watermark text of the settings, and the number drawn on the picture (the file is named by it either way).
     original: bool = False
     watermark: bool = False
     number: bool = True
+    grade: GradeId | None = None
 
 
 class ProofExport(BaseModel):
@@ -198,8 +212,7 @@ class ProofExport(BaseModel):
     count: int
     # Pictures written this time (new or changed); the others were already there unchanged.
     written: int
-    # Files of photos not picked this time (or deleted), taken out of the folder.
-    removed: list[str]
+    removed: list[str] = Field(description='Previous file formats of the selected photos replaced by this export.')
 
 
 class SettingsPatch(InputModel):
@@ -236,6 +249,9 @@ class SettingsPatch(InputModel):
     preview_provider: Literal['88api', 'pptoken', 'ark'] | None = None
     photo_model: str | None = None
     photo_provider: Literal['88api', 'pptoken', 'ark'] | None = None
+    preview_resolution: Literal['2K', '4K'] | None = None
+    photo_resolution: Literal['2K', '4K'] | None = None
+    face_score_model: Literal['arcface', 'lvface'] | None = None
     # V7.11: the image service, '88api', 'pptoken' or 'ark' (2026-11-13).
     image_provider: Literal['88api', 'pptoken', 'ark'] | None = None
     # The service the AI director uses; director_model is that service's model.
@@ -303,6 +319,9 @@ class Settings(BaseModel):
     preview_provider: Literal['88api', 'pptoken', 'ark'] | None
     photo_model: str | None
     photo_provider: Literal['88api', 'pptoken', 'ark'] | None
+    preview_resolution: Literal['2K', '4K']
+    photo_resolution: Literal['2K', '4K']
+    face_score_model: Literal['arcface', 'lvface']
     # V7.11: the image service models both services offer go to, and whether each one can be selected.
     image_provider: Literal['88api', 'pptoken', 'ark']
     image_providers: list[ImageProvider]
@@ -411,7 +430,7 @@ class Person(BaseModel):
 
 
 class FaceScores(BaseModel):
-    """Similarity to each person's front photo (FaceFusion's ArcFace); null when that face was not found."""
+    """Similarity to each person's front photo from one face-recognition model."""
     bride: float | None
     groom: float | None
 
@@ -424,8 +443,9 @@ class VersionRef(BaseModel):
     model: str | None
     source_version_id: str | None
     # V7.25: how this version was made ('face_swap', 'face_fix', 'hand_fix', …); null for a first generation.
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None = None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit', 'makeup'] | None = None
     face_scores: FaceScores | None = None
+    lvface_scores: FaceScores | None = None
     # The service returned another size than requested, e.g. '要求 1536×2048，实际 1086×1448'; null when it did not.
     size_warning: str | None = None
 
@@ -439,10 +459,11 @@ class VersionDetail(BaseModel):
     pose_id: str | None
     pose_name: str | None
     shot_size: StoredShotSize | None = None
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit', 'makeup'] | None
     source_version_id: str | None
     is_current: bool
     face_scores: FaceScores | None = None
+    lvface_scores: FaceScores | None = None
     # The service returned another size than requested, e.g. '要求 1536×2048，实际 1086×1448'; null when it did not.
     size_warning: str | None = None
 
@@ -453,7 +474,7 @@ class TaskBrief(BaseModel):
     error_code: str | None
     error_message: str | None
     model: str | None
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit', 'makeup'] | None
 
 
 class Slot(BaseModel):
@@ -481,12 +502,12 @@ class Slot(BaseModel):
     outfit: SlotOutfit | None = None
     # 2026-11-16: its number in the customer's proof sheet; null until it is first exported there.
     proof_number: int | None = None
-    # 2026-11-17: whether its picture is in the proof folder now (picked at the last export).
     proof_shown: bool = False
 
 
 class Look(BaseModel):
     id: str
+    candidate_number: int
     person: Literal['a', 'b']
     role: Role
     # The style a bride look was made for (V7.0); null for the groom's and for looks of older versions.
@@ -515,10 +536,12 @@ class Look(BaseModel):
     unusable_reason: str | None
     # Likeness to the uploaded photo (FaceFusion's ArcFace cosine similarity); null until measured.
     face_score: float | None
+    lvface_face_score: float | None = None
     created_at: str
     # V7.5: the bride's made-up photo before the hair edit, and its likeness; null for one-edit looks.
     makeup_asset_id: str | None
     makeup_face_score: float | None
+    lvface_makeup_face_score: float | None = None
     # 'user' when the user picked the selected look, 'auto' when it was picked as the most similar; null otherwise.
     selected_by: Literal['user', 'auto'] | None
     # V7.8: the makeup candidate the hair was done on; null for the groom's and for looks made before V7.8.
@@ -530,12 +553,14 @@ class Look(BaseModel):
     # skipped (the look is the makeup's picture itself).
     makeup_skipped: bool = False
     hair_skipped: bool = False
+    regional_edited: bool = False
 
 
 class Makeup(BaseModel):
     """The bride's makeup for one style, hair unchanged (V7.8); new bride looks of the style use the selected one.
     V7.22: the groom's retouched photo, hair unchanged (role 'groom', no style or colour); his new looks use it."""
     id: str
+    candidate_number: int
     person: Literal['a', 'b']
     role: Role
     style_id: str | None
@@ -562,9 +587,11 @@ class Makeup(BaseModel):
     unusable_reason: str | None
     # Likeness to the uploaded photo, as Look.face_score.
     face_score: float | None
+    lvface_face_score: float | None = None
     created_at: str
     # V7.126: the step was skipped: this is the uploaded photo itself, with no edit.
     skipped: bool = False
+    regional_edited: bool = False
 
 
 class HairstyleOption(BaseModel):
@@ -697,6 +724,7 @@ class SideLook(BaseModel):
     created_at: str
     # V7.45: likeness to that side photo; null until scored, or when no face was found or scoring is off.
     face_score: float | None = None
+    lvface_face_score: float | None = None
 
 
 class Batch(BaseModel):
@@ -711,6 +739,13 @@ class Batch(BaseModel):
     counts: dict[TaskStatus, int]
     # V7.12: the user paused it; its queued tasks are held until it continues.
     paused: bool
+
+
+class FaceFixInput(BaseModel):
+    role: Role
+    clean_asset_id: str
+    marked_asset_id: str
+    reference_asset_id: str
 
 
 class Task(BaseModel):
@@ -728,9 +763,10 @@ class Task(BaseModel):
     error_message: str | None
     auto_retry_count: int
     retry_of_task_id: str | None
-    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit'] | None
+    regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit', 'makeup'] | None
     source_version_id: str | None
     model: str | None
+    face_fix_inputs: list[FaceFixInput] = Field(default_factory=list)
     created_at: str
     started_at: str | None
     finished_at: str | None
@@ -793,16 +829,28 @@ class ChangeShotCreate(InputModel):
         return value
 
 
-class FaceFixCreate(InputModel):
+class PictureEditCreate(InputModel):
     client_request_id: str = Field(min_length=1)
     # The image model for the edits; the default model when omitted.
+    model: str | None = None
+
+
+class FaceFixCreate(PictureEditCreate):
+    face_target: FaceFixTarget = 'both'
+
+
+class FinishedMakeupCreate(InputModel):
+    client_request_id: str = Field(min_length=1)
+    person: Literal['a', 'b']
+    level: MakeupLevel
+    retouch_settings: RetouchSettings
     model: str | None = None
 
 
 class GradeCreate(InputModel):
     """V7.146: a film-look colour grade of the current picture, done locally; the style's grade when omitted."""
     client_request_id: str = Field(min_length=1)
-    grade: Literal['ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'city_portra', 'xijia_velvet', 'xijia_portra'] | None = None
+    grade: GradeId | None = None
 
 
 class GradeOption(BaseModel):

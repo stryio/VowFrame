@@ -122,4 +122,5 @@ def test_hair_made_on_a_skipped_makeup_is_a_hair_edit_of_the_uploaded_photo(app_
                           lambda item: item['status'] == 'ready')
         [(images, prompt, _aspect)] = app.state.stylist.calls
         assert 'Hairstyle: A low bun' in prompt and look['makeup_skipped'] is True and look['hair_skipped'] is False
+        assert 'background to a uniform light grey studio backdrop' in prompt
         assert uploaded_ids(app, [look['makeup_asset_id']]) == [project['person_a']['asset_id']]

@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from conftest import create_director_photo_batch, create_project, preview_batch, wait_batch
-from app.prompts import (OUTFIT_BY_ID, OUTFIT_RULE, OUTFITS, RETIRED_OUTFIT_IDS, RETIRED_STYLE_IDS, STYLE_BY_ID, STYLE_OUTFITS, compose_moment_prompt,
+from app.prompts import (OUTFIT_BY_ID, OUTFIT_RULE, OUTFITS, RETIRED_OUTFIT_IDS, RETIRED_STYLE_IDS, SHORT_BRIDAL_OUTFIT_IDS,
+                         STYLE_BY_ID, STYLE_OUTFITS, compose_moment_prompt,
                          director_scene_text, outfit_text)
 from test_styling import batch_tasks, detail, make_looks
 
@@ -13,6 +14,9 @@ DOC = (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
 def test_every_active_style_has_outfits_and_the_doc_has_their_text():
     # Styles retired after they got outfits (V7.23) keep them, so their existing samples refresh in the same outfit.
     assert set(STYLE_OUTFITS) >= set(STYLE_BY_ID) - RETIRED_STYLE_IDS
+    for style_id, outfits in STYLE_OUTFITS.items():
+        assert set(SHORT_BRIDAL_OUTFIT_IDS) <= set(outfits)
+        assert outfits[0] not in SHORT_BRIDAL_OUTFIT_IDS
     offered = {outfit for outfits in STYLE_OUTFITS.values() for outfit in outfits}
     # V7.51: the retired hat outfits are offered by no style but kept for the pictures shot in them.
     assert offered | RETIRED_OUTFIT_IDS == set(OUTFIT_BY_ID) and not offered & RETIRED_OUTFIT_IDS
@@ -20,6 +24,24 @@ def test_every_active_style_has_outfits_and_the_doc_has_their_text():
     assert OUTFIT_RULE in DOC
     for outfit in OUTFITS:
         assert outfit.bride in DOC and outfit.groom in DOC and outfit.headwear in DOC
+
+
+def test_short_hair_friendly_outfits_are_selectable_in_every_style(client_app):
+    client, _app = client_app
+    project = create_project(client)
+    options = client.get('/api/look-options').json()
+    for style_id, outfits in STYLE_OUTFITS.items():
+        assert set(SHORT_BRIDAL_OUTFIT_IDS) <= set(options['style_outfits'][style_id])
+        assert options['style_outfits'][style_id][0] == outfits[0]
+    for outfit_id in SHORT_BRIDAL_OUTFIT_IDS:
+        outfit = OUTFIT_BY_ID[outfit_id]
+        assert outfit.bride in DOC and outfit.groom in DOC and outfit.headwear in DOC
+    for style_id in ('chinese_traditional', 'night_ceremony'):
+        for outfit_id in SHORT_BRIDAL_OUTFIT_IDS:
+            response = client.put(f"/api/projects/{project['id']}/style-outfits/{style_id}",
+                                  json={'outfit_id': outfit_id})
+            assert response.status_code == 200
+            assert response.json()['style_outfits'][style_id] == outfit_id
 
 
 def test_a_shot_and_the_director_read_the_outfit_not_the_old_costume():

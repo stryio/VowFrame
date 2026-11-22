@@ -35,7 +35,7 @@ from app.db import Database  # noqa: E402
 from app.generator import GeneratorError, OutcomeKind  # noqa: E402
 from app.models import PROVIDERS, provider_for, require_model  # noqa: E402
 from app.prompts import (HAIRSTYLES, RETIRED_STYLE_IDS, STYLE_OUTFITS, STYLES, STYLING_ASPECT_RATIO, UPDO_STYLES,  # noqa: E402
-                         compose_look_prompt, compose_moment_prompt, compose_preview_prompt)
+                         SHORT_BRIDAL_OUTFIT_IDS, compose_look_prompt, compose_moment_prompt, compose_preview_prompt)
 
 BACKEND = Path(__file__).resolve().parents[1]
 MODELS = BACKEND / 'scripts' / 'example_models'
@@ -67,6 +67,8 @@ STYLE_HAIR = {'korean_minimal': 'low_bun', 'french_vintage': 'low_bun', 'forest_
 DEFAULT_STYLE_HAIR = 'soft_waves'
 # The bride's hairstyle examples wear one neutral makeup: the first style's.
 HAIR_MAKEUP_STYLE = 'korean_minimal'
+SHORT_BRIDAL_OUTFITS = set(SHORT_BRIDAL_OUTFIT_IDS)
+SHORT_BRIDAL_EXAMPLE_HAIR = 'short_tucked'
 
 
 def text_to_image(config, prompt: str) -> bytes:
@@ -148,7 +150,7 @@ def make_hair(config, generator):
     for hairstyle in HAIRSTYLES:
         raw = RAW / 'hair' / f'{hairstyle.role}_{hairstyle.id}.jpg'
         public = PUBLIC / 'hair' / f'{hairstyle.role}_{hairstyle.id}.webp'
-        if public.exists() and raw.exists():
+        if public.exists():
             continue
         style_id = HAIR_MAKEUP_STYLE if hairstyle.role == 'bride' else None
         prompt = compose_look_prompt(hairstyle.role, hairstyle.id, 'natural', style_id=style_id)
@@ -175,18 +177,21 @@ def hair_references(hair: str) -> list[Path]:
 OUTFIT_SHOT = '50mm 镜头，平视机位，全身。两人并肩站在画面中央，脚下和裙摆完整入画，放松地牵着手，开心地看向镜头。'
 
 
-def make_outfits(config, generator, *, style_ids: set[str] | None = None, force: bool = False,
-                 output_dir: Path = PUBLIC):
+def make_outfits(config, generator, *, style_ids: set[str] | None = None, outfit_ids: set[str] | None = None,
+                 force: bool = False, output_dir: Path = PUBLIC):
     jobs = {}
     for style_id, outfits in STYLE_OUTFITS.items():
         if len(outfits) < 2 or (style_ids is not None and style_id not in style_ids):
             continue
         for outfit in outfits:
+            if outfit_ids is not None and outfit not in outfit_ids:
+                continue
             public = output_dir / 'outfits' / f'{outfit}.webp'
             if public.exists() and not force:
                 continue
             prompt = compose_moment_prompt(style_id, OUTFIT_SHOT, '3:4', scene=1, styled=True, outfit=outfit)
-            references = hair_references(STYLE_HAIR.get(style_id, DEFAULT_STYLE_HAIR))
+            hair = SHORT_BRIDAL_EXAMPLE_HAIR if outfit in SHORT_BRIDAL_OUTFITS else STYLE_HAIR.get(style_id, DEFAULT_STYLE_HAIR)
+            references = hair_references(hair)
 
             def job(references=references, prompt=prompt, public=public, outfit=outfit):
                 content = generator.generate_image(references, prompt, config.model, '3:4')
@@ -247,12 +252,16 @@ def main():
     parser.add_argument('--force', action='store_true', help='Regenerate existing style and outfit examples.')
     parser.add_argument('--pptoken', action='store_true', help='Use PPTOKEN and its gpt-image-2.5 model.')
     parser.add_argument('--style', action='append', choices=tuple(STYLE_OUTFITS), help='Limit styles/outfits to this style; repeat to select several.')
+    parser.add_argument('--outfit', action='append', help='Limit outfit examples to these outfit ids; repeat to select several.')
     parser.add_argument('--output-dir', type=Path, default=PUBLIC, help='Destination for style/outfit thumbnails; hair references still use shipped examples.')
     args = parser.parse_args()
     if args.style and args.step in ('models', 'hair'):
         parser.error('--style applies to styles, outfits or all.')
     step = args.step
     style_ids = set(args.style) if args.style else None
+    outfit_ids = set(args.outfit) if args.outfit else None
+    if outfit_ids and step not in ('outfits', 'all'):
+        parser.error('--outfit applies to outfits or all.')
     config, provider = example_config(load_config(), pptoken=args.pptoken)
     generator = Api88Generator(config, provider=provider)
     print(f'provider={provider} model={config.model} resolution={config.resolution} step={step}', flush=True)
@@ -264,7 +273,8 @@ def main():
     if step in ('styles', 'all') and not failed:
         failed += make_styles(config, generator, style_ids=style_ids, force=args.force, output_dir=args.output_dir)
     if step in ('outfits', 'all') and not failed:
-        failed += make_outfits(config, generator, style_ids=style_ids, force=args.force, output_dir=args.output_dir)
+        failed += make_outfits(config, generator, style_ids=style_ids, outfit_ids=outfit_ids, force=args.force,
+                               output_dir=args.output_dir)
     print('failed:', failed or 'none')
     sys.exit(1 if failed else 0)
 

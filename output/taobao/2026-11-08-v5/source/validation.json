@@ -1,0 +1,21 @@
+{
+  "images": 13,
+  "main_count": 5,
+  "detail_count": 8,
+  "internal_technical_copy_matches": 0,
+  "style_page_count": 2,
+  "styles_per_page": [
+    4,
+    4
+  ],
+  "text_overlaps": 0,
+  "service_content": [
+    "服务介绍",
+    "八种风格",
+    "场景服饰一句说明",
+    "纪念用途",
+    "买家下单方式",
+    "电子交付",
+    "常见问题"
+  ]
+}

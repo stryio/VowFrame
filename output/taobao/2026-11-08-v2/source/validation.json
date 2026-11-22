@@ -1,0 +1,16 @@
+{
+  "images": 13,
+  "main_count": 5,
+  "detail_count": 8,
+  "photo_coverage_main": [
+    0.875,
+    0.875,
+    0.8662,
+    0.875,
+    0.8613
+  ],
+  "photo_coverage_detail": 0.9091,
+  "internal_process_copy_matches": 0,
+  "text_overlaps": 0,
+  "max_jpeg_bytes": 305680
+}

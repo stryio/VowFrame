@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, assetUrl, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type ProofOptions, type Slot, type SlotAction } from "../api";
+import { api, assetUrl, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type GradeId, type ProofOptions, type RetouchSettings, type Role, type Slot, type SlotAction } from "../api";
 import { AttemptNotice } from "../components/AttemptNotice";
 import { CompareView } from "../components/CompareView";
 import { ZoomableImage } from "../components/ZoomableImage";
-import { FaceScore, faceScoreText } from "../components/FaceScore";
+import { FaceScore, faceScoreText, useFaceScoreDisplay } from "../components/FaceScore";
 import { EmptyState, useToast } from "../components/feedback";
-import { ProofExportDialog } from "../components/ProofExportDialog";
+import { ProofExportDialog, ZipExportDialog } from "../components/ProofExportDialog";
 import { useCurrentProject } from "../components/Layout";
 import {
   download,
@@ -19,6 +19,7 @@ import {
 } from "../components/slotActions";
 
 const MAX_COMPARE = 4;
+const GRADE_LABEL = "调色（喜嫁丝绒）";
 
 const ALL = "all";
 /** 2026-11-16: the finished samples, shown in the album too so every proof number can be picked here. */
@@ -38,6 +39,7 @@ export function AlbumPage() {
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
+  const [zipPicks, setZipPicks] = useState<Slot[] | "all" | null>(null);
   const [proofing, setProofing] = useState(false);
   // 2026-11-17: the export options dialog is open for these picked slots.
   const [proofPicks, setProofPicks] = useState<Slot[] | null>(null);
@@ -118,10 +120,13 @@ export function AlbumPage() {
     }
   };
 
-  const exportZip = async (slots?: Slot[]) => {
+  const exportZip = async (grade?: GradeId) => {
+    if (!zipPicks) return;
+    const slotIds = zipPicks === "all" ? undefined : zipPicks.map((slot) => slot.id);
+    setZipPicks(null);
     setExporting(true);
     try {
-      await api.exportZip(project.id, slots?.map((s) => s.id));
+      await api.exportZip(project.id, slotIds, grade);
     } catch (err) {
       toast.error(err);
     } finally {
@@ -129,28 +134,17 @@ export function AlbumPage() {
     }
   };
 
-  /** 2026-11-17 (user: 我导出肯定希望可以选择啊？有明显瑕疵的也导出给客户看？): picking starts from what the
-   * customer can already see, so new good photos are added and flawed ones unticked before exporting. */
   const pickProofs = () => {
-    selectTab(ALL);
     setSelecting(true);
-    setSelected(new Set([...samples, ...photos].filter((p) => p.proof_shown && p.current_version).map((p) => p.id)));
-    toast.info("勾选要给客人看的照片（已在选片文件夹里的已勾上），再点下方的「导出选片」");
+    toast.info("勾选本次要导出的照片，再点下方的「导出选片」");
   };
 
-  /** Writes the picked pictures, numbered, into the proof folder the Netdisk client uploads (2026-11-16); the folder
-   * then holds exactly them, so anything unticked leaves it. */
-  const exportProofs = async () => {
-    if (active !== ALL) {
-      toast.info("请切到「全部」再导出：选片文件夹只会保留勾选的照片，其他风格里没勾的会被移出");
-      return;
-    }
-    const picked = chosen.filter((p) => p.current_version);
-    if (picked.length === 0) {
+  const exportProofs = () => {
+    if (chosenViewable.length === 0) {
       toast.info("请先勾选要给客人看的照片");
       return;
     }
-    setProofPicks(picked);
+    setProofPicks(chosenViewable);
   };
 
   const runProofExport = async (picked: Slot[], options: ProofOptions) => {
@@ -159,8 +153,8 @@ export function AlbumPage() {
     try {
       const result = await api.exportProofs(project.id, picked.map((p) => p.id), options);
       await refresh();
-      const parts = [`共 ${result.count} 张，本次写入 ${result.written} 张`];
-      if (result.removed.length > 0) parts.push(`移出没勾选的 ${result.removed.join("、")}`);
+      const parts = [`本次选中 ${result.count} 张，新增或更新 ${result.written} 张`];
+      if (result.removed.length > 0) parts.push(`已替换同编号的旧格式文件 ${result.removed.join("、")}`);
       toast.info(`选片已导出到 ${result.folder}（${parts.join("，")}）`);
       exitSelecting();
     } catch (err) {
@@ -222,6 +216,23 @@ export function AlbumPage() {
     if (slots.length > 0 && (await actions.faceFix(slots))) exitSelecting();
   };
 
+  const makeupFor = (slots: Slot[], role: Role) => {
+    const person: "a" | "b" = (project!.person_a.role === role) ? "a" : "b";
+    const level = role === "bride" ? project!.makeup_level : project!.groom_makeup_level;
+    const settings: RetouchSettings = role === "bride" ? project!.bride_retouch_settings : project!.groom_retouch_settings;
+    actions.makeup(slots, person, role, level, settings);
+  };
+
+  const makeupSelection = (role: Role) => {
+    const idle = idleSelection();
+    const photosOnlyIdle = photosOnly(idle, "化妆");
+    const slots = withoutDetailShots(photosOnlyIdle);
+    if (slots.length) {
+      makeupFor(slots, role);
+      exitSelecting();
+    }
+  };
+
   const faceSwapSelection = async () => {
     if (chosenIdle.length < chosen.length) {
       toast.info(`已跳过 ${chosen.length - chosenIdle.length} 张正在处理或尚未完成的作品`);
@@ -242,7 +253,7 @@ export function AlbumPage() {
   const menuFor = (slot: Slot): MenuItem[] => {
     const idle = isIdle(slot) && Boolean(slot.current_version);
     return [
-      { label: "重新生成", onSelect: () => actions.run([slot], "same"), disabled: !idle },
+      { label: "重新生成", onSelect: () => actions.run([slot], "same", { editPrompt: true }), disabled: !idle || actions.busy },
       {
         label: "不像本人？加强长相重试",
         onSelect: () => actions.run([slot], "identity_boost"),
@@ -262,11 +273,24 @@ export function AlbumPage() {
         title: slot.kind === "photo" ? undefined : "样片不能换景别",
       },
       {
+        label: "给新娘化妆…",
+        divider: true,
+        onSelect: () => makeupFor([slot], "bride"),
+        disabled: !idle || !hasFaces(slot) || slot.kind !== "photo",
+        title: "调整这张成片中新娘的妆容，可改妆容档位和精细参数",
+      },
+      {
+        label: "给新郎修整皮肤…",
+        onSelect: () => makeupFor([slot], "groom"),
+        disabled: !idle || !hasFaces(slot) || slot.kind !== "photo",
+        title: "调整这张成片中新郎的皮肤精修档位和参数",
+      },
+      {
         label: "AI 修脸",
         divider: true,
         onSelect: () => actions.faceFix([slot]),
         disabled: !idle || !hasFaces(slot),
-        title: !hasFaces(slot) ? "局部特写没有人脸，无需修脸" : "用两人的造型照把脸修得更像本人，发型、妆容和美白与造型照一致；每张修一次，按模型计费",
+        title: !hasFaces(slot) ? "局部特写没有人脸，无需修脸" : "根据造型照局部修脸，每张脸按一次 1K 修图计费",
       },
       {
         label: "修手…",
@@ -283,11 +307,10 @@ export function AlbumPage() {
         title: "整张重绘得更干净清晰，按 4K 输出；洗一次，按模型计费。建议在修脸、修手之后最后再洗",
       },
       {
-        label: "调色（按风格推荐）",
+        label: GRADE_LABEL,
         onSelect: () => actions.grade([slot]),
         disabled: !idle,
-        // V7.171 (user: 调色选项只显示对应推荐的风格的调色，不要全部显示出来): only the style's own grade.
-        title: "按这张照片所属风格推荐的胶片调色，只改颜色和影调，不动人脸；本地处理、不产生费用，原图保留",
+        title: "只改颜色和影调；本地处理、不产生费用，原图保留",
       },
       {
         label: "换脸修正",
@@ -330,13 +353,13 @@ export function AlbumPage() {
             <button className="btn" onClick={() => (selecting ? exitSelecting() : setSelecting(true))}>
               {selecting ? "退出多选" : "多选"}
             </button>
-            <button className="btn" onClick={() => exportZip()} disabled={exporting || done === 0}>
+            <button className="btn" onClick={() => setZipPicks("all")} disabled={exporting || done === 0}>
               {exporting ? "正在打包…" : "下载全部"}
             </button>
             <button
               className="btn"
               onClick={pickProofs}
-              disabled={proofing || selecting || done + samples.length === 0}
+              disabled={proofing || selecting || viewable.length === 0}
               title="勾选要给客人看的照片，再选尺寸、编号和水印，放进设置里的选片文件夹，由百度网盘自动上传给客人选"
             >
               导出选片…
@@ -461,7 +484,9 @@ export function AlbumPage() {
             label="修图"
             disabled={chosenIdle.length === 0 || actions.busy}
             items={[
-              { label: "AI 修脸", title: "每张修一次，按模型计费", onSelect: faceFixSelection },
+              { label: "给新娘化妆…", title: "可以调整档位和精细参数", onSelect: () => makeupSelection("bride") },
+              { label: "给新郎修整皮肤…", title: "可以调整档位和精细参数", onSelect: () => makeupSelection("groom") },
+              { label: "AI 修脸", title: "每张脸按一次 1K 局部修图计费", onSelect: faceFixSelection },
               {
                 label: "洗图（4K）",
                 title: "整张重绘得更干净清晰，按 4K 输出；每张洗一次，按模型计费。建议在修脸、修手之后最后再洗",
@@ -470,8 +495,8 @@ export function AlbumPage() {
                 },
               },
               {
-                label: "调色（按风格推荐）",
-                title: "胶片色调调色，只改颜色和影调，不动人脸；本地处理、不产生费用，原图保留",
+                label: GRADE_LABEL,
+                title: "只改颜色和影调；本地处理、不产生费用，原图保留",
                 onSelect: async () => {
                   if (await actions.grade(idleSelection())) exitSelecting();
                 },
@@ -496,14 +521,14 @@ export function AlbumPage() {
             className="btn btn-sm"
             onClick={exportProofs}
             disabled={proofing || chosenViewable.length === 0}
-            title="选片文件夹只保留勾选的这些照片：新勾的加进去，没勾的移出，编号不变"
+            title="新增或更新本次勾选的照片，保留已导出的其他照片"
           >
             {proofing ? "正在导出…" : `导出选片${chosenViewable.length > 0 ? `（${chosenViewable.length}）` : ""}`}
           </button>
           <button
             className="btn btn-sm"
-            onClick={() => exportZip(chosen.filter((p) => p.current_version))}
-            disabled={exporting || !chosen.some((p) => p.current_version)}
+            onClick={() => setZipPicks(chosenViewable)}
+            disabled={exporting || chosenViewable.length === 0}
           >
             下载所选
           </button>
@@ -532,6 +557,10 @@ export function AlbumPage() {
       {versionsFor && (
         <VersionsDialog slot={versionsFor} onClose={() => setVersionsFor(null)} onChanged={refresh} />
       )}
+      {zipPicks && (
+        <ZipExportDialog count={zipPicks === "all" ? done : zipPicks.length}
+          onCancel={() => setZipPicks(null)} onConfirm={exportZip} />
+      )}
       {proofPicks && (
         <ProofExportDialog
           count={proofPicks.length}
@@ -551,6 +580,7 @@ export function AlbumPage() {
             key: slot.id,
             assetId: slot.current_version!.asset_id,
             scores: slot.current_version!.face_scores,
+            lvfaceScores: slot.current_version!.lvface_scores,
             title: `${String(visible.indexOf(slot) + 1).padStart(2, "0")} ${slot.pose_name ?? slot.style_name}`,
             subtitle: [slot.shot_size ? SHOT_LABEL[slot.shot_size] : null, active === ALL || active === SAMPLES ? slot.style_name : null]
               .filter(Boolean)
@@ -679,7 +709,7 @@ function PhotoCard({
               .join(" · ")}
           </span>
           {version?.model && <span className="muted">模型：{version.model}</span>}
-          <FaceScore scores={version?.face_scores} />
+          <FaceScore scores={version?.face_scores} lvfaceScores={version?.lvface_scores} />
           {version?.size_warning && <span className="error-text">尺寸不符：{version.size_warning}</span>}
         </div>
         {!selecting && <SlotMenu items={menu} />}
@@ -701,6 +731,7 @@ function PhotoViewer({
   onClose: () => void;
   menuFor: (slot: Slot) => MenuItem[];
 }) {
+  const { model: faceScoreModel } = useFaceScoreDisplay();
   const index = photos.findIndex((p) => p.id === currentId);
   const slot = photos[index];
   const prev = index > 0 ? photos[index - 1] : null;
@@ -748,7 +779,8 @@ function PhotoViewer({
         <ZoomableImage key={version.id} src={assetUrl(version.asset_id)} alt={slot.pose_name ?? ""} />
         <div className="lightbox-bar">
           <span className="lightbox-caption">
-            {[slot.style_name, slot.pose_name, `V${version.version_number}`, version.model, faceScoreText(version.face_scores)]
+            {[slot.style_name, slot.pose_name, `V${version.version_number}`, version.model,
+              faceScoreText(version.face_scores, version.lvface_scores, faceScoreModel)]
               .filter(Boolean)
               .join(" · ")}
           </span>

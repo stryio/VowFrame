@@ -14,6 +14,7 @@ import {
   type StageKind,
 } from "../api";
 import { EmptyState, useToast } from "../components/feedback";
+import { useFaceScoreDisplay } from "../components/FaceScore";
 
 // V7.29: each person on their own.
 const FACE_FIX_METHODS: [FaceFixMethod, string][] = [
@@ -40,13 +41,14 @@ const STAGES: { kind: StageKind; label: string; hint: string }[] = [
   { kind: "look", label: "造型模型", hint: "发型造型，以及拍摄时按需生成的侧面造型都用它。" },
   { kind: "style_art", label: "服饰场景素材模型", hint: "缺少服饰图或场景图时，用这个模型生成素材。" },
   { kind: "style_art_combine", label: "服饰场景合成模型", hint: "用于把服饰图放进场景图。选好后，可在拍摄方案里重新生成服饰场景参考图。" },
-  { kind: "face", label: "AI 修脸模型", hint: "生成后的自动 AI 修脸和照片菜单里的「AI 修脸」都用它；只修脸，按配置的尺寸输出。" },
+  { kind: "face", label: "AI 修脸模型", hint: "生成后的自动 AI 修脸和照片菜单里的「AI 修脸」都用它。" },
   { kind: "face_fix", label: "修手模型", hint: "照片菜单里单独的「修手」用它。" },
   { kind: "wash", label: "洗图模型", hint: "照片菜单里的「洗图（4K）」用它，按 4K 输出；火山方舟 Seedream 最高 2K，不能用来洗图。" },
   { kind: "regional", label: "局部编辑默认模型", hint: "打开局部编辑时预选它，弹窗里仍可临时换；只列出能做局部编辑的模型。" },
 ];
 const PROVIDER_IDS: ImageProviderId[] = ["88api", "pptoken", "ark"];
 const GPT_QUALITIES: GptQuality[] = ["medium", "high", "xhigh", "max"];
+const IMAGE_RESOLUTIONS = ["2K", "4K"] as const;
 
 const stagesOf = (settings: Settings) =>
   Object.fromEntries(
@@ -58,6 +60,7 @@ const stagesOf = (settings: Settings) =>
 
 export function SettingsPage() {
   const toast = useToast();
+  const { model: faceScoreModel, setModel: setFaceScoreModel } = useFaceScoreDisplay();
   const [health, setHealth] = useState<Health | null>(null);
   const [models, setModels] = useState<Model[] | null>(null);
   const [defaultModel, setDefaultModel] = useState("");
@@ -67,6 +70,7 @@ export function SettingsPage() {
   const [styleArtMode, setStyleArtMode] = useState<"on" | "off">("on");
   const [portraitRatio, setPortraitRatio] = useState<PortraitRatio>("3:4");
   const [gptQuality, setGptQuality] = useState<GptQuality>("xhigh");
+  const [imageResolutions, setImageResolutions] = useState<Record<"preview" | "photo", "2K" | "4K">>({ preview: "2K", photo: "2K" });
   const [promptLanguages, setPromptLanguages] = useState<Pick<Settings, PromptLanguageKey>>({
     photo_prompt_language: "zh", style_art_prompt_language: "zh", styling_prompt_language: "en",
   });
@@ -112,6 +116,8 @@ export function SettingsPage() {
         setSavedProofWatermark(settings.proof_watermark);
         setPortraitRatio(settings.portrait_ratio);
         setGptQuality(settings.gpt_quality);
+        setImageResolutions({ preview: settings.preview_resolution, photo: settings.photo_resolution });
+        setFaceScoreModel(settings.face_score_model);
         setPromptLanguages(settings);
         setAutoFaceFix({ bride: settings.auto_face_fix_bride, groom: settings.auto_face_fix_groom });
         setDirectorModel(settings.director_model ?? "");
@@ -276,6 +282,38 @@ export function SettingsPage() {
     }
   };
 
+  const changeImageResolution = async (kind: "preview" | "photo", resolution: "2K" | "4K") => {
+    const previous = imageResolutions[kind];
+    setImageResolutions((current) => ({ ...current, [kind]: resolution }));
+    setSaving(true);
+    try {
+      const saved = await api.updateSettings({ [`${kind}_resolution`]: resolution });
+      setImageResolutions({ preview: saved.preview_resolution, photo: saved.photo_resolution });
+      toast.info(`${kind === "preview" ? "样片" : "成片"}分辨率已设为 ${resolution}，只影响之后新建的任务`);
+    } catch (err) {
+      setImageResolutions((current) => ({ ...current, [kind]: previous }));
+      toast.error(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeFaceScoreModel = async (model: "arcface" | "lvface") => {
+    const previous = faceScoreModel;
+    setFaceScoreModel(model);
+    setSaving(true);
+    try {
+      const saved = await api.updateSettings({ face_score_model: model });
+      setFaceScoreModel(saved.face_score_model);
+      toast.info(`相似度分数现在显示 ${saved.face_score_model === "arcface" ? "ArcFace" : "LVFace"}`);
+    } catch (err) {
+      setFaceScoreModel(previous);
+      toast.error(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const changePromptLanguage = async (key: PromptLanguageKey, language: Settings[PromptLanguageKey]) => {
     setSaving(true);
     try {
@@ -413,7 +451,7 @@ export function SettingsPage() {
               </div>
             ))}
             <span className="field-hint">
-              每张有人脸的样片和相册照片生成后，按两人各自的选项自动做一次。选了 AI 修脸的人先一起修，只修脸、把脸修得像造型照（每张用「AI 修脸和洗图模型」按配置的尺寸计费一次，两人都选也只修一次），然后 FaceFusion 换选了换脸的人（本地处理、不花钱）；AI 修脸会把整张图重画一遍，所以总是放在换脸之前。默认新娘 AI（保住她的妆容和美白）、新郎 FaceFusion（不会动他的发型）。FaceFusion 换脸会把妆洗淡一些；没有配置 FaceFusion 时，选了换脸的人不修。照片菜单里的「AI 修脸」「换脸修正」仍是修两个人。
+              每张照片由 AI 导演匹配一次人脸。选择 AI 修脸的新人各做一次 1K 局部修图，按「AI 修脸」的模型计费。之后由 FaceFusion 处理选择换脸的新人，这一步在本地运行。默认新娘用 AI 修脸，新郎用 FaceFusion。
             </span>
           </div>
           <span className="field-label">FaceFusion 换脸</span>
@@ -508,6 +546,35 @@ export function SettingsPage() {
             <span className="field-hint">
               所有 GPT 模型的生成都用这一档，两个服务相同；Gemini 和 Seedream 没有档位，不受影响，局部标记编辑固定用 medium。新建的任务会记下当时的档位，已在排队的任务不受之后的修改影响。88API 文档只给 az 系列列了 xhigh 以上的档位，选 max 时发往 88API 的 GPT 请求可能被拒绝。
             </span>
+          </label>
+          {(["preview", "photo"] as const).map((kind) => (
+            <label key={`${kind}-resolution`} className="field" style={{ maxWidth: 420 }}>
+              <span className="field-label">{kind === "preview" ? "样片分辨率" : "成片分辨率"}</span>
+              <select
+                className="input"
+                value={imageResolutions[kind]}
+                disabled={saving}
+                onChange={(event) => changeImageResolution(kind, event.target.value as "2K" | "4K")}
+              >
+                {IMAGE_RESOLUTIONS.map((resolution) => <option key={resolution} value={resolution}>{resolution}</option>)}
+              </select>
+              <span className="field-hint">
+                只影响之后新建的{kind === "preview" ? "样片" : "成片"}任务；已排队任务不变。火山方舟 Seedream 最高支持 2K，选择 4K 时请为此阶段使用其他生图服务。
+              </span>
+            </label>
+          ))}
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span className="field-label">相似度分数模型</span>
+            <select
+              className="input"
+              value={faceScoreModel}
+              disabled={saving}
+              onChange={(event) => changeFaceScoreModel(event.target.value as "arcface" | "lvface")}
+            >
+              <option value="arcface">ArcFace</option>
+              <option value="lvface">LVFace</option>
+            </select>
+            <span className="field-hint">所有页面只显示所选模型的分数；两套分数仍都会保存，切换不需要重新计算，也不改变自动选造型逻辑。</span>
           </label>
           {PROMPT_LANGUAGE_FIELDS.map(({ key, label, hint }) => (
             <label key={key} className="field" style={{ maxWidth: 420 }}>
@@ -734,7 +801,7 @@ export function SettingsPage() {
         <div className="card" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 14 }}>
           <h3>选片文件夹</h3>
           <span className="field-hint">
-            相册里点「导出选片」，勾选要给客人看的照片（有瑕疵的不勾），再选尺寸（缩小到长边 1600 像素或原图）、是否在左下角印编号、是否加水印，放进这个文件夹下以项目名命名的子文件夹（文件名 01.jpg、02.jpg…）。填百度网盘客户端自动上传的文件夹，客人在网盘里看图后发编号给你，再到相册「多选 → 按编号选」。
+            相册里点「导出选片」，勾选要给客人看的照片（有瑕疵的不勾），再选尺寸（缩小到长边 1600 像素或原图）、是否在左下角印编号、是否加水印。照片按「项目名 / 风格名 / 编号」存放，编号在整个项目里唯一。填百度网盘客户端自动上传的文件夹，客人在网盘里看图后发编号给你，再到相册「多选 → 按编号选」。
           </span>
           <form
             style={{ display: "flex", gap: 8 }}
@@ -756,7 +823,7 @@ export function SettingsPage() {
             </button>
           </form>
           <span className="field-hint">
-            可以直接粘贴 Windows 路径。文件夹要先在电脑上建好；同一张照片的编号永远不变；重新导出时，已在文件夹里的照片会自动勾上，文件夹只保留这次勾选的照片，只更新有变化的图片，没勾的和已删除的会被移出。
+            请先在电脑上建好文件夹，可以直接粘贴 Windows 路径。每次导出只添加或更新本次勾选的照片，其他文件会保留。要从选片文件夹撤下某张照片，请在文件夹里单独移除。
           </span>
           <form
             style={{ display: "flex", gap: 8 }}
@@ -778,7 +845,7 @@ export function SettingsPage() {
               保存
             </button>
           </form>
-          <span className="field-hint">导出时勾选「加水印」，这行文字会以半透明白字印在照片右下角，最多 30 个字。</span>
+          <span className="field-hint">导出时勾选「加水印」，这行文字会以半透明斜字印在背景空处。最多 30 个字。</span>
         </div>
       )}
 

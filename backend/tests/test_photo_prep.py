@@ -5,8 +5,9 @@ import io
 import pytest
 from PIL import Image
 
-from app.photo_prep import (FACE_TOO_SMALL, NO_FACE, OUTPUT_LONG_SIDE, PAIR_FACE_TOO_SMALL, PAIR_MORE_PEOPLE, PAIR_NOT_TWO,
-                            PAIR_OVERLAP, SEVERAL_PEOPLE, Face, FacePhotoPreparer, PhotoRejected, _head_and_shoulders)
+from app.photo_prep import (FACE_TOO_SMALL, FRONT_PHOTO_REQUIRED, NO_FACE, OUTPUT_LONG_SIDE, PAIR_FACE_TOO_SMALL,
+                            PAIR_FRONT_PHOTOS_REQUIRED, PAIR_MORE_PEOPLE, PAIR_NOT_TWO, PAIR_OVERLAP, SEVERAL_PEOPLE,
+                            Face, FacePhotoPreparer, PhotoRejected, _head_and_shoulders)
 from conftest import create_project
 
 
@@ -23,9 +24,23 @@ def preparer(*faces_in_photo_pixels, long_side=4000):
 
     def detect(image):
         seen.append(image.size)
-        return [Face(f.x * scale, f.y * scale, f.width * scale, f.height * scale) for f in faces_in_photo_pixels]
+        return [Face(face.x * scale, face.y * scale, face.width * scale, face.height * scale,
+                     tuple(value * scale for value in face.eyes_and_nose)) for face in faces_in_photo_pixels]
 
     return FacePhotoPreparer(detect), seen
+
+
+@pytest.mark.parametrize('landmarks, expected', [
+    ((1400, 960, 1600, 960, 1510, 1040), 'front'),
+    ((1420, 900, 1580, 1020, 1440, 1040), 'front'),
+    ((1400, 960, 1600, 960, 1550, 1040), 'adjust'),
+    ((1400, 960, 1600, 960, 1450, 1040), 'adjust'),
+    ((1400, 960, 1600, 960, 1600, 1040), 'unusable'),
+    ((1490, 960, 1510, 960, 1500, 1040), 'unusable'),
+])
+def test_front_pose_uses_eye_spacing_and_is_relative_to_the_eye_line(landmarks, expected):
+    prep, _ = preparer(Face(1300, 800, 400, 500, landmarks))
+    assert prep.front_pose(photo()) == expected
 
 
 def test_a_small_face_in_a_large_photo_is_cropped_to_head_and_shoulders():
@@ -74,7 +89,7 @@ def test_upload_stores_the_untouched_photo_and_uses_the_prepared_one(app_factory
     with app_factory() as (client, app):
         project = create_project(client, upload=False)
         prepared = photo(600, 800)
-        app.state.photo_preparer = type('Fixed', (), {'prepare': lambda self, content: prepared})()
+        app.state.photo_preparer = type('Fixed', (), {'prepare': lambda self, content, **kwargs: prepared})()
         response = client.post(f"/api/projects/{project['id']}/images", data={'person': 'a'},
                                files={'file': ('a.jpg', photo(), 'image/jpeg')})
         assert response.status_code == 200, response.text
@@ -98,6 +113,20 @@ def test_upload_of_an_unusable_photo_is_refused_and_stores_nothing(app_factory):
             assert conn.execute('SELECT COUNT(*) FROM image_assets').fetchone()[0] == 0
 
 
+def test_upload_keeps_side_slots_available_for_side_photos(app_factory):
+    with app_factory() as (client, app):
+        project = create_project(client, upload=False)
+        app.state.photo_preparer = FacePhotoPreparer(
+            lambda image: [Face(200, 120, 220, 240, (285, 190, 320, 192, 347, 240))])
+        url = f"/api/projects/{project['id']}/images"
+        files = {'file': ('a.jpg', photo(600, 800), 'image/jpeg')}
+        response = client.post(url, data={'person': 'a', 'angle': 'front'}, files=files)
+        assert response.status_code == 422
+        assert response.json()['detail'] == {'code': 'unusable_photo', 'message': FRONT_PHOTO_REQUIRED}
+        response = client.post(url, data={'person': 'a', 'angle': 'left_full'}, files=files)
+        assert response.status_code == 200, response.text
+
+
 def test_a_couple_photo_is_split_left_and_right_without_the_other_face():
     """V7.126: a 4000x3000 couple photo, faces 400 wide with their boxes 300 px apart. Each crop is head and shoulders
     (3 face widths) but stops at the edge of the other face."""
@@ -106,7 +135,9 @@ def test_a_couple_photo_is_split_left_and_right_without_the_other_face():
     output = io.BytesIO()
     image.save(output, 'PNG')
     # The right face is listed first: the order of detection does not decide who is left.
-    prep, _ = preparer(Face(2200, 800, 400, 500), Face(1500, 900, 400, 500), long_side=4000)
+    right_face = Face(2200, 800, 400, 500, (2300, 960, 2500, 960, 2400, 1040))
+    left_face = Face(1500, 900, 400, 500, (1600, 1060, 1800, 1060, 1750, 1140))
+    prep, _ = preparer(right_face, left_face, long_side=4000)
     left, right = (Image.open(io.BytesIO(item)) for item in prep.prepare_pair(output.getvalue()))
     # Left person: centre 1700, from 1100 to the right face's edge at 2200; 0.7 / 1.3 face heights above / below.
     assert left.size == (1100, 1500) and left.getpixel((10, 10))[1] > 240  # white, not red
@@ -119,6 +150,8 @@ def test_a_couple_photo_is_split_left_and_right_without_the_other_face():
     ((Face(1000, 800, 400, 500), Face(2000, 800, 400, 500), Face(2800, 800, 300, 300)), PAIR_MORE_PEOPLE),
     ((Face(1000, 800, 400, 500), Face(2000, 800, 100, 130)), PAIR_FACE_TOO_SMALL),
     ((Face(1000, 800, 400, 500), Face(1200, 1000, 400, 500)), PAIR_OVERLAP),
+    ((Face(1000, 800, 400, 500, (1100, 960, 1300, 960, 1200, 1040)),
+      Face(2000, 900, 400, 500, (2180, 1060, 2220, 1060, 2245, 1140))), PAIR_FRONT_PHOTOS_REQUIRED),
 ])
 def test_couple_photos_that_cannot_be_split_are_rejected_with_a_reason(faces, message):
     prep, _ = preparer(*faces)

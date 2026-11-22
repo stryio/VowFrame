@@ -42,11 +42,15 @@ def test_project_create_list_patch_role_delete(client_app):
     assert UUID(project['id']).version == 4
     assert len(project['id']) == 32
     assert datetime.fromisoformat(project['created_at']).utcoffset().total_seconds() == 0
-    assert project['name'] == '我的婚纱照'
+    assert project['name'] == '婚纱照 001'
     assert project['stage'] == 'upload'
     assert project['person_a'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'role': 'bride'}
     assert project['person_b'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'role': 'groom'}
     second = client.post('/api/projects', json={'name': '第二个项目'}).json()
+    assert second['name'] == '第二个项目'
+    conflict = client.patch(f"/api/projects/{project['id']}", json={'name': second['name']})
+    assert conflict.status_code == 409
+    assert conflict.json()['detail']['code'] == 'project_name_taken'
     changed = client.patch(f"/api/projects/{project['id']}", json={'name': '我们的婚纱照', 'person_a_role': 'groom'}).json()
     assert changed['person_a']['role'] == 'groom'
     assert changed['person_b']['role'] == 'bride'
@@ -61,6 +65,20 @@ def test_project_create_list_patch_role_delete(client_app):
     with app.state.db.connect() as conn:
         assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert conn.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+
+
+def test_concurrent_project_creation_skips_an_existing_name(client_app):
+    client, _ = client_app
+    assert client.post('/api/projects', json={'name': '婚纱照 002'}).status_code == 201
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        without_body = pool.submit(client.post, '/api/projects')
+        without_name = pool.submit(client.post, '/api/projects', json={})
+        responses = [without_body.result(), without_name.result()]
+    assert [response.status_code for response in responses] == [201, 201]
+    assert {response.json()['name'] for response in responses} == {'婚纱照 001', '婚纱照 003'}
+    conflict = client.post('/api/projects', json={'name': '婚纱照 002'})
+    assert conflict.status_code == 409
+    assert conflict.json()['detail']['code'] == 'project_name_taken'
 
 
 def test_project_delete_commits_rows_before_folder_cleanup(client_app, caplog):

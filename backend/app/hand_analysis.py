@@ -16,18 +16,20 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from .api88 import AUTH_MESSAGE
 from .config import Config
 from .director import director_key_problem
+from .prompts import HAND_FIX_PRESERVE_SOURCE
 from .regional_edit import MAX_EDIT_PIXELS, crop_box
 
 logger = logging.getLogger(__name__)
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Coordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
-SYSTEM_PROMPT = '''你是一位婚纱照片修图师，要根据图片制定可执行的手部修复方案，同时如实区分观察到的缺陷和建议重建的结构。
+SYSTEM_PROMPT = f'''你是一位婚纱照片修图师，要根据图片制定可执行的手部修复方案，同时如实区分观察到的缺陷和建议重建的结构。
 识别多余或畸形指尖、粘连、关节方向异常、手腕连接和握物接触错误，区分真实缺陷与正常透视、模糊和遮挡。
 不能因为没有看到五根手指就判断缺指；不能把放大后的模糊当作真实细节。
 不能确认被遮挡手指的归属，不等于不能修复可见的局部轮廓。先逐项检查可见的指端、指甲、指间缝隙、关节走向、手腕连接和接触关系，再决定结果。
 从手腕和手臂追溯归属；无法确定人物、左右手或手指名称时，用画面位置描述，不猜测。
 原有动作、手腕位置、两人的接触、捧花、戒指、衣袖、肤色和光线应保留；允许为修正缺陷调整局部轮廓和指间背景。
+{HAND_FIX_PRESERVE_SOURCE}
 相互交叠或牵着的手作为一个修复区域；分开的手分别作为区域。不要要求把被遮挡的手指全部画出来。
 每个 repair 区域必须提供可见证据、具体问题和明确目标，例如“分开中央两根手指的末端，分别形成指尖和指甲”。
 不要只写“手部自然”“五根手指”等通用要求。保留整体动作和手腕位置，但允许重新安排局部指节、接触和轮廓，使交握结构合理；不要要求保留可能正是错误来源的每条手指轮廓。
@@ -46,11 +48,11 @@ status 为 repair、reconstruct、normal 或 uncertain；normal 时 regions 必�
 整项有 repair 区域时 status 为 repair；没有 repair 但有 reconstruct 时为 reconstruct；其余为 normal 或 uncertain。
 区域 status 为 repair、reconstruct 或 uncertain；repair 和 reconstruct 必须有 evidence、problems 和具体 goal；uncertain 的 goal 留空。
 只输出 JSON，字段如下，不要额外字段：
-{"status":"repair|reconstruct|normal|uncertain","summary":"简短诊断或重建建议，不超过300字","regions":[
- {"label":"人物或画面位置，不超过80字","status":"repair|reconstruct|uncertain","bbox":[0.1,0.2,0.3,0.4],
+{{"status":"repair|reconstruct|normal|uncertain","summary":"简短诊断或重建建议，不超过300字","regions":[
+ {{"label":"人物或画面位置，不超过80字","status":"repair|reconstruct|uncertain","bbox":[0.1,0.2,0.3,0.4],
   "evidence":["图像上能看到的证据"],"problems":["具体缺陷"],"goal":"修复后的具体结构目标，不超过400字",
-  "preserve":["必须保留的动作或细节"],"uncertainties":["无法确认的部分"]}
-]}
+  "preserve":["必须保留的动作或细节"],"uncertainties":["无法确认的部分"]}}
+]}}
 evidence、problems、preserve、uncertainties 每项最多三条，每条最多120字。'''
 
 

@@ -191,7 +191,8 @@ def auto_select(conn, project, look):
     current = next((row for row in rows if row['selected_order'] is not None), None)
     if current is not None and current['selected_by'] != 'auto':
         return
-    rows = [row for row in rows if not row['hair_skipped']]  # V7.126: only the user picks a skipped step
+    rows = [row for row in rows if not row['hair_skipped'] and row['regional_edit_snapshot'] is None
+            and not row['synced_candidate']]
     # V7.15: a groom look is one edit, so at a level that reshapes the face the score would favour the one that did
     # the least of it, as for the bride's makeups. Her looks of a style share one makeup and differ only in the hair.
     # V7.22: a groom look made on a retouched photo differs from its siblings only in the hair, as the bride's do.
@@ -230,7 +231,7 @@ def auto_select_makeup(conn, project, makeup):
     current = next((row for row in rows if row['selected_by'] is not None), None)
     if current is not None and current['selected_by'] != 'auto':
         return
-    rows = [row for row in rows if not row['skipped']]  # V7.126: only the user picks a skipped step
+    rows = [row for row in rows if not row['skipped'] and row['regional_edit_snapshot'] is None]
     # With mixed settings, a higher likeness can just mean that less slimming was requested.
     # Keep the current/first ready candidate whenever this group includes a slimming edit.
     scored = [] if any(has_face_shaping(row) for row in rows) else [row for row in rows if row['face_score'] is not None]
@@ -283,6 +284,62 @@ def _copy_row(conn, table: str, row, **changes) -> str:
     return values['id']
 
 
+def queue_candidate_edit(conn, table: str, source, model: str, request_id: str, snapshot: str, now: str) -> str:
+    selection = {'selected_order': None, 'synced_candidate': 0} if table == 'looks' else {}
+    return _copy_row(conn, table, source, id=new_id(), status='waiting', model=model, image_asset_id=None,
+                     selected_by=None, face_score=None, lvface_face_score=None, face_score_pending=0,
+                     error_code=None, error_message=None, client_request_id=request_id, created_at=now, finished_at=None,
+                     regional_edit_snapshot=snapshot, candidate_number=None, **selection)
+
+
+def _reuse_look(conn, project, look, makeup, *, automatic: bool) -> str | None:
+    style_id = makeup['style_id']
+    if (style_id not in STYLE_BY_ID or look_problem(project, look) is not None
+            or not (look['hair_skipped'] or fits_style('bride', look['hairstyle_id'], look['hair_length'], style_id))):
+        return None
+    existing = conn.execute(
+        "SELECT 1 FROM looks WHERE project_id=? AND person=? AND style_id=? AND angle='front' AND image_asset_id=? "
+        'AND (? OR discarded_at IS NULL) LIMIT 1',
+        (look['project_id'], look['person'], style_id, look['image_asset_id'], automatic),
+    ).fetchone()
+    if existing is not None:
+        return None
+    painted = makeup_style_of(makeup)
+    return _copy_row(conn, 'looks', look, id=new_id(), style_id=style_id, makeup_id=makeup['id'],
+                     makeup_style_id=painted if painted != style_id else None, selected_order=None, selected_by=None,
+                     client_request_id=None, created_at=utc_now(), face_score_pending=0, synced_candidate=int(automatic))
+
+
+def sync_makeup_looks(conn, project, look):
+    if look['role'] != 'bride' or look['makeup_asset_id'] is None or look_problem(project, look) is not None:
+        return
+    for makeup in conn.execute(
+        "SELECT * FROM makeups WHERE project_id=? AND person=? AND role='bride' AND image_asset_id=? "
+        'AND style_id<>? AND discarded_at IS NULL ORDER BY rowid',
+        (look['project_id'], look['person'], look['makeup_asset_id'], look['style_id']),
+    ).fetchall():
+        if makeup_problem(project, makeup) is None:
+            _reuse_look(conn, project, look, makeup, automatic=True)
+
+
+def backfill_shared_looks(conn):
+    projects = {}
+    looks = conn.execute(
+        "SELECT look.* FROM looks look WHERE look.role='bride' AND look.angle='front' AND look.status='ready' "
+        'AND look.discarded_at IS NULL AND EXISTS (SELECT 1 FROM makeups makeup '
+        'WHERE makeup.project_id=look.project_id AND makeup.person=look.person '
+        'AND makeup.image_asset_id=look.makeup_asset_id AND makeup.style_id<>look.style_id '
+        "AND makeup.status='ready' AND makeup.discarded_at IS NULL AND NOT EXISTS (SELECT 1 FROM looks copy "
+        "WHERE copy.project_id=look.project_id AND copy.style_id=makeup.style_id AND copy.angle='front' "
+        'AND copy.image_asset_id=look.image_asset_id)) ORDER BY look.rowid'
+    ).fetchall()
+    for look in looks:
+        project_id = look['project_id']
+        if project_id not in projects:
+            projects[project_id] = conn.execute('SELECT * FROM projects WHERE id=?', (project_id,)).fetchone()
+        sync_makeup_looks(conn, projects[project_id], look)
+
+
 def reuse_makeup(conn, project, makeup, style_id: str) -> str:
     """Use a ready makeup of another style for this style too (V7.21), without a new edit; returns the id of the
     style's row for it, which becomes the style's selected makeup.
@@ -301,19 +358,11 @@ def reuse_makeup(conn, project, makeup, style_id: str) -> str:
     target_id = own['id'] if own is not None else _copy_row(
         conn, 'makeups', makeup, id=new_id(), style_id=style_id, makeup_style_id=makeup_style, selected_by=None,
         client_request_id=None, created_at=now)
-    have = {row['image_asset_id'] for row in conn.execute(
-        "SELECT image_asset_id FROM looks WHERE project_id=? AND person=? AND style_id=? AND angle='front' AND discarded_at IS NULL",
-        (project['id'], person, style_id))}
+    target = conn.execute('SELECT * FROM makeups WHERE id=?', (target_id,)).fetchone()
     last = None
     for look in conn.execute("SELECT * FROM looks WHERE project_id=? AND person=? AND angle='front' AND makeup_asset_id=? "
                              'AND discarded_at IS NULL ORDER BY rowid', (project['id'], person, makeup['image_asset_id'])).fetchall():
-        if (look['image_asset_id'] in have or look_problem(project, look) is not None
-                or not (look['hair_skipped'] or fits_style('bride', look['hairstyle_id'], look['hair_length'], style_id))):
-            continue
-        have.add(look['image_asset_id'])
-        last = _copy_row(conn, 'looks', look, id=new_id(), style_id=style_id, makeup_id=target_id, makeup_style_id=makeup_style,
-                         selected_order=None, selected_by=None, client_request_id=None, created_at=now)
-    target = conn.execute('SELECT * FROM makeups WHERE id=?', (target_id,)).fetchone()
+        last = _reuse_look(conn, project, look, target, automatic=False) or last
     select_makeup(conn, target)
     if last is not None:
         auto_select(conn, project, conn.execute('SELECT * FROM looks WHERE id=?', (last,)).fetchone())
@@ -325,6 +374,7 @@ def makeup_response(project, makeup) -> dict:
     problem = makeup_problem(project, makeup)
     return {
         'id': makeup['id'], 'person': makeup['person'], 'role': makeup['role'], 'style_id': makeup['style_id'],
+        'candidate_number': makeup['candidate_number'],
         'makeup_style_id': makeup_style_of(makeup),
         'style_name': style_name(makeup['style_id']) if makeup['style_id'] else None,
         'makeup_style_name': style_name(makeup_style_of(makeup)) if makeup_style_of(makeup) else None,
@@ -337,8 +387,10 @@ def makeup_response(project, makeup) -> dict:
         'selected': makeup['selected_by'] is not None, 'selected_by': makeup['selected_by'],
         'usable': problem is None,
         'unusable_reason': MAKEUP_PROBLEM_MESSAGES[problem] if problem not in (None, 'not_ready') else None,
-        'face_score': makeup['face_score'], 'created_at': makeup['created_at'],
+        'face_score': makeup['face_score'], 'lvface_face_score': makeup['lvface_face_score'],
+        'created_at': makeup['created_at'],
         'skipped': bool(makeup['skipped']),
+        'regional_edited': makeup['regional_edit_snapshot'] is not None,
     }
 
 
@@ -411,7 +463,7 @@ def current_side_looks(conn, project) -> list[dict]:
                 result.append({'id': row['id'], 'parent_look_id': front['id'], 'person': row['person'], 'role': row['role'],
                                'angle': angle, 'facing': facing, 'asset_id': row['image_asset_id'], 'source_asset_id': upload,
                                'status': row['status'], 'error_message': row['error_message'], 'created_at': row['created_at'],
-                               'face_score': row['face_score']})
+                               'face_score': row['face_score'], 'lvface_face_score': row['lvface_face_score']})
     return result
 
 
@@ -497,6 +549,7 @@ def look_response(project, look) -> dict:
     problem = look_problem(project, look)
     return {
         'id': look['id'], 'person': look['person'], 'role': look['role'], 'style_id': look['style_id'],
+        'candidate_number': look['candidate_number'],
         'hairstyle_id': look['hairstyle_id'],
         'hairstyle_name': '未改发型' if look['hair_skipped'] else hairstyle.name if hairstyle else look['hairstyle_id'],
         'jewelry_id': look['jewelry_id'], 'jewelry_name': JEWELRY_BY_ID[look['jewelry_id']].name if look['jewelry_id'] in JEWELRY_BY_ID else None,
@@ -509,11 +562,13 @@ def look_response(project, look) -> dict:
         'selected': look['selected_order'] is not None, 'selected_order': look['selected_order'],
         'usable': problem is None,
         'unusable_reason': LOOK_PROBLEM_MESSAGES[problem] if problem not in (None, 'not_ready') else None,
-        'face_score': look['face_score'], 'created_at': look['created_at'],
+        'face_score': look['face_score'], 'lvface_face_score': look['lvface_face_score'], 'created_at': look['created_at'],
         'makeup_asset_id': look['makeup_asset_id'], 'makeup_face_score': look['makeup_face_score'],
+        'lvface_makeup_face_score': look['lvface_makeup_face_score'],
         'selected_by': look['selected_by'], 'makeup_id': look['makeup_id'],
         'makeup_style_id': makeup_style_of(look) if look['role'] == 'bride' else None,
         'makeup_skipped': bool(look['makeup_skipped']), 'hair_skipped': bool(look['hair_skipped']),
+        'regional_edited': look['regional_edit_snapshot'] is not None,
     }
 
 

@@ -1,0 +1,30 @@
+{
+  "images": 19,
+  "main_count": 5,
+  "detail_count": 14,
+  "style_page_count": 8,
+  "style_names": [
+    "法式复古",
+    "主纱系列",
+    "森系胶片",
+    "街拍故事",
+    "海岸海岛",
+    "喜嫁新中式",
+    "森系草坪",
+    "花房"
+  ],
+  "internal_technical_copy_matches": 0,
+  "text_overlaps": 0,
+  "service_content": [
+    "服务介绍",
+    "八种风格",
+    "场景服饰一句说明",
+    "纪念用途",
+    "买家下单方式",
+    "电子交付",
+    "常见问题"
+  ],
+  "unchanged_existing_images": 11,
+  "all_unchanged_images_byte_identical": true,
+  "all_svg_assets_resolve": true
+}

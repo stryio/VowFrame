@@ -36,6 +36,7 @@ SIDE_FACE_MODEL = 'hyperswap_1b_256'
 # Face scoring loads FaceFusion once per call, then reads each picture.
 SCORE_TIMEOUT_SECONDS = 120
 SCORE_SECONDS_PER_IMAGE = 5
+LVFACE_MODEL_PATH = Path(__file__).resolve().parents[2] / 'LVFace-B_Glint360K.onnx'
 # How far the nose sits from the eye midpoint, along the eye line, in eye distances. Calibrated on 146 faces
 # of real generated photos on 2026-10-28: ~0.12–0.16 is a slight turn (~15–20°), from ~0.19 a clear side
 # view; 0.18 sits between a frontal face and the ~45° side photos.
@@ -68,8 +69,7 @@ class ScoreItem:
 
 
 def face_scores(value) -> dict | None:
-    """{'bride': x, 'groom': y}: cosine similarity of FaceFusion's ArcFace embeddings between the person's front
-    photo and their face in the picture; None for a person whose face was not found. None when not measured."""
+    """Per-role cosine similarity from one scorer; None for an undetected face or an unmeasured picture."""
     if not isinstance(value, dict):
         return None
     result = {}
@@ -273,21 +273,43 @@ class FaceFusionSwapper:
             raise FaceSwapError('face_swap_failed') from None
 
     def score(self, items: list[ScoreItem]) -> list[dict | None]:
+        return self._score(items, ['arcface'])
+
+    def score_models(self, items: list[ScoreItem]) -> dict[str, list[dict | None]]:
+        """Measure the same photos with both models; callers decide which score drives selection."""
+        raw = self._score(items, ['arcface', 'lvface'], LVFACE_MODEL_PATH)
+        if not isinstance(raw, dict) or set(raw) != {'arcface', 'lvface'}:
+            raise FaceSwapError('face_swap_failed')
+        return {name: [face_scores(value) for value in raw[name]] for name in ('arcface', 'lvface')}
+
+    def compare_scorers(self, items: list[ScoreItem]) -> dict[str, list[dict | None]]:
+        return self.score_models(items)
+
+    def _score(self, items: list[ScoreItem], scorers: list[str], lvface_model_path: Path | None = None):
         with tempfile.TemporaryDirectory(prefix='vowframe-face-score-') as directory:
             payload = {
                 'action': 'score',
                 'facefusion_dir': str(self.facefusion_dir),
                 'work_dir': directory,
+                'scorers': scorers,
                 'items': [{'bride': str(Path(item.bride).resolve()), 'groom': str(Path(item.groom).resolve()),
                            'target': str(Path(item.target).resolve())} for item in items],
             }
+            if lvface_model_path is not None:
+                payload['lvface_model_path'] = str(lvface_model_path.resolve())
             completed, result = self._call_helper(payload, SCORE_TIMEOUT_SECONDS + SCORE_SECONDS_PER_IMAGE * len(items))
         scores = result.get('scores') if isinstance(result, dict) and result.get('ok') else None
-        if completed.returncode != 0 or not isinstance(scores, list) or len(scores) != len(items):
+        expected = set(scorers) if len(scorers) > 1 else None
+        valid_scores = (isinstance(scores, dict) and set(scores) == expected
+                        and all(isinstance(values, list) and len(values) == len(items) for values in scores.values())
+                        if expected else isinstance(scores, list) and len(scores) == len(items))
+        if completed.returncode != 0 or not valid_scores:
             diagnostic = result.get('diagnostic') if isinstance(result, dict) else None
             logger.warning('FaceFusion face scoring failed (exit_status=%s, diagnostic=%s)',
                            completed.returncode, diagnostic if isinstance(diagnostic, str) else 'unavailable')
             raise FaceSwapError('face_swap_failed')
+        if expected:
+            return scores
         return [face_scores(value) for value in scores]
 
 

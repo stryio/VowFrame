@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
+
+from .color_restore import match_face_color
 
 AnnotationKind = Literal['reference', 'markup', 'mask', 'crop']
 MAX_ANNOTATION_BYTES = 50 * 1024 * 1024
@@ -87,7 +89,7 @@ def regional_edit_prompt(instruction: str, kind: AnnotationKind | Literal['text'
         '第一张图是需要编辑的原照片。' + location,
         '用户要求：' + instruction,
         '完成用户要求的修改，修改后的大小、比例和姿态参照整张照片里的人物；没有要求修改的地方保持原样，'
-        '人物身份、表情、妆发、服饰、构图和光线不变。自然衔接修改处的边缘，不添加文字、水印或拼图。',
+        '除明确要求修改的内容外，人物身份、表情、妆发、服饰、构图和光线不变。自然衔接修改处的边缘，不添加文字、水印或拼图。',
     ))
 
 
@@ -102,17 +104,20 @@ def annotated_reference(source: Path, annotation: bytes) -> tuple[str, bytes, st
 
 def png_result(content: bytes) -> bytes:
     """Keep the PNG contract even when a relay ignores output_format."""
+    image = _read_edit_result(content)
+    if image.mode not in ('RGB', 'RGBA', 'L', 'LA'):
+        image = image.convert('RGBA' if 'A' in image.getbands() else 'RGB')
+    return _png(image)
+
+
+def _read_edit_result(content: bytes) -> Image.Image:
     try:
         with Image.open(io.BytesIO(content)) as source:
             if source.width * source.height > MAX_EDIT_PIXELS:
                 raise ValueError('局部编辑结果超过像素限制，原图已保留')
             image = ImageOps.exif_transpose(source)
             image.load()
-            if image.mode not in ('RGB', 'RGBA', 'L', 'LA'):
-                image = image.convert('RGBA' if 'A' in image.getbands() else 'RGB')
-            output = io.BytesIO()
-            image.save(output, 'PNG')
-            return output.getvalue()
+            return image
     except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError('模型服务未返回有效图片，原图已保留；本次请求可能已经计费') from exc
 
@@ -158,6 +163,10 @@ def crop_edit_inputs(source: Path, annotation: Path) -> CropEdit:
     with Image.open(source) as original, Image.open(annotation) as overlay:
         picture = ImageOps.exif_transpose(original).convert('RGB')
         region = _region(overlay.convert('RGBA'))
+    return prepare_crop_edit(picture, region)
+
+
+def prepare_crop_edit(picture: Image.Image, region: Image.Image) -> CropEdit:
     bbox = region.getbbox()
     if bbox is None or region.size != picture.size:
         raise ValueError('标记与原图不一致，请重新打开编辑器标记')
@@ -172,28 +181,36 @@ def crop_edit_inputs(source: Path, annotation: Path) -> CropEdit:
 def paste_crop_result(source: Path, annotation: Path, box: tuple[int, int, int, int], content: bytes) -> bytes:
     """Lay only the marked area of the edited crop back into the original, with a soft edge; the rest of the
     picture stays pixel for pixel, at its own size."""
-    try:
-        with Image.open(io.BytesIO(content)) as result:
-            if result.width * result.height > MAX_EDIT_PIXELS:
-                raise ValueError('局部编辑结果超过像素限制，原图已保留')
-            edited = ImageOps.exif_transpose(result).convert('RGB')
-    except (OSError, Image.DecompressionBombError) as exc:
-        raise ValueError('模型服务未返回有效图片，原图已保留；本次请求可能已经计费') from exc
     with Image.open(source) as original, Image.open(annotation) as overlay:
         picture = ImageOps.exif_transpose(original).convert('RGB')
-        region = _region(overlay.convert('RGBA')).crop(box)
-    side = box[2] - box[0]
-    edited = edited.resize((side, side), Image.Resampling.LANCZOS)
-    # Grow the mark a little so the new fingers are not cut at its line, then soften the seam.
-    grow = max(3, side // 40) | 1
-    blend = region.filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(max(2, side / 80)))
-    picture.paste(Image.composite(edited, picture.crop(box), blend), box[:2])
+        region = _region(overlay.convert('RGBA'))
+    merge_crop_edit(picture, region, box, content)
     return _png(picture)
+
+
+def merge_crop_edit(picture: Image.Image, region: Image.Image, box: tuple[int, int, int, int],
+                    content: bytes, *, face_edit: bool = False) -> None:
+    edited = _read_edit_result(content).convert('RGB')
+    if face_edit and edited.width != edited.height:
+        raise ValueError('局部修脸返回的画幅和裁图不一致，原图已保留')
+    side = box[2] - box[0]
+    edited_crop = edited.resize((side, side), Image.Resampling.LANCZOS)
+    original_crop = picture.crop(box)
+    region = region.crop(box)
+    grow = max(3, side // 40) | 1
+    radius = max(2, side / 80)
+    if face_edit:
+        inset = region.filter(ImageFilter.MinFilter(grow))
+        blend = ImageChops.multiply(region, inset.filter(ImageFilter.GaussianBlur(radius)))
+        edited_crop = match_face_color(original_crop, edited_crop, blend)
+    else:
+        blend = region.filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(radius))
+    picture.paste(Image.composite(edited_crop, original_crop, blend), box[:2])
 
 
 def crop_edit_prompt(instruction: str) -> str:
     return '\n\n'.join((
-        '第一张图是一张婚纱照的局部放大图。第二张图是同一画面的副本，红色半透明区域标出了需要修改的位置；'
+        '第一张图是原照片的局部放大图。第二张图是同一画面的副本，红色半透明区域标出了需要修改的位置；'
         '第二张图只用于定位，请在干净的第一张图上完成修改，输出中不要出现任何红色标记。',
         '用户要求：' + instruction,
         '只修改红色区域里的内容；区域以外的内容、位置、颜色、光线和清晰度都与第一张图一致。'

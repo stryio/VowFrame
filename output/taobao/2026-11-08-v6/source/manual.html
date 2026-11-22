@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI婚纱照定制 · 商品说明书</title>
+<style>
+@font-face{font-family:"VSans";src:url("file:///home/administrator/VowFrame/output/taobao/2026-11-08-v6/fonts/NotoSansSC.ttf")}
+@font-face{font-family:"VSerif";src:url("file:///home/administrator/VowFrame/output/taobao/2026-11-08-v6/fonts/NotoSerifSC.ttf")}
+@page{size:A4;margin:0}
+:root{--red:#A31A30;--ink:#292725;--muted:#736A60;--line:#DDD4C8;--paper:#FAF8F5;--card:#FFFFFF;--gold:#F6DFA3}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--paper);color:var(--ink);font-family:"VSans",sans-serif;font-size:10.5pt;line-height:1.7;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;padding:18mm 18mm 16mm;position:relative;overflow:hidden;page-break-after:always;background:var(--paper)}
+.page:last-child{page-break-after:auto}
+.foot{position:absolute;left:18mm;right:18mm;bottom:9mm;display:flex;justify-content:space-between;font-size:8pt;color:var(--muted);border-top:1px solid var(--line);padding-top:2.5mm}
+h1,h2,h3{font-family:"VSerif",serif;font-weight:600;margin:0}
+.kicker{font-size:9pt;letter-spacing:.2em;color:var(--red);margin-bottom:2mm}
+h2{font-size:22pt;line-height:1.3;margin-bottom:3mm}
+.lead{color:var(--muted);margin:0 0 8mm;font-size:11pt}
+h3{font-size:13pt;margin:7mm 0 3mm;padding-left:3mm;border-left:3px solid var(--red);line-height:1.3}
+p{margin:0 0 3mm}
+.note{font-size:8.5pt;color:var(--muted)}
+/* cover */
+.cover{padding:0;background:#1d1a18}
+.cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 30%}
+.cover .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(20,16,14,0) 45%,rgba(20,16,14,.82) 82%)}
+.cover .txt{position:absolute;left:18mm;right:18mm;bottom:24mm;color:#fff}
+.cover .txt .tag{font-size:10pt;letter-spacing:.3em;opacity:.85}
+.cover h1{font-size:34pt;line-height:1.3;margin:4mm 0 5mm}
+.cover .sub{font-size:12pt;opacity:.92}
+.cover .meta{margin-top:10mm;font-size:8.5pt;opacity:.7}
+/* cards */
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}
+.card{background:var(--card);border-radius:3mm;padding:5mm}
+.card b{display:block;font-size:12pt;margin-bottom:1mm}
+.card span{color:var(--muted);font-size:9.5pt}
+/* table */
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:3mm;overflow:hidden}
+th,td{padding:3mm 4mm;text-align:left;border-bottom:1px solid #EEE8E0}
+th{background:var(--red);color:#fff;font-weight:500;font-size:9.5pt}
+td.num{font-weight:600}
+tr.rec td{background:#FFF7E3}
+.badge{display:inline-block;background:var(--red);color:#fff;font-size:7.5pt;padding:0 2mm;border-radius:2mm;margin-left:2mm;vertical-align:1px}
+/* steps */
+.steps{display:flex;flex-direction:column;gap:3.5mm}
+.step{display:flex;gap:5mm;align-items:center;background:var(--card);border-radius:3mm;padding:4.5mm 5mm}
+.step .n{flex:none;width:12mm;height:12mm;border-radius:50%;background:var(--red);color:#fff;font-family:"VSerif";font-size:16pt;display:flex;align-items:center;justify-content:center}
+.step b{font-size:12pt}
+.step div span{display:block;color:var(--muted);font-size:9.5pt}
+/* photo guide */
+.angles{display:grid;grid-template-columns:repeat(4,1fr);gap:3.5mm}
+.angles figure{margin:0;background:var(--card);border-radius:3mm;padding:3mm;text-align:center}
+.angles img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:2mm;display:block}
+.angles figcaption{margin-top:2mm;font-weight:600}
+.pill{display:inline-block;font-size:8pt;padding:0 3mm;border-radius:3mm;margin-left:1.5mm;font-weight:500}
+.must{background:var(--red);color:#fff}.sug{background:var(--gold);color:var(--red)}
+ul.check{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:2.5mm}
+ul.check li{background:var(--card);border-radius:2.5mm;padding:2.5mm 4mm 2.5mm 10mm;position:relative}
+ul.check li::before{position:absolute;left:3.5mm;top:2.5mm;font-weight:700}
+ul.check li.ok::before{content:"✓";color:#2E7D4F}
+ul.check li.no::before{content:"✕";color:var(--red)}
+.callout{background:var(--gold);color:var(--red);border-radius:3mm;padding:3.5mm 5mm;font-weight:600;margin-top:4mm}
+/* styles */
+.styles{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
+.style{background:var(--card);border-radius:3mm;overflow:hidden}
+.style img{width:100%;height:60mm;object-fit:cover;object-position:center 12%;display:block}
+.style .cap{padding:2mm 3mm;display:flex;align-items:baseline;justify-content:center}
+.style .cap b{font-size:10pt}
+/* qa */
+.qa{display:grid;grid-template-columns:1fr 1fr;gap:3mm}
+.qa div{background:var(--card);border-radius:2.5mm;padding:3.5mm 4mm}
+.qa b{display:block;margin-bottom:1mm}
+.qa span{color:var(--muted);font-size:9.3pt;line-height:1.6;display:block}
+ul.plain{margin:0 0 3mm;padding-left:5mm}
+ul.plain li{margin-bottom:1.5mm}
+.doctitle{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:3mm;margin-bottom:9mm}.doctitle h1{font-size:15pt}.doctitle span{font-size:9pt;color:var(--muted)}
+/* full-page picture, style feature */
+.photo-page{padding:12mm 18mm 16mm;background:#F9F8F4}
+.photo-page .fullimg{display:block;width:170mm;margin:0 auto}
+</style>
+</head>
+<body>
+
+<section class="page">
+  <div class="doctitle"><h1>AI 婚纱照定制 · 商品说明书</h1><span>全程线上 · 电子照片交付</span></div>
+  <div class="kicker">01 · 下单流程</div>
+  <h2>4 步拍好婚纱照</h2>
+  <p class="lead">全程线上，不用到店。</p>
+  <div class="steps">
+    <div class="step"><div class="n">1</div><div><b>选好套餐下单</b><span>按需要选择合适的套餐。</span></div></div>
+    <div class="step"><div class="n">2</div><div><b>发送照片</b><span>每人发近期近照，也可以发近期证件照或结婚证上的合影。照片不要美颜，发送时请勾选「原图」。</span></div></div>
+    <div class="step"><div class="n">3</div><div><b>告诉客服喜欢的风格</b><span>比如法式复古、森系胶片、韩系清新，直接说风格名称即可。</span></div></div>
+    <div class="step"><div class="n">4</div><div><b>收到照片</b><span>2～3 个工作日内收到网盘链接，下载高清原图。</span></div></div>
+  </div>
+  <h3 style="margin-top:9mm">交付与售后</h3>
+  <ul class="plain">
+    <li><b>电子照片：</b>4K 高清原图，网盘链接发送，不含实物相册和冲印。</li>
+    <li><b>打印：</b>6～10 寸冲印、A3 以内相框都很清晰；1 米以上大海报请先咨询客服。</li>
+    <li><b>修改：</b>每个订单含 2 轮免费修改，说明「哪一张、哪里想改」即可。</li>
+    <li><b>不像本人：</b>告诉我们是哪一张，免费重做。</li>
+    <li><b>隐私：</b>照片只用于制作你们的订单，交付后 30 天删除。</li>
+    <li><b>其他需求：</b>风格外定制、全家福、带宠物、退款等，请联系客服。</li>
+  </ul>
+  <div class="foot"><span>AI 婚纱照定制 · 商品说明书</span><span>1</span></div>
+</section>
+<!-- 2 Photo guide: the Taobao detail picture 07_photo_upload as a whole page (user 2026-11-17) -->
+<section class="page photo-page">
+  <img class="fullimg" src="../masters/detail_07_photo_upload.png">
+  <div class="foot"><span>AI 婚纱照定制 · 商品说明书</span><span>2</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">03 · 风格选择</div>
+  <h2>9 种风格，一张选好</h2>
+  <p class="lead" style="margin-bottom:5mm">告诉客服喜欢的风格名称即可，每张照片都可以选不同风格。</p>
+  <div class="styles">
+    <div class="style"><img src="manual_img/french.jpg"><div class="cap"><b>法式复古</b></div></div>
+    <div class="style"><img src="manual_img/bridal.jpg"><div class="cap"><b>主纱系列</b></div></div>
+    <div class="style"><img src="manual_img/forest.jpg"><div class="cap"><b>森系胶片</b></div></div>
+    <div class="style"><img src="manual_img/city.jpg"><div class="cap"><b>街拍故事</b></div></div>
+    <div class="style"><img src="manual_img/sea.jpg"><div class="cap"><b>海岸海岛</b></div></div>
+    <div class="style"><img src="manual_img/celebration.jpg"><div class="cap"><b>喜嫁新中式</b></div></div>
+    <div class="style"><img src="manual_img/lawn.jpg"><div class="cap"><b>森系草坪</b></div></div>
+    <div class="style"><img src="manual_img/flower.jpg"><div class="cap"><b>花房</b></div></div>
+    <div class="style"><img src="manual_img/korean_fresh.jpg"><div class="cap"><b>韩系清新</b></div></div>
+  </div>
+  <div class="foot"><span>AI 生成风格示例 · 定制效果因照片与选择而异</span><span>3</span></div>
+</section>
+
+</body>
+</html>

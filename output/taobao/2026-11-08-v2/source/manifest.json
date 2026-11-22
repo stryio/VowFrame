@@ -1,0 +1,688 @@
+[
+  {
+    "kind": "main",
+    "number": 1,
+    "title": "法式复古主图",
+    "file": "upload/main/01_french_hero.jpg",
+    "master": "masters/main_01_french_hero.png",
+    "editable": "source/main_01_french_hero.svg",
+    "size": [
+      800,
+      800
+    ],
+    "master_size": [
+      1600,
+      1600
+    ],
+    "bytes": 191731,
+    "copy": [
+      "AI 婚纱照",
+      "法式复古",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "AI 婚纱照",
+        "bounds": [
+          65,
+          1461.0,
+          372,
+          1528.0
+        ]
+      },
+      {
+        "text": "法式复古",
+        "bounds": [
+          1398.0,
+          1492.0,
+          1534.0,
+          1525.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1362.0,
+          1553.0,
+          1534.0,
+          1577.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.875
+  },
+  {
+    "kind": "main",
+    "number": 2,
+    "title": "海岸海岛主图",
+    "file": "upload/main/02_seaside.jpg",
+    "master": "masters/main_02_seaside.png",
+    "editable": "source/main_02_seaside.svg",
+    "size": [
+      800,
+      800
+    ],
+    "master_size": [
+      1600,
+      1600
+    ],
+    "bytes": 155974,
+    "copy": [
+      "海岸海岛",
+      "海风与白纱",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "海岸海岛",
+        "bounds": [
+          65,
+          1461.0,
+          345,
+          1527.0
+        ]
+      },
+      {
+        "text": "海风与白纱",
+        "bounds": [
+          1364.0,
+          1492.0,
+          1534.0,
+          1524.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1362.0,
+          1553.0,
+          1534.0,
+          1577.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.875
+  },
+  {
+    "kind": "main",
+    "number": 3,
+    "title": "森系胶片与草坪主图",
+    "file": "upload/main/03_nature.jpg",
+    "master": "masters/main_03_nature.png",
+    "editable": "source/main_03_nature.svg",
+    "size": [
+      800,
+      800
+    ],
+    "master_size": [
+      1600,
+      1600
+    ],
+    "bytes": 258884,
+    "copy": [
+      "森系婚纱照",
+      "森系胶片 / 森系草坪",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "森系婚纱照",
+        "bounds": [
+          65,
+          1461.0,
+          415,
+          1528.0
+        ]
+      },
+      {
+        "text": "森系胶片 / 森系草坪",
+        "bounds": [
+          1233.453125,
+          1492.0,
+          1534.453125,
+          1527.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1362.0,
+          1553.0,
+          1534.0,
+          1577.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.86625
+  },
+  {
+    "kind": "main",
+    "number": 4,
+    "title": "喜嫁新中式主图",
+    "file": "upload/main/04_celebration.jpg",
+    "master": "masters/main_04_celebration.png",
+    "editable": "source/main_04_celebration.svg",
+    "size": [
+      800,
+      800
+    ],
+    "master_size": [
+      1600,
+      1600
+    ],
+    "bytes": 126194,
+    "copy": [
+      "喜嫁新中式",
+      "属于你们的红",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "喜嫁新中式",
+        "bounds": [
+          65,
+          1461.0,
+          415,
+          1527.0
+        ]
+      },
+      {
+        "text": "属于你们的红",
+        "bounds": [
+          1330.0,
+          1492.0,
+          1534.0,
+          1524.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1362.0,
+          1553.0,
+          1534.0,
+          1577.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.875
+  },
+  {
+    "kind": "main",
+    "number": 5,
+    "title": "街拍主纱花房主图",
+    "file": "upload/main/05_collection.jpg",
+    "master": "masters/main_05_collection.png",
+    "editable": "source/main_05_collection.svg",
+    "size": [
+      800,
+      800
+    ],
+    "master_size": [
+      1600,
+      1600
+    ],
+    "bytes": 220706,
+    "copy": [
+      "多种风格，随心选",
+      "街拍 / 主纱 / 花房",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "多种风格，随心选",
+        "bounds": [
+          65,
+          1461.0,
+          625,
+          1536.0
+        ]
+      },
+      {
+        "text": "街拍 / 主纱 / 花房",
+        "bounds": [
+          1272.90625,
+          1492.0,
+          1533.90625,
+          1527.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1362.0,
+          1553.0,
+          1534.0,
+          1577.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.8613
+  },
+  {
+    "kind": "detail",
+    "number": 1,
+    "title": "法式复古",
+    "file": "upload/detail/01_french.jpg",
+    "master": "masters/detail_01_french.png",
+    "editable": "source/detail_01_french.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 240755,
+    "copy": [
+      "法式复古",
+      "窗光与旧时光",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "法式复古",
+        "bounds": [
+          62,
+          2048.0,
+          354,
+          2117.0
+        ]
+      },
+      {
+        "text": "窗光与旧时光",
+        "bounds": [
+          1234.0,
+          2071.0,
+          1438.0,
+          2105.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 2,
+    "title": "主纱系列",
+    "file": "upload/detail/02_bridal.jpg",
+    "master": "masters/detail_02_bridal.png",
+    "editable": "source/detail_02_bridal.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 160190,
+    "copy": [
+      "主纱系列",
+      "纯粹的仪式感",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "主纱系列",
+        "bounds": [
+          62,
+          2048.0,
+          354,
+          2117.0
+        ]
+      },
+      {
+        "text": "纯粹的仪式感",
+        "bounds": [
+          1234.0,
+          2071.0,
+          1438.0,
+          2104.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 3,
+    "title": "森系胶片",
+    "file": "upload/detail/03_forest.jpg",
+    "master": "masters/detail_03_forest.png",
+    "editable": "source/detail_03_forest.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 305680,
+    "copy": [
+      "森系胶片",
+      "走进自然里",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "森系胶片",
+        "bounds": [
+          62,
+          2048.0,
+          354,
+          2117.0
+        ]
+      },
+      {
+        "text": "走进自然里",
+        "bounds": [
+          1268.0,
+          2071.0,
+          1438.0,
+          2103.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 4,
+    "title": "街拍故事",
+    "file": "upload/detail/04_city.jpg",
+    "master": "masters/detail_04_city.png",
+    "editable": "source/detail_04_city.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 259024,
+    "copy": [
+      "街拍故事",
+      "一起走过的街",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "街拍故事",
+        "bounds": [
+          62,
+          2048.0,
+          354,
+          2117.0
+        ]
+      },
+      {
+        "text": "一起走过的街",
+        "bounds": [
+          1234.0,
+          2071.0,
+          1438.0,
+          2104.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 5,
+    "title": "海岸海岛",
+    "file": "upload/detail/05_sea.jpg",
+    "master": "masters/detail_05_sea.png",
+    "editable": "source/detail_05_sea.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 225551,
+    "copy": [
+      "海岸海岛",
+      "海风与白纱",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "海岸海岛",
+        "bounds": [
+          62,
+          2048.0,
+          354,
+          2117.0
+        ]
+      },
+      {
+        "text": "海风与白纱",
+        "bounds": [
+          1268.0,
+          2071.0,
+          1438.0,
+          2103.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 6,
+    "title": "喜嫁新中式",
+    "file": "upload/detail/06_celebration.jpg",
+    "master": "masters/detail_06_celebration.png",
+    "editable": "source/detail_06_celebration.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 168231,
+    "copy": [
+      "喜嫁新中式",
+      "属于你们的红",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "喜嫁新中式",
+        "bounds": [
+          62,
+          2048.0,
+          427,
+          2117.0
+        ]
+      },
+      {
+        "text": "属于你们的红",
+        "bounds": [
+          1234.0,
+          2071.0,
+          1438.0,
+          2103.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 7,
+    "title": "森系草坪",
+    "file": "upload/detail/07_lawn.jpg",
+    "master": "masters/detail_07_lawn.png",
+    "editable": "source/detail_07_lawn.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 294200,
+    "copy": [
+      "森系草坪",
+      "清新的户外心动",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "森系草坪",
+        "bounds": [
+          62,
+          2048.0,
+          354,
+          2117.0
+        ]
+      },
+      {
+        "text": "清新的户外心动",
+        "bounds": [
+          1200.0,
+          2071.0,
+          1438.0,
+          2103.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  },
+  {
+    "kind": "detail",
+    "number": 8,
+    "title": "花房",
+    "file": "upload/detail/08_flower.jpg",
+    "master": "masters/detail_08_flower.png",
+    "editable": "source/detail_08_flower.svg",
+    "size": [
+      750,
+      1100
+    ],
+    "master_size": [
+      1500,
+      2200
+    ],
+    "bytes": 285423,
+    "copy": [
+      "花房",
+      "把温柔藏进花里",
+      "场景、服饰可选 · 详情咨询客服",
+      "AI 生成风格示例"
+    ],
+    "text_bounds": [
+      {
+        "text": "花房",
+        "bounds": [
+          62,
+          2048.0,
+          208,
+          2118.0
+        ]
+      },
+      {
+        "text": "把温柔藏进花里",
+        "bounds": [
+          1200.0,
+          2071.0,
+          1438.0,
+          2104.0
+        ]
+      },
+      {
+        "text": "场景、服饰可选 · 详情咨询客服",
+        "bounds": [
+          62,
+          2153.0,
+          481,
+          2181.0
+        ]
+      },
+      {
+        "text": "AI 生成风格示例",
+        "bounds": [
+          1251.734375,
+          2153.0,
+          1437.734375,
+          2178.0
+        ]
+      }
+    ],
+    "photo_fraction": 0.9090909090909091
+  }
+]

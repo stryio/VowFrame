@@ -27,11 +27,61 @@ def _similarity(face, reference):
     return round(float(a @ b / (numpy.linalg.norm(a) * numpy.linalg.norm(b))), 3)
 
 
-def _scores(faces, references, order):
+def _lvface_embedding(frame, face, session, warp_face, embedding_cache):
+    import numpy
+
+    cache_key = id(face)
+    if cache_key in embedding_cache:
+        return embedding_cache[cache_key]
+    landmarks = face.landmark_set.get('5/68')
+    if landmarks is None:
+        raise RuntimeError('Face landmarks are missing for LVFace scoring')
+    crop, _ = warp_face(frame, landmarks, 'arcface_112_v2', (112, 112))
+    crop = crop[:, :, ::-1].transpose(2, 0, 1).astype(numpy.float32)
+    crop = numpy.expand_dims(crop / 127.5 - 1.0, axis=0)
+    embedding = session.run(None, {session.get_inputs()[0].name: crop})[0].ravel()
+    norm = numpy.linalg.norm(embedding)
+    if not numpy.isfinite(norm) or norm == 0:
+        raise RuntimeError('LVFace returned an invalid face embedding')
+    normalized = embedding / norm
+    embedding_cache[cache_key] = normalized
+    return normalized
+
+
+def _scores(faces, references, order, *, frame=None, reference_frames=None, lvface_session=None,
+            warp_face=None, embedding_cache=None):
     """Per role: the largest face of that gender in the picture against that person's front photo."""
     people = {'bride': 'female', 'groom': 'male'}
-    return {role: _similarity(_largest_face([face for face in faces if face.gender == gender], order), references[role])
-            for role, gender in people.items()}
+    result = {}
+    for role, gender in people.items():
+        face = _largest_face([face for face in faces if face.gender == gender], order)
+        reference = references[role]
+        if face is None or reference is None:
+            result[role] = None
+        elif lvface_session is None:
+            result[role] = _similarity(face, reference)
+        else:
+            current = _lvface_embedding(frame, face, lvface_session, warp_face, embedding_cache)
+            reference_embedding = _lvface_embedding(reference_frames[role], reference, lvface_session, warp_face,
+                                                    embedding_cache)
+            import numpy
+            result[role] = round(float(numpy.dot(current, reference_embedding)), 3)
+    return result
+
+
+def _create_lvface_session(model_path, onnxruntime):
+    model_path = Path(model_path).resolve()
+    if not model_path.is_file():
+        raise FileNotFoundError(f'LVFace model does not exist: {model_path}')
+    providers = ['CUDAExecutionProvider', 'CPUExecutionProvider'] \
+        if 'CUDAExecutionProvider' in onnxruntime.get_available_providers() else ['CPUExecutionProvider']
+    session = onnxruntime.InferenceSession(str(model_path), providers=providers)
+    if 'CUDAExecutionProvider' in providers and 'CUDAExecutionProvider' not in session.get_providers():
+        raise RuntimeError('LVFace CUDAExecutionProvider failed to initialize')
+    model_input = session.get_inputs()[0]
+    if model_input.shape[1:] != [3, 112, 112] or model_input.type != 'tensor(float)':
+        raise RuntimeError('LVFace model must accept float NCHW images with shape 3x112x112')
+    return session
 
 
 def _face_turn(face):
@@ -254,6 +304,7 @@ def _score(payload):
     from facefusion.args import apply_args
     from facefusion.face_creator import get_static_faces
     from facefusion.face_selector import sort_faces_by_order
+    from facefusion.face_helper import warp_face_by_face_landmark_5
     from facefusion.program import create_program
     from facefusion.vision import read_static_image
 
@@ -282,24 +333,49 @@ def _score(payload):
         if not core.common_pre_check():
             raise RuntimeError('FaceFusion content-analyser source validation failed')
 
+        scorer_names = payload.get('scorers', ['arcface'])
+        if not isinstance(scorer_names, list) or not scorer_names or any(
+            name not in ('arcface', 'lvface') for name in scorer_names
+        ):
+            raise ValueError('Scorers must contain arcface and/or lvface')
         cache = {}
+        frame_cache = {}
+
+        def frame(path):
+            if path not in frame_cache:
+                frame_cache[path] = read_static_image(path)
+            return frame_cache[path]
 
         def faces(path):
             if path not in cache:
-                frame = read_static_image(path)
-                cache[path] = None if frame is None else get_static_faces([frame])
+                image = frame(path)
+                cache[path] = None if image is None else get_static_faces([image])
             return cache[path]
 
         def reference(path):
             found = faces(path)
             return _largest_face(found, sort_faces_by_order) if found else None
 
-        scores = []
+        prepared = []
         for item in items:
             found = faces(item['target'])
-            scores.append(None if found is None else _scores(
-                found, {'bride': reference(item['bride']), 'groom': reference(item['groom'])}, sort_faces_by_order))
-        return {'ok': True, 'scores': scores}
+            references = {'bride': reference(item['bride']), 'groom': reference(item['groom'])}
+            reference_frames = {role: frame(item[role]) for role in ('bride', 'groom')}
+            prepared.append((item, found, references, reference_frames))
+
+        # Create LVFace's CUDA session after FaceFusion has initialized and used its own GPU sessions.
+        lvface_session = _create_lvface_session(payload['lvface_model_path'], onnxruntime) \
+            if 'lvface' in scorer_names else None
+        embedding_cache = {}
+        scores = {name: [] for name in scorer_names}
+        for item, found, references, reference_frames in prepared:
+            for name in scorer_names:
+                scores[name].append(None if found is None else _scores(
+                    found, references, sort_faces_by_order,
+                    frame=frame(item['target']), reference_frames=reference_frames,
+                    lvface_session=lvface_session if name == 'lvface' else None,
+                    warp_face=warp_face_by_face_landmark_5, embedding_cache=embedding_cache))
+        return {'ok': True, 'scores': scores if len(scorer_names) > 1 else scores[scorer_names[0]]}
 
 
 def main():

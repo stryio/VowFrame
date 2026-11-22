@@ -76,7 +76,7 @@ function RetouchSlider({ id, field, settings, disabled, onChange }: {
   );
 }
 
-export function MakeupAdjustments({ role, level, settings, disabled, saving, onChange, onPreset }: {
+export function MakeupAdjustments({ role, level, settings, disabled, saving, onChange, onPreset, autoSave = true, expanded = false }: {
   role: Role;
   level: MakeupLevel;
   settings: RetouchSettings;
@@ -84,10 +84,13 @@ export function MakeupAdjustments({ role, level, settings, disabled, saving, onC
   saving: boolean;
   onChange: (settings: RetouchSettings) => void;
   onPreset: (level: MakeupLevel) => void;
+  autoSave?: boolean;
+  expanded?: boolean;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(expanded);
   return (
-    <details className="makeup-adjustments">
+    <details className="makeup-adjustments" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>精细调整 <span className="muted">· 瘦脸 {ADJUSTMENT_OPTIONS.findIndex(([value]) => value === settings.slimming)}/10</span></summary>
       <fieldset disabled={disabled} aria-busy={saving} aria-label={`${role === "bride" ? "新娘" : "新郎"}妆容与精细调整`}>
         <div className="makeup-adjustment-presets">
@@ -96,7 +99,7 @@ export function MakeupAdjustments({ role, level, settings, disabled, saving, onC
             {MAKEUP_PRESETS[role].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           <button className="btn btn-ghost btn-sm" onClick={() => onPreset(level)}>恢复本档预设</button>
-          <span className="muted" role="status">{saving ? "保存中…" : "调整结束后自动保存"}</span>
+          {autoSave && <span className="muted" role="status">{saving ? "保存中…" : "调整结束后自动保存"}</span>}
         </div>
         <p className="muted">预设决定妆感并初始化下列选项；每项都可单独调整。{role === "bride" ? "新娘设置在各风格间共用，妆色与妆面仍按风格搭配。" : "新郎修脸照在所有风格间共用。"}</p>
         <div className="makeup-adjustment-grid">
@@ -104,7 +107,7 @@ export function MakeupAdjustments({ role, level, settings, disabled, saving, onC
             <RetouchSlider key={field.key} id={`${id}-${field.key}`} field={field} settings={settings} disabled={disabled} onChange={onChange} />
           ))}
         </div>
-        <p className="muted">每项 0～10 共 11 档，松手或键盘调整结束后保存。档位表示修图强度，不是脸宽变化百分比。改动只用于之后新生成的候选图，已有妆容、发型和成片保持原样。</p>
+        <p className="muted">每项 0～10 共 11 档，松手或键盘调整结束后{autoSave ? "保存" : "生效"}。档位表示修图强度，不是脸宽变化百分比。{autoSave ? "改动只用于之后新生成的候选图，已有妆容、发型和成片保持原样。" : "本次确认后只用于所选成片，不会改动项目里的默认设置。"}</p>
       </fieldset>
     </details>
   );

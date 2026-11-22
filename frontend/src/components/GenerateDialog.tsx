@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, SHOT_LABEL, SHOT_SIZES, type Model, type ShotSize, type StoredShotSize } from "../api";
+import { api, SHOT_LABEL, SHOT_SIZES, type FaceFixTarget, type Model, type ShotSize, type StoredShotSize } from "../api";
 
 interface GenerateRequest {
   title: string;
@@ -7,25 +7,35 @@ interface GenerateRequest {
   /** Fixed number of tasks, or a list of choices (first default = `defaultCount`). */
   taskCount: number | { options: number[]; defaultCount: number };
   confirmText?: string;
+  initialPrompt?: string;
   /** Ask for a target shot size; `current` (if any) cannot be chosen. */
   shotChoice?: { current: StoredShotSize | null };
   /** An edit with its own service and model in Settings (hand fix "face_fix", AI face fix "face", wash "wash"):
    * list that service's models and preselect that model instead of the default model. */
-  stage?: "face_fix" | "face" | "wash" | "preview" | "photo";
+  stage?: "face_fix" | "face" | "wash" | "makeup" | "preview" | "photo";
 }
 
 const STAGE_SETTING = {
   face_fix: "「修手模型」",
   face: "「AI 修脸模型」",
   wash: "「洗图模型」",
+  makeup: "「化妆模型」",
   preview: "「样片模型」",
   photo: "「成片模型」",
 } as const;
 
+const FACE_FIX_OPTIONS: { value: FaceFixTarget; label: string }[] = [
+  { value: "bride", label: "只修新娘" },
+  { value: "groom", label: "只修新郎" },
+  { value: "both", label: "两人都修" },
+];
+
 export interface GenerateChoice {
   model: string;
   count: number;
+  prompt?: string;
   shot?: ShotSize;
+  faceTarget?: FaceFixTarget;
 }
 
 /**
@@ -72,6 +82,9 @@ function GenerateDialog({
   const [shot, setShot] = useState<ShotSize | undefined>(
     request.shotChoice ? SHOT_SIZES.find((s) => s !== request.shotChoice!.current) : undefined,
   );
+  const [prompt, setPrompt] = useState(request.initialPrompt ?? "");
+  const showPrompt = request.initialPrompt !== undefined;
+  const [faceTarget, setFaceTarget] = useState<FaceFixTarget>("both");
   const [models, setModels] = useState<Model[] | null>(null);
   const [model, setModel] = useState("");
   const [service, setService] = useState<string | null>(null);
@@ -101,11 +114,25 @@ function GenerateDialog({
   return (
     <div className="backdrop" onClick={onCancel}>
       <div
-        className="card modal"
+        className={`card modal${showPrompt ? " modal-wide" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
         <h2>{request.title}</h2>
         <p>{request.message}</p>
+
+        {showPrompt && (
+          <label className="field">
+            <span className="field-label">生成提示词</span>
+            <textarea
+              className="input textarea"
+              rows={8}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              required
+            />
+            {!prompt.trim() && <span className="field-hint field-hint-error">提示词不能为空</span>}
+          </label>
+        )}
 
         {countChoice && (
           <div className="field">
@@ -145,6 +172,25 @@ function GenerateDialog({
           </div>
         )}
 
+        {request.stage === "face" && (
+          <div className="field" role="group" aria-label="修脸对象">
+            <span className="field-label">修脸对象</span>
+            <div className="count-options face-target-options">
+              {FACE_FIX_OPTIONS.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`count-option shot-option ${faceTarget === value ? "active" : ""}`}
+                  aria-pressed={faceTarget === value}
+                  onClick={() => setFaceTarget(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <label className="field">
           <span className="field-label">本次使用的模型{service ? `（${service}）` : ""}</span>
           {failed ? (
@@ -167,7 +213,7 @@ function GenerateDialog({
         </label>
 
         <p className="field-hint">
-          共创建 {count} 个{request.stage ? "修图" : "生成"}任务，会产生相应费用。
+          共创建 {count} 个{request.stage && request.stage !== "photo" && request.stage !== "preview" ? "修图" : "生成"}任务，会产生相应费用。
           {request.stage ? STAGE_SETTING[request.stage] : "默认模型"}可在「设置」中修改。
         </p>
 
@@ -181,10 +227,12 @@ function GenerateDialog({
               onConfirm({
                 model,
                 count,
+                prompt: showPrompt ? prompt : undefined,
                 shot,
+                faceTarget: request.stage === "face" ? faceTarget : undefined,
               })
             }
-            disabled={!model || (request.shotChoice !== undefined && !shot)}
+            disabled={!model || (request.shotChoice !== undefined && !shot) || (showPrompt && !prompt.trim())}
             autoFocus
           >
             {request.confirmText ?? "开始生成"}

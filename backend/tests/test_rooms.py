@@ -44,19 +44,16 @@ def test_every_area_has_its_picture_and_its_documented_words():
                 assert area.text.endswith('。') and area.light.endswith('。')
 
 
-def test_a_shot_in_a_room_names_its_area_and_keeps_the_area_light():
+def test_a_director_shot_names_its_room_area_without_fixed_lighting():
     room = get_room(STYLE, ROOM)
     with_art = compose_moment_prompt(STYLE, '两人看向镜头。', '3:4', scene=2, styled=True, outfit=OUTFIT, art=True, room=ROOM)
     style = with_art.split('\n\n')[2]
-    # V7.50: the art shows the whole room; another area walks to that part of it.
-    assert style.endswith(f'场景：第三张图中的场景，这一张拍在{room.name}的{room.areas[1].name}；参考图拍的是整个房间，'
-                          f'这一张走到图中{room.areas[1].name}那里拍，机位、角度和取景按镜头描述，不照搬参考图的取景；陈设只用图里有的。'
-                          + room.areas[1].light)
+    assert style.endswith(f'场景：第三张图中的「{room.name}」的「{room.areas[1].name}」。具体布光以「镜头」段为准。')
     main = compose_moment_prompt(STYLE, '两人看向镜头。', '3:4', scene=1, styled=True, outfit=OUTFIT, art=True, room=ROOM)
     assert '参考图拍的是整个房间' not in main
     assert room.areas[1].text not in with_art and uses_style_art(with_art)
     words = compose_moment_prompt(STYLE, '两人看向镜头。', '3:4', scene=3, styled=True, outfit=OUTFIT, room=ROOM)
-    assert words.split('\n\n')[2].endswith('场景：' + room.areas[2].text + room.areas[2].light)
+    assert words.split('\n\n')[2].endswith(f'场景：「{room.name}」的「{room.areas[2].name}」。具体布光以「镜头」段为准。')
     # A sample is shot in the room's main picture.
     sample = compose_preview_prompt(STYLE, '3:4', styled=True, outfit=OUTFIT, room=ROOM)
     assert '场景：' + room.areas[0].text in sample
@@ -66,14 +63,15 @@ def test_the_director_gets_every_area_of_the_room_or_only_the_first_with_the_sam
     room = get_room(STYLE, ROOM)
     text = director_scene_text(STYLE, single_variant=False, outfit=OUTFIT, room=ROOM)
     assert f'「{room.name}」这一个房间' in text
-    assert all(f'{number}. {area.name}：{area.text}{area.light}' in text for number, area in enumerate(room.areas, 1))
+    assert all(f'{number}. {area.name}：{area.text}布光资料：{area.light}' in text
+               for number, area in enumerate(room.areas, 1))
     assert director_scene_count(STYLE, single_variant=False, room=ROOM) == len(room.areas)
     single = director_scene_text(STYLE, single_variant=True, outfit=OUTFIT, room=ROOM)
     assert room.areas[0].text in single and room.areas[1].text not in single
     assert director_scene_count(STYLE, single_variant=True, room=ROOM) == 1
 
 
-def test_samples_share_the_director_shot_pipeline_and_lighting_in_every_current_set():
+def test_samples_keep_fixed_lighting_and_director_shots_use_the_shot_text_in_every_current_set():
     for style_id in STYLE_ROOMS:
         shot = STYLE_BY_ID[style_id]['preview'].removeprefix('镜头：')
         for room in style_rooms(style_id):
@@ -81,18 +79,20 @@ def test_samples_share_the_director_shot_pipeline_and_lighting_in_every_current_
                 options = dict(styled=True, outfit=STYLE_OUTFITS[style_id][0], room=room.id, art=art)
                 sample = compose_preview_prompt(style_id, '3:4', **options)
                 photo = compose_moment_prompt(style_id, shot, '3:4', scene=1, **options)
-                assert sample == photo
                 paragraphs = sample.split('\n\n')
                 assert room.areas[0].light in paragraphs[2]
+                photo_paragraphs = photo.split('\n\n')
+                assert room.areas[0].light not in photo and '具体布光以「镜头」段为准' in photo_paragraphs[2]
+                assert paragraphs[3] == photo_paragraphs[3]
+                assert len(photo_paragraphs) == 5 and LIGHTING_RULES not in photo
                 assert '两人的脸正对镜头' in paragraphs[3]
                 assert LIGHTING_RULES in paragraphs[4]
                 assert '侧后方有一点亮边' not in paragraphs[3]
                 assert '明亮的阳光从侧前方' not in paragraphs[3]
-                # Another area has the same rules but its own light, without the sample's frontal pose.
                 if len(room.areas) > 1:
                     other = compose_moment_prompt(style_id, '两人在场景中相视而笑。', '3:4', scene=2,
                                                    **options).split('\n\n')
-                    assert room.areas[1].light in other[2] and LIGHTING_RULES in other[4]
+                    assert room.areas[1].light not in other[2] and LIGHTING_RULES not in other[4]
                     assert '两人的脸正对镜头' not in other[3]
 
 
@@ -117,12 +117,13 @@ def test_a_backdrop_is_a_room_of_one_area_that_the_director_reads_as_one_scene()
     assert all(len(room.areas) == 1 for room in backdrops)
     room = backdrops[3]
     text = director_scene_text('minimal_bridal', single_variant=False, room=room.id)
-    assert '场景（所有镜头都在这个场景里，scene 填 1）：' + room.areas[0].text + room.areas[0].light in text
+    assert '场景（所有镜头都在这个场景里，scene 填 1；光线以实景图为准）：' + room.areas[0].text in text
+    assert '布光资料：' + room.areas[0].light in text
     assert '几个区域都要用到' not in text
     assert director_scene_count('minimal_bridal', single_variant=False, room=room.id) == 1
     shot = compose_moment_prompt('minimal_bridal', '两人看向镜头。', '3:4', scene=1, styled=True,
                                  outfit=STYLE_OUTFITS['minimal_bridal'][0], art=True, room=room.id)
-    assert f'这一张拍在{room.name}的{room.areas[0].name}；' + room.areas[0].light in shot and '浅灰' not in shot
+    assert f'第三张图中的「{room.name}」的「{room.areas[0].name}」。' in shot and '浅灰' not in shot
 
 
 def test_a_sample_is_shot_in_the_picked_room_and_its_set_over_the_room_areas(app_factory):
@@ -160,7 +161,7 @@ def test_a_sample_is_shot_in_the_picked_room_and_its_set_over_the_room_areas(app
         areas = [snapshot_of(task)['room'] for task in photos]
         assert {area['id'] for area in areas} == {ROOM} and {area['area'] for area in areas} == {1, 2, 3}
         for task, area in zip(photos, areas):
-            assert get_room(STYLE, ROOM).areas[area['area'] - 1].text in task['prompt']
+            assert f'「{get_room(STYLE, ROOM).areas[area["area"] - 1].name}」。' in task['prompt']
 
         # Boosting likeness keeps the shot's area.
         photo_slot = next(item for item in client.get(f"/api/projects/{project['id']}").json()['photos']
@@ -262,7 +263,7 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         for task in photos:
             snapshot = snapshot_of(task)
             assert snapshot['style_art'] == {'style': STYLE, 'outfit': OUTFIT, 'version': style_art_version(OUTFIT), 'room': ROOM, 'area': 1}
-            assert '这一张拍在钢琴角的' in task['prompt']
+            assert '第二张图中的「钢琴角」' in task['prompt']
         # Every shot of the room carries the same art.
         assert len({json.loads(task['reference_image_ids'])[-1] for task in photos}) == 1
 
@@ -378,7 +379,7 @@ def test_paired_looks_name_one_picture_for_both_and_move_the_later_pictures_forw
     # V7.43: two side looks are one picture too, so the style art moves from the fifth picture to the third.
     assert (PAIRED_LOOKS_ROLE + '，第二张图是两人的侧脸造型照：左边是新娘脸朝画面右侧时，右边是新郎脸朝画面左侧时。'
             '第三张图是服饰和场景参考') in paired
-    assert '两人穿第三张图中的服饰' in paired and '第四张' not in paired and '第五张' not in paired
+    assert '服装与场景以第三张图为准' in paired and '第四张' not in paired and '第五张' not in paired
     assert '侧脸造型照只用来参考侧脸时的五官和脸型，头饰、头纱和花冠以第三张图的服饰为准。' in paired
     one = pair_looks(compose_moment_prompt(STYLE, '两人看向镜头。', '3:4', scene=1, styled=True, outfit=OUTFIT, art=True,
                                            room=ROOM, side_references=[('groom', 'left')]))
@@ -413,7 +414,7 @@ def test_two_side_looks_are_sent_as_one_picture_after_the_paired_looks(app_facto
         assert not any(path.exists() for path in images)  # put together for the request only
 
 
-def test_the_director_sees_the_room_main_picture_but_never_the_sample(app_factory):
+def test_the_director_gets_the_room_and_current_sample_in_the_same_call(app_factory):
     from app.director import _user_content
     with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
         seen = []
@@ -421,8 +422,12 @@ def test_the_director_sees_the_room_main_picture_but_never_the_sample(app_factor
 
         class Recording:
             def write_moments(self, *args, images=(), **kwargs):
-                seen.append([str(path) for _label, path in images])
+                seen.append(images)
                 return previous.write_moments(*args, **kwargs)
+
+            def rewrite_shot(self, *args, images=(), **kwargs):
+                seen.append(images)
+                return previous.rewrite_shot(*args, images=images, **kwargs)
 
         app.state.director = Recording()
         project = create_project(client)
@@ -433,10 +438,28 @@ def test_the_director_sees_the_room_main_picture_but_never_the_sample(app_factor
         slot = next(s for s in client.get(f"/api/projects/{project['id']}").json()['previews'] if s['room']['id'] == ROOM)
         first = client.post(f"/api/projects/{project['id']}/moment-drafts", json={'preview_slot_id': slot['id'], 'count': 4})
         assert first.status_code == 201, first.text
-        # V7.50: the main picture shows every area; the sample is not sent.
-        assert seen[-1] == [str(main_image(STYLE, ROOM))]
-    parts = _user_content('文字', [('场景 1「钢琴前」的实景图：', main_image(STYLE, ROOM))])
-    assert [part['type'] for part in parts] == ['text', 'image_url', 'text'] and parts[1]['image_url']['url'].startswith('data:image/jpeg;base64,')
+        with app.state.db.connect() as conn:
+            sample = conn.execute('SELECT asset.file_path FROM photo_slots slot JOIN photo_versions version '
+                                  'ON version.id=slot.current_version_id JOIN image_assets asset ON asset.id=version.image_asset_id '
+                                  'WHERE slot.id=?', (slot['id'],)).fetchone()
+        sample_path = (app.state.config.data_dir / sample['file_path']).resolve()
+        assert len(seen) == 1
+        assert [path for _label, path in seen[0]] == [main_image(STYLE, ROOM), sample_path]
+        assert '实景图' in seen[0][0][0] and '供布光反馈' in seen[0][1][0]
+        parts = _user_content('文字', seen[0])
+        assert [part['type'] for part in parts] == ['text', 'image_url', 'text', 'image_url', 'text']
+        assert all(parts[index]['image_url']['url'].startswith('data:image/jpeg;base64,') for index in (1, 3))
+
+        rewrite_url = f"/api/moment-drafts/{first.json()['id']}/moments/0/rewrite"
+        for body in ({}, {'shot_size': 'close'}, {'action': '新娘轻轻举起捧花'}):
+            rewritten = client.post(rewrite_url, json=body)
+            assert rewritten.status_code == 200, rewritten.text
+        assert seen == [seen[0]] * 4
+
+        sample_path.unlink()
+        missing = client.post(rewrite_url, json={})
+        assert missing.status_code == 409 and missing.json()['detail']['code'] == 'asset_missing'
+        assert len(seen) == 4
     assert _user_content('文字') == '文字'
 
 

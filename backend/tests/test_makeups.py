@@ -38,6 +38,36 @@ def make_bride_looks(client, project_id, hairstyles, *, style_id='city_story', r
     return ids
 
 
+def test_candidate_numbers_survive_reuse_deletion_and_database_upgrade(app_factory):
+    with app_factory(concurrency=1) as (client, app):
+        project_id = create_project(client)['id']
+        first_id, second_id = make_makeups(client, project_id, 2)
+        look_id, = make_bride_looks(client, project_id, ['low_bun'])
+        reused = client.post(f'/api/makeups/{first_id}/reuse', json={'style_id': 'forest_film'}).raise_for_status().json()
+        initial = detail(client, project_id)
+        makeups = {item['id']: item['candidate_number'] for item in initial['makeups']}
+        looks = {item['id']: item['candidate_number'] for item in initial['looks']}
+        assert makeups[first_id] == makeups[reused['id']] == 1 and makeups[second_id] == 2
+        assert len(looks) == 2 and looks[look_id] == 1 and set(looks.values()) == {1}
+
+        client.delete(f'/api/makeups/{first_id}').raise_for_status()
+        client.delete(f'/api/looks/{look_id}').raise_for_status()
+        with app.state.db.connect(write=True) as conn:
+            conn.execute('UPDATE makeups SET candidate_number=NULL')
+            conn.execute('UPDATE looks SET candidate_number=NULL')
+        app.state.db.initialize()
+        app.state.db.initialize()
+        upgraded = detail(client, project_id)
+        assert {item['id']: item['candidate_number'] for item in upgraded['makeups']} == {
+            second_id: makeups[second_id], reused['id']: makeups[first_id],
+        }
+        assert {item['id']: item['candidate_number'] for item in upgraded['looks']} == {
+            copy_id: number for copy_id, number in looks.items() if copy_id != look_id
+        }
+        third_id, = make_makeups(client, project_id, 1, request_id='after-upgrade')
+        assert makeup_state(client, project_id)[third_id]['candidate_number'] == 3
+
+
 def test_makeup_candidates_are_one_makeup_edit_each_of_the_uploaded_photo(app_factory):
     with app_factory(generator=ScriptedGenerator()) as (client, app):
         project = create_project(client)
@@ -53,7 +83,8 @@ def test_makeup_candidates_are_one_makeup_edit_each_of_the_uploaded_photo(app_fa
         ids = make_makeups(client, project['id'], 3)
         calls = app.state.stylist.calls
         assert len(calls) == 3 and all(len(images) == 1 and images[0].stem == project['person_a']['asset_id'] for images, _p, _a in calls)
-        assert all('这一步只化妆、修整皮肤和换背景' in prompt and '发型：' not in prompt for _i, prompt, _a in calls)
+        assert all('这一步只化妆、修整皮肤、补光和换背景' in prompt and '发型：' not in prompt for _i, prompt, _a in calls)
+        assert all('与眼睛同高的正面视角' in prompt and '头部的角度和表情保持' not in prompt for _i, prompt, _a in calls)
         assert '新娘妆色：眼影用玫瑰棕和藕粉色' in calls[0][1]
         state = makeup_state(client, project['id'])
         assert [state[makeup_id]['status'] for makeup_id in ids] == ['ready'] * 3
@@ -65,6 +96,42 @@ def test_makeup_candidates_are_one_makeup_edit_each_of_the_uploaded_photo(app_fa
         # A repeated request creates them once.
         again = client.post(url, json={'client_request_id': 'makeup-city_story-3', 'person': 'a', 'style_id': 'city_story', 'count': 3})
         assert again.status_code == 200 and [item['id'] for item in again.json()] == ids and len(calls) == 3
+
+
+def test_off_angle_front_photo_is_adjusted_only_in_makeup(app_factory, monkeypatch):
+    with app_factory(generator=ScriptedGenerator()) as (client, app):
+        project = create_project(client)
+        monkeypatch.setattr(app.state.photo_preparer, 'front_pose', lambda content: 'adjust')
+        url = f"/api/projects/{project['id']}/makeups"
+        for person, style in (('a', 'city_story'), ('b', None)):
+            response = client.post(f'{url}/skip', json={'person': person, 'style_id': style})
+            assert response.status_code == 422
+            assert response.json()['detail']['code'] == 'front_photo_required'
+            assert '更正面的照片' in response.json()['detail']['message']
+            response = client.post(url, json={'client_request_id': f'angle-{person}', 'person': person,
+                                              'style_id': style, 'count': 1})
+            assert response.status_code == 201, response.text
+        wait_until(lambda: makeup_state(client, project['id']),
+                   lambda makeups: len(makeups) == 2 and all(item['status'] == 'ready' for item in makeups.values()))
+        assert len(app.state.stylist.calls) == 2
+        assert all('将头部转到自然正面' in prompt and '头部的角度和表情保持' not in prompt
+                   for _images, prompt, _ratio in app.state.stylist.calls)
+        make_bride_looks(client, project['id'], ['keep'])
+        assert '将头部转到自然正面' not in app.state.stylist.calls[-1][1]
+
+
+def test_existing_unusable_front_photo_cannot_start_makeup(app_factory, monkeypatch):
+    with app_factory(generator=ScriptedGenerator()) as (client, app):
+        project = create_project(client)
+        monkeypatch.setattr(app.state.photo_preparer, 'front_pose', lambda content: 'unusable')
+        url = f"/api/projects/{project['id']}/makeups"
+        body = {'person': 'a', 'style_id': 'city_story'}
+        for response in (client.post(url, json={**body, 'client_request_id': 'old-angle', 'count': 1}),
+                         client.post(f'{url}/skip', json=body)):
+            assert response.status_code == 422
+            assert response.json()['detail']['code'] == 'front_photo_required'
+        assert makeup_state(client, project['id']) == {}
+        assert app.state.stylist.calls == []
 
 
 def test_bride_looks_are_hair_edits_of_the_selected_makeup(app_factory):
@@ -294,6 +361,48 @@ def test_a_reused_look_shares_side_looks_made_after_the_reuse(app_factory):
         assert len(app.state.stylist.calls) == calls + 3
 
 
+def test_new_looks_follow_their_shared_makeup_without_changing_selection(app_factory, monkeypatch):
+    from app.prompts import UPDO_STYLES
+    from app.styling import backfill_shared_looks
+
+    monkeypatch.setitem(UPDO_STYLES, 'flower_house', UPDO_STYLES['chinese_traditional'])
+    with app_factory(concurrency=1) as (client, app):
+        project_id = create_project(client)['id']
+        makeup_id, = make_makeups(client, project_id, 1)
+        existing_id, = make_bride_looks(client, project_id, ['low_bun'], request_id='before-reuse')
+        targets = ('forest_film', 'flower_house')
+        target_makeups = {style: client.post(f'/api/makeups/{makeup_id}/reuse', json={'style_id': style})
+                          .raise_for_status().json()['id'] for style in targets}
+        previous = detail(client, project_id)['style_looks']
+        calls = len(app.state.stylist.calls)
+        bun_id, waves_id = make_bride_looks(client, project_id, ['chinese_bun', 'soft_waves'], request_id='after-reuse')
+        result = detail(client, project_id)
+        by_id = {item['id']: item for item in result['looks']}
+        bun_copies = {item['style_id']: item for item in result['looks'] if item['asset_id'] == by_id[bun_id]['asset_id']}
+        assert set(bun_copies) == {'city_story', *targets}
+        for style in targets:
+            copy = bun_copies[style]
+            assert copy['candidate_number'] == by_id[bun_id]['candidate_number']
+            assert copy['makeup_id'] == target_makeups[style] and copy['usable'] and not copy['selected']
+            assert result['style_looks'][style] == previous[style]
+        assert {item['style_id'] for item in result['looks'] if item['asset_id'] == by_id[waves_id]['asset_id']} == {
+            'city_story', 'forest_film',
+        }
+        assert len(app.state.stylist.calls) == calls + 2
+
+        client.delete(f"/api/looks/{bun_copies['forest_film']['id']}").raise_for_status()
+        with app.state.db.connect(write=True) as conn:
+            conn.execute('DELETE FROM looks WHERE id=?', (bun_copies['flower_house']['id'],))
+            backfill_shared_looks(conn)
+            backfill_shared_looks(conn)
+        repaired = detail(client, project_id)
+        matching = [item for item in repaired['looks'] if item['asset_id'] == by_id[bun_id]['asset_id']]
+        assert sorted(item['style_id'] for item in matching) == ['city_story', 'flower_house']
+        assert all(item['candidate_number'] == by_id[bun_id]['candidate_number'] for item in matching)
+        assert repaired['style_looks']['flower_house'] == previous['flower_house']
+        assert by_id[existing_id]['usable'] and len(app.state.stylist.calls) == calls + 2
+
+
 def test_only_a_usable_makeup_can_be_reused(app_factory):
     with app_factory(generator=ScriptedGenerator()) as (client, app):
         project = create_project(client)
@@ -451,7 +560,7 @@ def test_the_glasses_switch_takes_them_off_in_the_makeup_and_its_hair_and_side_l
         assert makeup_state(client, project['id'])[off]['remove_glasses'] is True
 
 
-def test_the_bride_may_pick_an_alternate_colour_family_and_her_shots_name_it(app_factory):
+def test_the_bride_may_pick_an_alternate_colour_family_and_her_shots_keep_the_look(app_factory):
     """V7.162 (user: 复古妆：在妆容里加一个可选的「复古红唇、清楚的眉形」档位，你选了才用，默认不变): a makeup may be in one
     of the style's alternate colour families; without one it is the recommended one, and the shot names what she wears."""
     from app.prompts import MAKEUP_COLOR_BY_ID, MakeupWorn, compose_moment_prompt
@@ -475,4 +584,5 @@ def test_the_bride_may_pick_an_alternate_colour_family_and_her_shots_name_it(app
     assert shot_makeup_style({**look, 'makeup_color': 'rose_bean'}) == 'french_couture'
     shot = compose_moment_prompt('french_couture', '两人并肩站着看镜头。', '3:4', scene=1, styled=True,
                                  outfit='french_lace_offshoulder', makeup_style=shot_makeup_style(look))
-    assert '新娘妆色：' + MAKEUP_COLOR_BY_ID['vintage_red'].text in shot and MAKEUP_COLOR_BY_ID['rose_bean'].text not in shot
+    assert '新娘保持原有妆容的色彩、浓度与质感' in shot
+    assert '新娘妆色：' not in shot and '新娘妆面：' not in shot

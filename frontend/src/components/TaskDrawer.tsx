@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   api,
+  assetUrl,
   BATCH_STATUS_LABEL,
   BATCH_TYPE_LABEL,
   TASK_STATUS_LABEL,
@@ -241,6 +242,7 @@ function TaskList({
   onTaskAction: (run: () => Promise<unknown>, done?: string) => Promise<void>;
 }) {
   const { confirm, dialog } = useConfirm();
+  const [inputsTaskId, setInputsTaskId] = useState<string | null>(null);
   const tasks = usePolledResource(
     () => api.listTasks({ batch_id: batchId }),
     [batchId],
@@ -257,51 +259,81 @@ function TaskList({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       {tasks.data.map((t) => (
-        <div key={t.id} className="task-row">
-          <div>
+        <div key={t.id}>
+          <div className="task-row">
             <div>
-              {TASK_STATUS_LABEL[t.status]}
-              {t.regenerate_mode && <span className="muted"> · {VERSION_MODE_LABEL[t.regenerate_mode]}</span>}
-              {t.model && <span className="muted"> · {t.model}</span>}
+              <div>
+                {TASK_STATUS_LABEL[t.status]}
+                {t.regenerate_mode && <span className="muted"> · {VERSION_MODE_LABEL[t.regenerate_mode]}</span>}
+                {t.model && <span className="muted"> · {t.model}</span>}
+              </div>
+              {t.error_message && <div className="error-text">{t.error_message}</div>}
             </div>
-            {t.error_message && <div className="error-text">{t.error_message}</div>}
+            <div className="task-row-actions">
+              {t.face_fix_inputs.length > 0 && (
+                <button className="btn btn-ghost btn-sm" onClick={() => setInputsTaskId(inputsTaskId === t.id ? null : t.id)}>
+                  {inputsTaskId === t.id ? "收起输入图" : "查看输入图"}
+                </button>
+              )}
+              {(t.status === "failed" || t.status === "interrupted") && (
+                <button className="btn btn-sm" onClick={() => run(() => api.retryTask(t.id), "已重新提交")}>
+                  重试
+                </button>
+              )}
+              {t.status === "waiting" && (
+                <button className="btn btn-sm" onClick={() => run(() => api.pauseTask(t.id), "已暂停")}>
+                  暂停
+                </button>
+              )}
+              {t.status === "held" && (
+                <button className="btn btn-gold btn-sm" onClick={() => run(() => api.continueTask(t.id), "已继续")}>
+                  继续
+                </button>
+              )}
+              {(t.status === "waiting" || t.status === "held") && (
+                <button className="btn btn-ghost btn-sm" onClick={() => run(() => api.cancelTask(t.id), "已取消")}>
+                  取消
+                </button>
+              )}
+              {t.status === "running" && (
+                <button
+                  className="btn btn-danger btn-sm"
+                  title="请求已经发出，可能已经扣费；中断后结果不会保存"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "中断这个任务",
+                      message: "请求已经发出，服务商那边停不下来，可能已经扣费；中断后结果回来也不会保存。",
+                      confirmText: "中断",
+                      danger: true,
+                    });
+                    if (ok) await run(() => api.cancelTask(t.id), "已中断，结果回来后不会保存");
+                  }}
+                >
+                  中断
+                </button>
+              )}
+            </div>
           </div>
-          {(t.status === "failed" || t.status === "interrupted") && (
-            <button className="btn btn-sm" onClick={() => run(() => api.retryTask(t.id), "已重新提交")}>
-              重试
-            </button>
-          )}
-          {t.status === "waiting" && (
-            <button className="btn btn-sm" onClick={() => run(() => api.pauseTask(t.id), "已暂停")}>
-              暂停
-            </button>
-          )}
-          {t.status === "held" && (
-            <button className="btn btn-gold btn-sm" onClick={() => run(() => api.continueTask(t.id), "已继续")}>
-              继续
-            </button>
-          )}
-          {(t.status === "waiting" || t.status === "held") && (
-            <button className="btn btn-ghost btn-sm" onClick={() => run(() => api.cancelTask(t.id), "已取消")}>
-              取消
-            </button>
-          )}
-          {t.status === "running" && (
-            <button
-              className="btn btn-danger btn-sm"
-              title="请求已经发出，可能已经扣费；中断后结果不会保存"
-              onClick={async () => {
-                const ok = await confirm({
-                  title: "中断这个任务",
-                  message: "请求已经发出，服务商那边停不下来，可能已经扣费；中断后结果回来也不会保存。",
-                  confirmText: "中断",
-                  danger: true,
-                });
-                if (ok) await run(() => api.cancelTask(t.id), "已中断，结果回来后不会保存");
-              }}
-            >
-              中断
-            </button>
+          {inputsTaskId === t.id && (
+            <div className="face-fix-input-gallery">
+              {t.face_fix_inputs.map((input) => (
+                <section key={input.role}>
+                  <h4>{input.role === "bride" ? "新娘" : "新郎"}</h4>
+                  <div className="face-fix-input-images">
+                    {[
+                      [input.clean_asset_id, "干净裁图"],
+                      [input.marked_asset_id, "红标裁图"],
+                      [input.reference_asset_id, "造型照"],
+                    ].map(([assetId, label]) => (
+                      <figure key={assetId}>
+                        <img src={assetUrl(assetId)} alt={`${input.role === "bride" ? "新娘" : "新郎"}${label}`} />
+                        <figcaption>{label}</figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
           )}
         </div>
       ))}

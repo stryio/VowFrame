@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useMatch } from "react-router-dom";
 import { api, ApiError, isGenerating, type ProjectDetail } from "../api";
 import { readCurrentProjectId, usePolledResource, writeCurrentProjectId } from "../hooks";
 import { TaskDrawer } from "./TaskDrawer";
+import { FaceScoreDisplayContext, type FaceScoreModel } from "./FaceScore";
 
 interface CurrentProject {
   project: ProjectDetail | null;
@@ -28,6 +29,7 @@ export function Layout() {
   const routeProjectId = workspaceMatch?.params.projectId ?? null;
   const [projectId, setProjectId] = useState<string | null>(routeProjectId ?? readCurrentProjectId());
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [faceScoreModel, setFaceScoreModel] = useState<FaceScoreModel>("arcface");
   const { pathname } = useLocation();
   const contentRef = useRef<HTMLElement>(null);
 
@@ -35,6 +37,10 @@ export function Layout() {
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
   }, [pathname]);
+
+  useEffect(() => {
+    api.settings().then((settings) => setFaceScoreModel(settings.face_score_model)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (routeProjectId) {
@@ -65,6 +71,7 @@ export function Layout() {
   };
 
   return (
+    <FaceScoreDisplayContext.Provider value={{ model: faceScoreModel, setModel: setFaceScoreModel }}>
     <CurrentProjectContext.Provider value={ctx}>
       <div className="app">
         <aside className="sidebar">
@@ -127,5 +134,6 @@ export function Layout() {
         />
       )}
     </CurrentProjectContext.Provider>
+    </FaceScoreDisplayContext.Provider>
   );
 }

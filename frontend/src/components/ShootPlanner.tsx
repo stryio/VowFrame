@@ -66,6 +66,7 @@ export function ShootPlanner({
 }) {
   const [phase, setPhase] = useState<Phase>("setup");
   const [count, setCount] = useState(8);
+  const [requestedLandscapeCount, setRequestedLandscapeCount] = useState(0);
   const [purpose, setPurpose] = useState<ShootPurpose>("album");
   const [actionsText, setActionsText] = useState("");
   // V7.187: 强制正脸, off by default; the director's own gaze rules give more variety.
@@ -98,7 +99,10 @@ export function ShootPlanner({
     setError(null);
     setPhase("writing");
     try {
-      setDraft(await api.createDraft(projectId, preview.id, count, purpose, actions, purpose === "album" && frontFaces));
+      setDraft(await api.createDraft(
+        projectId, preview.id, count, purpose, actions, purpose === "album" && frontFaces,
+        purpose === "album" ? requestedLandscapeCount : 0,
+      ));
       setPhase("review");
     } catch (err) {
       setError(message(err));
@@ -158,7 +162,7 @@ export function ShootPlanner({
             <h2>用「{preview.style_name}」拍一组</h2>
             <p>
               {phase === "review"
-                ? "AI 导演写好了这一组的拍摄瞬间。不喜欢的可以换一个、改景别、写下你想要的动作让导演重写，或直接修改文字，确认后才开始生成图片。"
+                ? "AI 导演写好了这一组的拍摄瞬间。你可以换动作、改景别或画幅，也可以修改描述文字。确认方案后才开始生成图片。"
                 : "先由 AI 导演按这个风格的场景设计每一张的动作和景别（只花很少的文字费用），你确认后再生成图片。"}
               {shotCount > 0 && phase !== "review" && ` 这个风格已经拍了 ${shotCount} 张，新的一组会避开已拍过的动作。`}
             </p>
@@ -222,7 +226,10 @@ export function ShootPlanner({
                     key={n}
                     type="button"
                     className={`count-option ${count === n ? "active" : ""}`}
-                    onClick={() => setCount(n)}
+                    onClick={() => {
+                      setCount(n);
+                      setRequestedLandscapeCount((current) => Math.min(current, n));
+                    }}
                     disabled={phase === "writing"}
                   >
                     {n}
@@ -230,6 +237,23 @@ export function ShootPlanner({
                 ))}
               </div>
             </div>
+            {purpose === "album" && (
+              <label className="field">
+                <span className="field-label">横版张数</span>
+                <select
+                  className="input"
+                  value={requestedLandscapeCount}
+                  disabled={phase === "writing"}
+                  onChange={(event) => setRequestedLandscapeCount(Number(event.target.value))}
+                >
+                  <option value={0}>0 张（全竖版）</option>
+                  {Array.from({ length: count }, (_, index) => index + 1).map((n) => (
+                    <option key={n} value={n}>{n} 张</option>
+                  ))}
+                </select>
+                <span className="field-hint">本组：竖版 {count - requestedLandscapeCount} 张，横版 {requestedLandscapeCount} 张。AI 导演会挑适合横版的镜头，你也可以在确认方案时逐张调整。</span>
+              </label>
+            )}
             <label className="field">
               <span className="field-label">指定动作（可选）</span>
               <textarea
@@ -430,7 +454,7 @@ function MomentRow({
         ) : editing ? (
           <>
             <input className="input" value={title} maxLength={12} onChange={(e) => setTitle(e.target.value)} />
-            <textarea className="input textarea" value={text} maxLength={220} rows={5} onChange={(e) => setText(e.target.value)} />
+            <textarea className="input textarea" value={text} maxLength={480} rows={8} onChange={(e) => setText(e.target.value)} />
             <div className="moment-actions">
               <button className="btn btn-sm btn-primary" onClick={commit} disabled={!title.trim() || !text.trim()}>
                 保存

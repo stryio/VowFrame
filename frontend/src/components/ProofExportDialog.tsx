@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type ProofOptions } from "../api";
+import { api, GRADE_OPTIONS, type GradeId, type ProofOptions } from "../api";
 
 /** 2026-11-17 (user: 我希望导出可以选择原图导出，也可以选择带不带水印，编号): the choices of one proof export. The
  * last choice is remembered in this browser only; the watermark text itself is a server setting. */
@@ -21,6 +21,43 @@ function saveOptions(options: ProofOptions) {
   } catch {
     // Private windows may refuse storage; the dialog then starts from the defaults next time.
   }
+}
+
+function ExportGradeField({ grade, onChange }: { grade?: GradeId; onChange: (grade?: GradeId) => void }) {
+  const selected = GRADE_OPTIONS.find((option) => option.id === grade);
+  return (
+    <label className="field">
+      <span className="field-label">导出调色</span>
+      <select className="input" value={selected?.id ?? ""} onChange={(event) => {
+        const chosen = GRADE_OPTIONS.find((option) => option.id === event.target.value);
+        onChange(chosen?.id);
+      }}>
+        <option value="">保留当前色调</option>
+        {GRADE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </select>
+      {selected && <span className="field-hint">{selected.note}</span>}
+    </label>
+  );
+}
+
+export function ZipExportDialog({ count, onCancel, onConfirm }: {
+  count: number;
+  onCancel: () => void;
+  onConfirm: (grade?: GradeId) => void;
+}) {
+  const [grade, setGrade] = useState<GradeId>();
+  return (
+    <div className="backdrop" onClick={onCancel}>
+      <div className="card modal" role="dialog" aria-modal="true" aria-labelledby="zip-export-title" onClick={(event) => event.stopPropagation()}>
+        <h2 id="zip-export-title">下载照片（{count} 张）</h2>
+        <ExportGradeField grade={grade} onChange={setGrade} />
+        <div className="modal-actions">
+          <button className="btn btn-ghost" onClick={onCancel}>取消</button>
+          <button className="btn btn-primary" onClick={() => onConfirm(grade)}>下载 ZIP</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function ProofExportDialog({
@@ -65,8 +102,8 @@ export function ProofExportDialog({
             </label>
             <label className={`radio-card ${options.original ? "active" : ""}`}>
               <input type="radio" checked={options.original} onChange={() => setOptions({ ...options, original: true })} />
-              <strong>原图</strong>
-              <span className="field-hint">原尺寸；不加编号和水印时就是原文件，文件更大，上传更慢</span>
+              <strong>原尺寸</strong>
+              <span className="field-hint">保留照片分辨率，文件更大，上传更慢</span>
             </label>
           </div>
           <label className="glasses-toggle">
@@ -86,12 +123,13 @@ export function ProofExportDialog({
               {watermarkText === undefined
                 ? "正在读取水印文字…"
                 : watermarkAvailable
-                  ? `右下角半透明文字：「${watermarkText}」，在「设置 → 选片文件夹」里修改。`
+                  ? `在背景空处斜放「${watermarkText}」，每张最多三处。背景空间不足时少放或跳过。`
                   : "还没有设置水印文字，请先到「设置 → 选片文件夹」里填写。"}
             </span>
           </label>
         </div>
-        <p>选片文件夹只保留这次勾选的照片：新勾的加进去，没勾的移出，编号不变。换了选项后，已有的照片会按新选项重新写一遍。</p>
+        <ExportGradeField grade={options.grade} onChange={(grade) => setOptions({ ...options, grade })} />
+        <p>本次设置只用于勾选的照片，其他已导出的照片会保留。再次导出同一张照片时沿用原编号。</p>
         <div className="modal-actions">
           <button className="btn btn-ghost" onClick={onCancel}>
             取消

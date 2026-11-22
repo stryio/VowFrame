@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS generation_tasks (
     error_code TEXT, error_message TEXT,
     auto_retry_count INTEGER NOT NULL DEFAULT 0 CHECK(auto_retry_count BETWEEN 0 AND 2),
     retry_of_task_id TEXT REFERENCES generation_tasks(id),
-    regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','grade','regional_edit')),
+    regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','grade','regional_edit','makeup')),
     source_version_id TEXT,
     created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
 );
@@ -258,6 +258,7 @@ DEFAULT_BATCH_REFERENCE_MODE = 'prompt_only'
 # V7.33: whether new shots of a live style copy the clothes and the place from its style art.
 STYLE_ART_MODES = ('on', 'off')
 DEFAULT_STYLE_ART_MODE = 'on'
+IMAGE_RESOLUTIONS = ('2K', '4K')
 
 
 class Database:
@@ -311,17 +312,25 @@ class Database:
             add_column('looks', 'hair_prompt TEXT')
             add_column('looks', 'makeup_asset_id TEXT REFERENCES image_assets(id)')
             add_column('looks', 'makeup_face_score REAL')
+            add_column('looks', 'lvface_face_score REAL')
+            add_column('looks', 'lvface_makeup_face_score REAL')
             add_column('looks', 'selected_by TEXT')
             add_column('looks', 'makeup_id TEXT REFERENCES makeups(id)')
             add_column('looks', 'makeup_style_id TEXT')
             add_column('looks', 'jewelry_id TEXT')  # V7.61: the bride's earrings and necklace, none if null
             add_column('makeups', 'makeup_style_id TEXT')
+            add_column('makeups', 'lvface_face_score REAL')
             self._upgrade_makeups(connection)
             for table in ('makeups', 'looks'):
                 add_column(table, 'retouch_settings TEXT CHECK(retouch_settings IS NULL OR json_valid(retouch_settings))')
                 add_column(table, "prompt_language TEXT NOT NULL DEFAULT 'default' CHECK(prompt_language IN ('default','zh','en'))")
+                add_column(table, 'regional_edit_snapshot TEXT CHECK(regional_edit_snapshot IS NULL OR json_valid(regional_edit_snapshot))')
+                add_column(table, 'candidate_number INTEGER CHECK(candidate_number > 0)')
+            self._number_styling_candidates(connection)
+            add_column('looks', 'synced_candidate INTEGER NOT NULL DEFAULT 0 CHECK(synced_candidate IN (0,1))')
             add_column('image_assets', 'source_asset_id TEXT REFERENCES image_assets(id)')
             add_column('photo_versions', 'face_scores TEXT')
+            add_column('photo_versions', 'lvface_scores TEXT')
             add_column('photo_versions', 'size_warning TEXT')
             # V7.127: what face_scores were measured against; 'upload' = the person's uploaded front photos. Scores of
             # older versions (NULL: the looks since V7.33) are measured again at start.
@@ -514,6 +523,34 @@ class Database:
                            "project_id,style_id,COALESCE(room_id,''),COALESCE(outfit_id,'')) WHERE kind='preview'")
 
     @staticmethod
+    def _number_styling_candidates(connection: sqlite3.Connection):
+        for table, front_only in (('makeups', ''), ('looks', " AND angle='front'")):
+            if connection.execute(f'SELECT 1 FROM {table} WHERE candidate_number IS NULL{front_only} LIMIT 1').fetchone():
+                connection.execute(f'''
+                    WITH grouped AS (
+                        SELECT id, project_id, MIN(rowid) OVER (
+                            PARTITION BY project_id, image_asset_id, CASE WHEN image_asset_id IS NULL THEN id END
+                        ) AS first_row
+                        FROM {table} WHERE 1=1{front_only}
+                    ), numbered AS (
+                        SELECT id, DENSE_RANK() OVER (PARTITION BY project_id ORDER BY first_row) AS number FROM grouped
+                    )
+                    UPDATE {table} SET candidate_number=(SELECT number FROM numbered WHERE numbered.id={table}.id)
+                    WHERE candidate_number IS NULL{front_only}
+                ''')
+            connection.execute(f'CREATE INDEX IF NOT EXISTS {table}_candidate_number ON {table}(project_id,candidate_number)')
+            trigger_front = " AND NEW.angle='front'" if front_only else ''
+            connection.execute(f'''
+                CREATE TRIGGER IF NOT EXISTS {table}_assign_candidate_number AFTER INSERT ON {table}
+                WHEN NEW.candidate_number IS NULL{trigger_front}
+                BEGIN
+                    UPDATE {table} SET candidate_number=(
+                        SELECT COALESCE(MAX(candidate_number),0)+1 FROM {table} WHERE project_id=NEW.project_id
+                    ) WHERE id=NEW.id;
+                END
+            ''')
+
+    @staticmethod
     def _backfill_photo_owners(connection: sqlite3.Connection):
         """Photos uploaded before the photo history: the current photos are known from the project columns, and a
         replaced front photo from the front looks and makeups made from it. A replaced photo nothing was made from
@@ -555,7 +592,7 @@ class Database:
         needs_rebuild = (
             'regenerate_mode' not in columns or slot_foreign_key is not None
             or "'regional_edit'" not in table_sql or 'moment_title' not in columns
-            or "'grade'" not in table_sql  # V7.146: colour grades
+            or "'grade'" not in table_sql or "'makeup'" not in table_sql  # finished-photo makeup
             or 'source_version_id' not in columns
         )
         if not needs_rebuild:
@@ -579,7 +616,7 @@ class Database:
                 error_code TEXT, error_message TEXT,
                 auto_retry_count INTEGER NOT NULL DEFAULT 0 CHECK(auto_retry_count BETWEEN 0 AND 2),
                 retry_of_task_id TEXT REFERENCES generation_tasks_new(id),
-                regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','grade','regional_edit')),
+                regenerate_mode TEXT CHECK(regenerate_mode IS NULL OR regenerate_mode IN ('same','identity_boost','change_pose','change_shot','face_swap','face_fix','hand_fix','wash','grade','regional_edit','makeup')),
                 source_version_id TEXT,
                 created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
             )
@@ -690,6 +727,36 @@ class Database:
             connection.execute(
                 "INSERT INTO app_settings (key,value) VALUES ('gpt_quality',?) "
                 'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (quality,))
+
+    def get_image_resolution(self, kind: str, default: str = '2K') -> str:
+        if kind not in ('preview', 'photo'):
+            raise ValueError('unsupported image resolution kind')
+        fallback = default if default in IMAGE_RESOLUTIONS else '2K'
+        with self.connect() as connection:
+            row = connection.execute('SELECT value FROM app_settings WHERE key=?',
+                                     (f'{kind}_resolution',)).fetchone()
+        value = row['value'] if row else fallback
+        return value if value in IMAGE_RESOLUTIONS else fallback
+
+    def set_image_resolution(self, kind: str, resolution: str):
+        if kind not in ('preview', 'photo') or resolution not in IMAGE_RESOLUTIONS:
+            raise ValueError('unsupported image resolution')
+        with self.connect(write=True) as connection:
+            connection.execute('INSERT INTO app_settings (key,value) VALUES (?,?) '
+                               'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                               (f'{kind}_resolution', resolution))
+
+    def get_face_score_model(self) -> str:
+        with self.connect() as connection:
+            row = connection.execute("SELECT value FROM app_settings WHERE key='face_score_model'").fetchone()
+        return row['value'] if row and row['value'] in ('arcface', 'lvface') else 'arcface'
+
+    def set_face_score_model(self, model: str):
+        if model not in ('arcface', 'lvface'):
+            raise ValueError('unsupported face score model')
+        with self.connect(write=True) as connection:
+            connection.execute("INSERT INTO app_settings (key,value) VALUES ('face_score_model',?) "
+                               'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (model,))
 
     def gpt_quality_for(self, model_id: str) -> str | None:
         """The quality a task of this model records (2026-11-16): the current setting for a GPT model, None for others."""

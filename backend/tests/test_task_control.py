@@ -33,7 +33,7 @@ def test_a_paused_batch_holds_its_queue_and_the_follow_ups_until_it_continues(ap
         resumed = client.post(f"/api/batches/{batch['id']}/continue").json()
         assert not resumed['paused']
         wait_batch(client, batch['id'])
-        assert len(generator.calls) == 4  # two samples and their two face fixes
+        assert len(generator.calls) == 6
 
 
 def test_a_single_queued_task_pauses_and_continues(app_factory):

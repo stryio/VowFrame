@@ -35,7 +35,7 @@ def test_gentle_makeup_is_short_and_contains_no_emphatic_default_instructions(mo
     bride = compose_bride_makeup_prompt(level, 'city_story', settings, model_id=model_id)
     groom = compose_groom_retouch_prompt(level, settings, model_id=model_id)
     for prompt in (bride, groom):
-        assert len(prompt) < (200 if model_id == SEEDREAM else 400)
+        assert len(prompt) < (240 if model_id == SEEDREAM else 400)
         assert not any(wording in prompt for wording in STRONG_WORDING)
         assert '头发和发色保持原样' in prompt and '五官结构、脸型特征、眉形' in prompt
         assert '肤色底调和皮肤纹理' in prompt
@@ -60,6 +60,23 @@ def test_gentle_makeup_is_short_and_contains_no_emphatic_default_instructions(mo
         assert '补空缺' not in groom
     else:
         assert '空缺' in groom and '唇色' in groom
+
+
+@pytest.mark.parametrize('model_id', [None, NANO, SEEDREAM])
+def test_front_makeup_prompt_sets_head_pose_and_fills_facial_shadows(model_id):
+    for prompt in (compose_bride_makeup_prompt('natural', 'city_story', model_id=model_id),
+                   compose_groom_retouch_prompt('natural', model_id=model_id)):
+        if model_id == SEEDREAM:
+            assert '平视正脸，偏头或俯仰时转正，表情照原片' in prompt
+        else:
+            assert '与眼睛同高的正面视角' in prompt
+            assert '原照已是平视正脸时沿用原角度' in prompt
+            assert '轻微侧转、歪头、低头或仰头时，将头部转到自然正面' in prompt
+        assert '头部的角度和表情保持' not in prompt
+        assert '表情和头部角度保持原样' not in prompt
+        assert '表情与角度不变' not in prompt
+        assert '正面补光抬亮脸部暗处' in prompt
+        assert '保留原本肤色和自然的明暗过渡' in prompt
 
 
 def test_nano_banana_and_seedream_have_distinct_gentle_wording():
@@ -190,10 +207,10 @@ def test_front_low_bun_prompt_follows_the_look_model(app_factory, provider, mode
             assert [image.stem for image in images] == [look['makeup_asset_id']]
         assert app.state.stylist.models[-1] == model_id
         if model_id == SEEDREAM:
-            assert prompt.startswith('Absolutely do not slim or otherwise change the face.')
+            assert prompt.startswith('Only change her hairstyle; keep everything else unchanged.')
             hair = prompt.split('\n\n')[1]
             assert 'hidden in this front view' in hair and 'single twist in the center of the back of the head' in hair
-            assert 'bun' not in prompt.lower() and 'do not add makeup, brighten the skin' in prompt
+            assert 'bun' not in prompt.lower() and len(prompt) < 700
             with_jewelry = compose_bride_hair_prompt('low_bun', jewelry_id='pearl_studs', model_id=model_id)
             assert with_jewelry.split('\n\n')[-1].startswith('Jewelry: ')
         else:

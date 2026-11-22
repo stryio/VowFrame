@@ -23,6 +23,7 @@ class Grade(NamedTuple):
     file: str
     strength: float
     note: str
+    highlight_warmth_reduction: float = 0.0
 
 
 # Chosen on 2026-11-17 from 227 colour LUTs on flower-house, 主纱, 街拍, 海岛 and 韩系 pictures (data/style-review/
@@ -41,12 +42,17 @@ GRADES = (
     # vs 52). Baked into one table: Portra 160 at 70%, then the midtones darkened (each channel ** 1.35), which keeps the
     # whitest whites and the blacks.
     Grade('french_portra', '法式 Portra 160', 'french_portra160.npy', 1.0, '暖黄偏橄榄、压暗中间调，适合法式室内'),
+    Grade('french_reference', '法式复古参考色', 'french_portra160.npy', 1.0, '基于法式 Portra 160，稍收白纱黄调，保留象牙白',
+          highlight_warmth_reduction=0.16),
+    Grade('french_soft', '法式复古轻调', 'french_portra160.npy', 0.20, '淡淡胶片感，略收白纱的黄调，保留窗光和自然肤色',
+          highlight_warmth_reduction=0.22),
     # V7.166 (user pasted a street recipe: Portra 400 at 30-50%, highlights -25, shadows +10, sat -10, yellow -15,
     # green -20, slightly warm, lifted blacks, grain; … Portra 400 40% + 参数（阴影加深）): on the 8 latest 街拍 shots the
     # references have far deeper shadows (28% vs 16%), so the shadows are pressed down instead of lifted and the blacks
     # stay; contrast +12. Portra 400 2 at 40%, then highlights -25, shadows deeper, contrast +12, saturation -10 (yellow
     # -15, green -20 more), R x1.02 B x0.975, baked into one table. No grain (a table cannot hold noise).
     Grade('city_portra', '街拍 Portra 400', 'city_portra400.npy', 1.0, '收高光、压深阴影、黄绿更克制，适合晴天街拍'),
+    Grade('city_reference', '街拍参考色', 'city_reference.npy', 1.0, '白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次'),
     # V7.172 (user pasted a 喜嫁 recipe: Kodak 2383 at 25-40%, contrast +10, highlights -25, shadows +10, warm, red sat
     # -5..-12, orange lightness +5..+10, yellow sat -10, blacks deeper … 那就喜嫁丝绒吧): on the 7 latest 喜嫁 pictures
     # the reds were already brighter and more saturated than the references (chroma 59 vs 49) and every grade pushed
@@ -68,14 +74,8 @@ GRADES = (
     Grade('xijia_portra', '喜嫁 Portra 160', 'xijia_portra160.npy', 1.0, '红色鲜明不刺眼、肤色红润，适合喜嫁'),
 )
 GRADE_BY_ID = {grade.id: grade for grade in GRADES}
-DEFAULT_GRADE = 'ektar'
-STYLE_GRADES = {'korean_fresh': 'cool', 'french_couture': 'french_portra', 'city_story': 'city_portra',
-                'chinese_celebration': 'xijia_portra'}  # V7.152 gave 森系胶片 portra_pushed; the user went back to Ektar the same day
-
-
-def style_grade(style_id: str | None) -> str:
-    """The grade a style's pictures get when none is chosen."""
-    return STYLE_GRADES.get(style_id or '', DEFAULT_GRADE)
+DEFAULT_GRADE = 'xijia_velvet'
+DEFAULT_GRADE_BY_STYLE = {'french_couture': 'french_soft'}
 
 
 def _cube(grade: Grade) -> np.ndarray:
@@ -96,6 +96,18 @@ def _lookup(cube: np.ndarray, rgb: np.ndarray) -> np.ndarray:
     return low * (1 - fb) + high * fb
 
 
+def _reduce_highlight_warmth(rgb: np.ndarray, strength: float) -> np.ndarray:
+    """Move bright, lightly tinted yellow pixels toward gray at the same luma."""
+    red, green, blue = np.moveaxis(rgb, -1, 0)
+    luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    channel_spread = rgb.max(axis=-1) - rgb.min(axis=-1)
+    highlights = np.clip((luma - 0.76) / 0.16, 0, 1)
+    near_neutral = np.clip((0.15 - channel_spread) / 0.10, 0, 1)
+    yellow = np.clip((np.minimum(red, green) - blue) / 0.04, 0, 1)
+    weight = strength * highlights * near_neutral * yellow
+    return rgb + weight[..., None] * (luma[..., None] - rgb)
+
+
 def grade_image(image: Image.Image, grade_id: str) -> Image.Image:
     grade = GRADE_BY_ID[grade_id]
     cube = _cube(grade)
@@ -104,6 +116,8 @@ def grade_image(image: Image.Image, grade_id: str) -> Image.Image:
     for top in range(0, source.shape[0], _ROWS_PER_CHUNK):
         strip = source[top:top + _ROWS_PER_CHUNK].astype(np.float32) / 255
         graded = strip + grade.strength * (_lookup(cube, strip) - strip)
+        if grade.highlight_warmth_reduction:
+            graded = _reduce_highlight_warmth(graded, grade.highlight_warmth_reduction)
         out[top:top + _ROWS_PER_CHUNK] = (np.clip(graded, 0, 1) * 255 + 0.5).astype(np.uint8)
     return Image.fromarray(out, 'RGB')
 

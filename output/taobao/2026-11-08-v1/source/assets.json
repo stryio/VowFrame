@@ -1,0 +1,162 @@
+[
+  {
+    "key": "french",
+    "name": "法式复古",
+    "source": "data/examples_raw/styles/french_couture.jpg",
+    "asset": "assets/french.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "bridal",
+    "name": "主纱系列",
+    "source": "data/examples_raw/styles/minimal_bridal.jpg",
+    "asset": "assets/bridal.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "forest",
+    "name": "森系胶片",
+    "source": "data/examples_raw/styles/forest_film.jpg",
+    "asset": "assets/forest.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "city",
+    "name": "街拍故事",
+    "source": "data/examples_raw/styles/city_story.jpg",
+    "asset": "assets/city.jpg",
+    "source_size": [
+      1536,
+      2048
+    ]
+  },
+  {
+    "key": "sea",
+    "name": "海岸海岛",
+    "source": "data/style-review/seaside-example/seaside_sunset.jpg",
+    "asset": "assets/sea.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "celebration",
+    "name": "喜嫁新中式",
+    "source": "data/style-review/xijia-example/chinese_celebration_b.jpg",
+    "asset": "assets/celebration.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "lawn",
+    "name": "森系草坪",
+    "source": "data/style-review/lawn-example/garden_lawn.jpg",
+    "asset": "assets/lawn.jpg",
+    "source_size": [
+      1536,
+      2048
+    ]
+  },
+  {
+    "key": "flower",
+    "name": "花房",
+    "source": "data/style-review/flowerhouse-example/flower_house.jpg",
+    "asset": "assets/flower.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "piano",
+    "name": "钢琴角",
+    "source": "backend/app/room_images/french_couture/piano_corner/1_piano.jpg",
+    "asset": "assets/piano.jpg",
+    "source_size": [
+      4096,
+      2304
+    ]
+  },
+  {
+    "key": "green",
+    "name": "绿植老墙",
+    "source": "backend/app/room_images/french_couture/green_wall/1_greenery.jpg",
+    "asset": "assets/green.jpg",
+    "source_size": [
+      4096,
+      2731
+    ]
+  },
+  {
+    "key": "door",
+    "name": "木门窗厅",
+    "source": "backend/app/room_images/french_couture/wood_door/1_hall.jpg",
+    "asset": "assets/door.jpg",
+    "source_size": [
+      4096,
+      2731
+    ]
+  },
+  {
+    "key": "window",
+    "name": "高窗纱帘",
+    "source": "data/style-review/french-scenes/v7-reference-4k/01_tall_window.png",
+    "asset": "assets/window.jpg",
+    "source_size": [
+      4096,
+      2304
+    ]
+  },
+  {
+    "key": "french_pose",
+    "name": "另一种互动构图",
+    "source": "data/style-review/v720/sets/french_couture/02.jpg",
+    "asset": "assets/french_pose.jpg",
+    "source_size": [
+      864,
+      1152
+    ]
+  },
+  {
+    "key": "outfit_lace",
+    "name": "一字肩蕾丝鱼尾长纱",
+    "source": "backend/app/outfit_images/french_lace_offshoulder.jpg",
+    "asset": "assets/outfit_lace.jpg",
+    "source_size": [
+      2048,
+      1536
+    ]
+  },
+  {
+    "key": "outfit_satin",
+    "name": "薄纱长袖缎面鱼尾",
+    "source": "backend/app/outfit_images/french_illusion_satin.jpg",
+    "asset": "assets/outfit_satin.jpg",
+    "source_size": [
+      2048,
+      1536
+    ]
+  },
+  {
+    "key": "outfit_hat",
+    "name": "挂脖褶皱蓬裙礼帽",
+    "source": "backend/app/outfit_images/french_hat_ballgown.jpg",
+    "asset": "assets/outfit_hat.jpg",
+    "source_size": [
+      2048,
+      1536
+    ]
+  }
+]

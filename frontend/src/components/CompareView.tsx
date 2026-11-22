@@ -16,6 +16,7 @@ export interface CompareItem {
   title: string;
   subtitle?: string;
   scores?: FaceScores | null;
+  lvfaceScores?: FaceScores | null;
   actions?: CompareAction[];
 }
 
@@ -114,7 +115,7 @@ export function CompareView({
                   <button className="compare-chip-label" onClick={() => setBase(index)} title="设为默认显示">
                     <span>{item.title}</span>
                     {item.subtitle && <span className="compare-sub">{item.subtitle}</span>}
-                    <FaceScore scores={item.scores} />
+                    <FaceScore scores={item.scores} lvfaceScores={item.lvfaceScores} />
                   </button>
                   <Actions actions={item.actions} />
                 </div>
@@ -136,7 +137,7 @@ export function CompareView({
                 <div className="compare-cell-title">
                   <span>{item.title}</span>
                   {item.subtitle && <span className="compare-sub">{item.subtitle}</span>}
-                  <FaceScore scores={item.scores} />
+                  <FaceScore scores={item.scores} lvfaceScores={item.lvfaceScores} />
                 </div>
                 <ZoomPane layers={[item.assetId]} shown={0} />
                 <Actions actions={item.actions} />

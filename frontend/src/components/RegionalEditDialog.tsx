@@ -39,9 +39,7 @@ function translateCircle(move: CircleMove, point: Point): Stroke {
   return { ...move.original, points: move.original.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
 }
 
-// V7.121 (2026-11-15, user: 把这段设成默认修手要求吧): both people's visible hands, sized to their own bodies, round
-// fingertips; works with or without a mark. No ring is named: naming one drew rings on bare hands.
-const HAND_INSTRUCTION = "两人露出来的手都按各自的体型画成正常大小，手指结构自然、不粘连、不多余，指尖圆润、带指甲，不削尖。手势、握的东西和遮挡关系保持原样，其他地方不改。";
+const HAND_INSTRUCTION = "修正原图中可见的手指粘连、扭曲或握物穿插，保留原来的手势、手腕位置和握物关系。只修正原图中可见的手部问题。不要添加原图没有的内容，包括新的手、手指、戒指、美甲或其他物品。原图被遮挡或看不清的部分保持原样，不凭空补画。";
 
 function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, fill: boolean) {
   const points = stroke.points.map((p) => ({ x: p.x * ctx.canvas.width, y: p.y * ctx.canvas.height }));
@@ -89,10 +87,12 @@ function annotationBlob(size: Point, strokes: Stroke[], kind: Kind): Promise<Blo
     (blob) => blob ? resolve(blob) : reject(new Error("无法导出标记图，请重新绘制后重试")), "image/png"));
 }
 
-export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
-  slot: Slot;
-  /** "hands": opened from 修手, with the hand instruction and the hand-fix model of Settings. */
-  purpose?: "hands";
+export type RegionalEditCandidate = { kind: "looks" | "makeups"; id: string; assetId: string };
+
+export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChanged }: (
+  { slot: Slot; candidate?: never; purpose?: "hands" } |
+  { slot?: never; candidate: RegionalEditCandidate; purpose?: never }
+) & {
   onClose: () => void;
   onChanged: () => Promise<void> | void;
 }) {
@@ -128,12 +128,14 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
   const [analysisNotice, setAnalysisNotice] = useState("");
   const [analysisModel, setAnalysisModel] = useState("");
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const slotId = slot?.id;
   const blockers = usePolledResource(async () => {
-    const tasks = await api.listTasks({ target_slot_id: slot.id });
+    if (!slotId) return [];
+    const tasks = await api.listTasks({ target_slot_id: slotId });
     const superseded = new Set(tasks.map((task) => task.retry_of_task_id).filter(Boolean));
     return tasks.filter((task) => ["waiting", "running", "held"].includes(task.status) && !superseded.has(task.id));
-  }, [slot.id], (tasks) => tasks.length > 0);
-  const blocked = blockers.data === null || blockers.error !== null || blockers.data.length > 0;
+  }, [slotId], (tasks) => tasks.length > 0);
+  const blocked = Boolean(slotId && (blockers.data === null || blockers.error !== null || blockers.data.length > 0));
   const cancelInteraction = () => {
     active.current = null;
     moving.current = null;
@@ -151,7 +153,8 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
   const preferred = useRef("");
   const close = useRef(onClose);
   close.current = onClose;
-  const source = slot.current_version!;
+  const source = slot?.current_version;
+  const sourceAssetId = candidate?.assetId ?? source?.asset_id;
   const changed = () => { requestId.current = crypto.randomUUID(); setError(""); };
   const invalidateSelection = () => {
     if (usedAnalysis) {
@@ -290,7 +293,7 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
   };
 
   const analyze = async (scope: "detect" | "selection", selection: Stroke[] = strokes, selectionKind: Kind = kind) => {
-    if (!size || sending.current || active.current || moving.current || (scope === "selection" && !selection.length)) return;
+    if (!slotId || !source || !size || sending.current || active.current || moving.current || (scope === "selection" && !selection.length)) return;
     sending.current = true;
     setSubmitting(true); setAnalyzing(scope); setError(""); setAnalysisNotice("");
     try {
@@ -301,7 +304,7 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
         data.set("instruction", prompt.trim());
       }
       if (scope === "selection") data.set("annotation", await annotationBlob(size, selection, selectionKind), "selection.png");
-      const result = await api.analyzeHands(slot.id, data);
+      const result = await api.analyzeHands(slotId, data);
       setAnalysis(result);
       setUsedAnalysis(null);
       // A normal or uncertain finding must never silently reuse the preceding diagnosis.
@@ -356,8 +359,8 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
     try {
       const data = new FormData();
       data.set("client_request_id", requestId.current);
-      data.set("source_version_id", source.id);
       data.set("prompt", prompt.trim());
+      if (purpose === "hands") data.set("hand_fix", "true");
       data.set("provider", provider);
       data.set("model", model);
       if (usedAnalysis) data.set("hand_analysis", JSON.stringify(usedAnalysis));
@@ -367,7 +370,15 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
         const blob = await annotationBlob(size, strokes, kind);
         data.set(kind === "reference" || kind === "crop" ? "markup" : kind, blob, `${kind}.png`);
       }
-      await api.regionalEdit(slot.id, data);
+      if (candidate) {
+        data.set("source_asset_id", candidate.assetId);
+        await api.regionalEditCandidate(candidate.kind, candidate.id, data);
+      } else if (slotId && source) {
+        data.set("source_version_id", source.id);
+        await api.regionalEdit(slotId, data);
+      } else {
+        throw new Error("原图不存在，请重新打开编辑器");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "局部编辑提交失败，请重试");
       sending.current = false;
@@ -375,7 +386,7 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
       if (err instanceof ApiError && err.code === "slot_busy") await blockers.refresh();
       return;
     }
-    toast.info("已提交局部编辑任务，原图保留在历史版本中");
+    toast.info(candidate ? "已提交局部编辑，结果将另存为候选" : "已提交局部编辑任务，原图保留在历史版本中");
     onClose();
     try { await onChanged(); } catch (err) { toast.error(err); }
   };
@@ -406,7 +417,7 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
             <p>{purpose === "hands" ? "圈选后分析具体问题，或让 AI 先找出疑似问题手；检查修复要求后再提交。" : "标出需要修改的位置，再描述修改内容。"}</p></div>
           <button className="btn btn-ghost" onClick={onClose} disabled={submitting} aria-label="关闭局部编辑">关闭</button>
         </div>
-        {blockers.data === null && !blockers.error && <p className="field-hint" role="status">正在检查这张照片的任务状态…</p>}
+        {slotId && blockers.data === null && !blockers.error && <p className="field-hint" role="status">正在检查这张照片的任务状态…</p>}
         {blockers.error && <div className="regional-edit-task-notice" role="alert">
           <p>无法读取任务状态，请重试后再提交。当前照片和标记会保留。</p>
           <button className="btn btn-sm" onClick={() => blockers.refresh()}>重新检查任务</button>
@@ -442,7 +453,7 @@ export function RegionalEditDialog({ slot, purpose, onClose, onChanged }: {
             <div ref={viewport.stage} className={`regional-edit-stage ${tool === "pan" ? "is-move-tool" : ""} ${viewport.navigating ? "is-panning" : ""}`}
               {...viewport.handlers}>
               <div className="regional-edit-image" style={{ width: size ? frame.x : "100%", height: size ? frame.y : "100%", transform: viewport.transform }}>
-                <img src={assetUrl(source.asset_id)} alt="待编辑的原照片" draggable={false}
+                <img src={sourceAssetId ? assetUrl(sourceAssetId) : undefined} alt="待编辑的原照片" draggable={false}
                   onLoad={(event) => setSize({ x: event.currentTarget.naturalWidth, y: event.currentTarget.naturalHeight })}
                   onError={() => setImageError(true)} />
                 {size && <canvas ref={canvas} width={canvasWidth}

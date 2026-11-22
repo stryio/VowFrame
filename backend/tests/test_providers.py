@@ -15,7 +15,8 @@ from app.config import Config, load_config
 from app.generator import GeneratorError, OutcomeKind, ProviderGenerator
 from app.main import create_app
 from app.photo_prep import PassthroughPhotoPreparer
-from conftest import PNG, ScriptedGenerator, create_project, ensure_looks, preview_batch, wait_batch
+from conftest import (PNG, ScriptedGenerator, create_director_photo_batch, create_project, ensure_looks,
+                      preview_batch, wait_batch)
 
 KEY_88, KEY_PP = 'sk-88api-test-key', 'sk-pptoken-test-key'
 
@@ -174,3 +175,43 @@ def test_the_gpt_tier_is_a_setting_recorded_on_each_task_and_sent_with_it(app_fa
         assert json.loads(row['model_config_snapshot'])['gpt_quality'] == 'max' and generator.qualities[-1] == 'max'
         # Only GPT models have a tier to record.
         assert app.state.db.gpt_quality_for('gemini-nano-banana-2.1') is None
+
+
+def test_preview_and_photo_resolutions_are_independent_task_settings(app_factory):
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator) as (client, app):
+        settings = client.get('/api/settings').json()
+        assert (settings['preview_resolution'], settings['photo_resolution']) == ('2K', '2K')
+        invalid = client.patch('/api/settings', json={'preview_resolution': '1K'})
+        assert invalid.status_code == 422
+        saved = client.patch('/api/settings', json={'preview_resolution': '4K', 'photo_resolution': '2K'})
+        assert (saved.json()['preview_resolution'], saved.json()['photo_resolution']) == ('4K', '2K')
+
+        project = create_project(client)
+        preview = preview_batch(client, project['id'], style_ids=['city_story'])
+        wait_batch(client, preview['id'])
+        with app.state.db.connect() as conn:
+            preview_snapshot = conn.execute('SELECT model_config_snapshot FROM generation_tasks WHERE batch_id=?',
+                                             (preview['id'],)).fetchone()
+        assert json.loads(preview_snapshot['model_config_snapshot'])['resolution'] == '4K'
+        assert generator.resolutions[-1] == '4K'
+
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        photos = create_director_photo_batch(client, project['id'], slot['id'], request_id='split-resolution', count=4)
+        assert photos.status_code == 201, photos.text
+        wait_batch(client, photos.json()['id'])
+        with app.state.db.connect() as conn:
+            photo_snapshots = conn.execute('SELECT model_config_snapshot FROM generation_tasks WHERE batch_id=?',
+                                           (photos.json()['id'],)).fetchall()
+        assert photo_snapshots
+        assert all(json.loads(row['model_config_snapshot'])['resolution'] == '2K' for row in photo_snapshots)
+        assert generator.resolutions[-4:] == ['2K'] * 4
+
+
+def test_face_score_model_is_a_persisted_display_setting(app_factory):
+    with app_factory(generator=ScriptedGenerator()) as (client, _app):
+        assert client.get('/api/settings').json()['face_score_model'] == 'arcface'
+        assert client.patch('/api/settings', json={'face_score_model': 'other'}).status_code == 422
+        saved = client.patch('/api/settings', json={'face_score_model': 'lvface'})
+        assert saved.status_code == 200 and saved.json()['face_score_model'] == 'lvface'
+        assert client.get('/api/settings').json()['face_score_model'] == 'lvface'

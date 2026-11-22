@@ -92,7 +92,8 @@ def test_photo_batch_reference_modes_stale_and_settings(client_app):
         assert refs[:2] == [preview['styled_asset_ids']['bride'], preview['styled_asset_ids']['groom']]
         assert uploaded_ids(app, refs[:2]) == [project['person_a']['asset_id'], project['person_b']['asset_id']]
         assert len(refs) == 3 and refs[2] == preview['current_version']['asset_id']
-        assert '第一张图是两人的造型照：左边是新娘，右边是新郎。第二张图是风格参考，只参考它的场景、服装、光线和色调，不参考其中的人脸、长相和构图。' in row['prompt']
+        assert '第一张图是两人的造型照：左边是新娘，右边是新郎。第二张图是风格参考，只参考它的场景、服装和色调，不参考其中的人脸、长相和构图。' in row['prompt']
+        assert '具体布光以「镜头」段为准' in row['prompt']
     assert client.get(f"/api/projects/{project['id']}").json()['photos'][0]['is_stale'] is False
     client.post(f"/api/projects/{project['id']}/images", data={'person': 'a'}, files={'file': ('replacement.png', PNG)})
     assert client.get(f"/api/projects/{project['id']}").json()['photos'][0]['is_stale'] is True

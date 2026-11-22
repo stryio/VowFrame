@@ -15,7 +15,8 @@ from app.face_swap import (HELPER_PATH, FaceFusionSwapper, FaceSources, FaceSwap
 from app.task_manager import TaskManager
 from app.prompts import STYLE_BY_ID
 from app.storage import asset_path
-from facefusion_helper.swap import _cuda_face_swapper_used, _face_turn, _facing, _run, _scores, _similarity
+from facefusion_helper.swap import (_cuda_face_swapper_used, _face_turn, _facing, _lvface_embedding,
+                                    _run, _scores, _similarity)
 from conftest import PNG, BlockingGenerator, ScriptedGenerator, create_project, preview_batch, uploaded_ids, wait_batch, wait_until
 
 
@@ -51,6 +52,12 @@ class ScriptedFaceSwapper:
     def score(self, items):
         self.scored.extend(items)
         return [{'bride': 0.55, 'groom': 0.61} for _ in items]
+
+    def score_models(self, items):
+        return {
+            'arcface': self.score(items),
+            'lvface': [{'bride': 0.46, 'groom': 0.52} for _ in items],
+        }
 
 
 class BlockingAuthGenerator:
@@ -644,6 +651,7 @@ def test_a_swap_and_its_source_are_scored_against_the_uploaded_photos(app_factor
         swapped, original = wait_until(lambda: client.get(f'/api/slots/{slot_id}/versions').json(),
                                        lambda versions: len(versions) == 2 and all(version['face_scores'] for version in versions))
         assert original['face_scores'] == swapped['face_scores'] == {'bride': 0.55, 'groom': 0.61}
+        assert original['lvface_scores'] == swapped['lvface_scores'] == {'bride': 0.46, 'groom': 0.52}
         uploads = {project['person_a']['asset_id'], project['person_b']['asset_id']}
         pictures = [item for item in app.state.face_swapper.scored if item.bride != item.groom]
         assert len(pictures) == 2 and all({item.bride.stem, item.groom.stem} == uploads for item in pictures)
@@ -717,6 +725,37 @@ def test_similarity_compares_each_role_with_its_own_photo():
     # The largest face of each gender is the person; a missing face scores None.
     assert _scores(picture, {'bride': bride, 'groom': groom}, order) == {'bride': 0.707, 'groom': -1.0}
     assert _scores(picture[:2], {'bride': bride, 'groom': groom}, order) == {'bride': 0.707, 'groom': None}
+
+
+def test_lvface_embedding_uses_facefusion_alignment_and_lvface_normalization():
+    import numpy
+
+    class Session:
+        def get_inputs(self):
+            return [type('Input', (), {'name': 'data'})()]
+
+        def run(self, _outputs, inputs):
+            self.inputs = inputs
+            return [numpy.array([[3.0, 4.0]], dtype=numpy.float32)]
+
+    class Face:
+        landmark_set = {'5/68': [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)]}
+
+    image = numpy.zeros((112, 112, 3), dtype=numpy.uint8)
+    image[:, :, 0] = 255
+    session = Session()
+    calls = []
+
+    def warp(frame, landmarks, template, size):
+        calls.append((frame, landmarks, template, size))
+        return frame, None
+
+    embedding = _lvface_embedding(image, Face(), session, warp, {})
+    assert calls[0][2:] == ('arcface_112_v2', (112, 112))
+    assert numpy.allclose(embedding, [0.6, 0.8])
+    tensor = session.inputs['data']
+    assert tensor.shape == (1, 3, 112, 112)
+    assert tensor[0, :, 0, 0].tolist() == [-1.0, -1.0, 1.0]
 
 
 def test_scores_measured_against_the_looks_are_measured_again_without_undoing_a_fix(app_factory, tmp_path):

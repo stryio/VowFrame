@@ -29,7 +29,7 @@ def test_director_user_prompt_lists_every_variant_matching_section_7_2():
         '可用的面部朝向（面部清晰的镜头只能用这些）：新娘：front（正面）、left（朝左半侧脸）、right_full（朝右正侧面）；新郎：front（正面）\n\n'
         '请输出 JSON：{"moments": [{"title": "2～12 个汉字的标题", "scene": 所选场景的编号, "faces_clear": true | false, "shot_size": "wide | full | three_quarter | half | close", '
         '"orientation": "portrait | landscape", "bride_facing": "front | left | right | left_full | right_full", '
-        '"groom_facing": "front | left | right | left_full | right_full", "text": "镜头描述，最多 220 个字，以句号结尾"}]}\n'
+        '"groom_facing": "front | left | right | left_full | right_full", "text": "镜头描述，建议 280～400 字，最多 480 个字符，以句号结尾"}]}\n'
         'scene 是数字，只有一个场景时填 1。faces_clear：两人面部清晰可见时为 true，背影、剪影、人物很小或被遮挡的氛围镜头为 false。shot_size 含义：wide 远景，full 全身，three_quarter 七分身，half 半身，close 近景。'
         'orientation 含义：portrait 竖版，landscape 横版。'
         'facing 按画面所见判断，left/right 是脸朝画面左侧/右侧的半侧脸，left_full/right_full 是正侧面；'
@@ -58,9 +58,9 @@ def test_style_direction_reaches_the_director_in_both_reference_modes():
                 assert 'scene 填 1' in text and '场景变体（' not in text
 
 
-def test_text_length_limit_is_220_characters():
-    assert validate_moment(Moment('窗边转圈', 'full', '镜' * 219 + '。', 'portrait')) == []
-    assert any('220' in problem for problem in validate_moment(Moment('窗边转圈', 'full', '镜' * 220 + '。', 'portrait')))
+def test_text_length_limit_is_480_characters():
+    assert validate_moment(Moment('窗边转圈', 'full', '镜' * 479 + '。', 'portrait')) == []
+    assert any('480' in problem for problem in validate_moment(Moment('窗边转圈', 'full', '镜' * 480 + '。', 'portrait')))
 
 
 def test_mock_director_covers_shots_and_avoids_titles():
@@ -171,11 +171,10 @@ def test_draft_and_photo_batch_store_moments(app_factory, monkeypatch):
         tasks = client.get('/api/tasks', params={'batch_id': batch.json()['id']}).json()
         assert all(task['moment_title'] and task['moment_shot_size'] for task in tasks)
         assert all(task['prompt'].split('\n\n')[3].startswith('镜头：') for task in tasks)
-        # Each shot carries the original text of the scene the director chose.
         variants = next(style['variants'] for style in STYLES if style['id'] == 'city_story')
         scenes = [moment['scene'] for moment in draft.json()['moments']]
         assert sorted(task['prompt'].split('\n\n')[2].rsplit('场景：', 1)[1] for task in tasks) == \
-            sorted(variants[scene - 1][1] for scene in scenes)
+            sorted(f'「{variants[scene - 1][0]}」。具体布光以「镜头」段为准。' for scene in scenes)
 
 
 def test_generation_task_migration_adds_moment_columns_and_change_shot(tmp_path):
@@ -278,11 +277,28 @@ def test_welcome_scene_text_replaces_the_shooting_direction_and_drops_area_plays
     assert STYLE_BY_ID['chinese_celebration']['shooting'] in album
     assert '拍摄方向（摄影团队已确定）：' + WELCOME_SHOOTING in welcome
     assert STYLE_BY_ID['chinese_celebration']['shooting'] not in welcome
-    # Look and room are kept.
-    assert STYLE_BY_ID['chinese_celebration']['look'] in welcome
+    assert '视觉语言（摄影团队已确定）' not in welcome
+    assert '场景（' in welcome
     multi = director_scene_text('french_couture', single_variant=False, room='green_wall', welcome=True)
     assert '可以做的互动' not in multi
     assert '可以做的互动' in director_scene_text('french_couture', single_variant=False, room='green_wall')
+
+
+def test_room_director_gets_area_lighting_notes_and_prioritizes_the_scene_image():
+    from app.prompts import STYLE_BY_ID
+    from app.rooms import room_area
+    area = room_area('flower_house', 'sunlit_piano', 1)
+    text = director_scene_text('flower_house', single_variant=True, room='sunlit_piano')
+    assert area.text in text
+    assert '布光资料：' + area.light in text
+    assert STYLE_BY_ID['flower_house']['look'] not in text
+    assert '光线以实景图为准' in text
+    assert '优先依据实景图可见的效果，结合视觉语言和区域布光资料' in SYSTEM_PROMPT
+    assert '整体冷暖和反差，以及本镜头实际可见的环境配色与成像质感' in SYSTEM_PROMPT
+    assert '结合视觉语言和区域布光资料写清主光方向和软硬' in SYSTEM_PROMPT
+    assert '不据此给人物设定年龄、长相或气质' in SYSTEM_PROMPT
+    assert '补光明显弱于主光' in SYSTEM_PROMPT
+    assert '按图判断当前场景的色彩、材质、反差和摄影风格' in SYSTEM_PROMPT
 
 
 def test_welcome_draft_is_stored_and_its_rewrites_stay_welcome(app_factory):
@@ -424,13 +440,17 @@ def test_the_real_director_sends_the_actions_and_rewrites_a_wrong_shot_size(tmp_
     sent = []
 
     def handler(request):
-        sent.append(json.loads(request.content)['messages'][1]['content'])
+        payload = json.loads(request.content)
+        assert payload['model'] == 'gpt-6.2-sol-max'
+        assert payload['reasoning_effort'] == 'medium'
+        sent.append(payload['messages'][1]['content'])
         shot = 'full' if len(sent) == 1 else 'half'
         moment = {'title': '单膝递花', 'scene': 1, 'faces_clear': True, 'shot_size': shot, 'orientation': 'portrait',
-                  'bride_facing': 'front', 'groom_facing': 'front', 'text': '85mm 镜头，平视。新郎单膝跪地把花递给新娘，两人笑着对视。'}
+                  'bride_facing': 'front', 'groom_facing': 'front',
+                  'text': '整体影调：韩系清新室内肖像，暖白墙衬淡粉花束，反差柔和、画面清透。85mm 镜头，平视。新郎单膝跪地把花递给新娘，两人笑着对视。'}
         return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps({'moments': [moment]}, ensure_ascii=False)}}]})
     config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_api_key='director')
-    director = Api88Director(config, model='m', transport=httpx.MockTransport(handler))
+    director = Api88Director(config, model='gpt-6.2-sol-max', transport=httpx.MockTransport(handler))
     moments = director.write_moments('韩系清新', 'scene', 1, kept_shot_requirement('half', 'portrait'), [], scene_count=1,
                                      actions=['新郎单膝跪地递花'], target_shot='half', target_orientation='portrait')
     assert moments[0].shot_size == 'half' and len(sent) == 2
@@ -439,7 +459,91 @@ def test_the_real_director_sends_the_actions_and_rewrites_a_wrong_shot_size(tmp_
     assert 'shot_size 必须为 half' in sent[1]
 
 
+def test_face_matching_uses_labeled_images_and_accepts_an_unmatched_role(tmp_path):
+    import json
+
+    import httpx
+    from PIL import Image
+    from app.config import Config
+    from app.director import Api88Director
+
+    portrait = tmp_path / 'portrait.png'
+    Image.new('RGB', (64, 80)).save(portrait)
+
+    def handler(request):
+        payload = json.loads(request.content)
+        assert 'reasoning_effort' not in payload
+        parts = payload['messages'][1]['content']
+        assert [part['text'] for part in parts[:-1] if part['type'] == 'text'] == [
+            '造型照 bride', '造型照 groom', '候选人脸 1', '候选人脸 2',
+        ]
+        schema = payload['response_format']['json_schema']['schema']
+        assert schema['required'] == ['bride', 'groom']
+        return httpx.Response(200, json={'choices': [{'message': {'content': '{"bride": 2, "groom": null}'}}]})
+
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_api_key='test')
+    director = Api88Director(config, model='gemini-4-carbon', transport=httpx.MockTransport(handler))
+    assert director.match_faces({'bride': portrait, 'groom': portrait}, [portrait, portrait]) == {'bride': 1}
+
+
+def test_the_real_director_retries_when_the_landscape_count_is_wrong(tmp_path):
+    import json
+
+    import httpx
+    from app.config import Config
+    from app.director import Api88Director
+
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)['messages'][1]['content'])
+        moment = {'title': '相视浅笑', 'scene': 1, 'faces_clear': True, 'shot_size': 'half',
+                  'orientation': 'landscape' if len(sent) == 1 else 'portrait',
+                  'bride_facing': 'front', 'groom_facing': 'front',
+                  'text': '整体影调：韩系清新室内肖像，暖白墙衬淡粉花束，反差柔和、画面清透。两人一起看向镜头。'}
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps({'moments': [moment]})}}]})
+
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_api_key='director')
+    director = Api88Director(config, model='m', transport=httpx.MockTransport(handler))
+    moments = director.write_moments('韩系清新', 'scene', 1, _shot_requirement(1), [], scene_count=1, landscape_count=0)
+    assert len(sent) == 2 and moments[0].orientation == 'portrait'
+    assert '画幅要求：整组必须有 0 张横版（orientation 填 landscape），其余 1 张为竖版' in sent[0]
+    assert '横版必须为 0 张，实际为 1 张' in sent[1]
+
+
+def test_director_retries_missing_overall_style_and_passes_it_to_composition(tmp_path):
+    import json
+
+    import httpx
+    from app.config import Config
+    from app.director import Api88Director
+    from app.prompts import compose_moment_prompt, shot_text_from_prompt
+
+    shot = '65mm，胸口高度。右窗斜光照到肩头，炉膛留在暗处。两人站在壁炉旁看向镜头。'
+    styled_shot = '整体影调：复古法式室内肖像，暖调饱满，灰绿墙衬象牙白婚纱，轮廓清楚，带细颗粒。' + shot
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)['messages'][1]['content'])
+        moment = {'title': '炉前相依', 'scene': 1, 'faces_clear': True, 'shot_size': 'half', 'orientation': 'portrait',
+                  'bride_facing': 'front', 'groom_facing': 'front', 'text': styled_shot if len(sent) % 2 == 0 else shot}
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps({'moments': [moment]})}}]})
+
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_api_key='director')
+    director = Api88Director(config, model='m', transport=httpx.MockTransport(handler))
+    scene = director_scene_text('french_couture', room='fireplace', single_variant=True)
+    generated, = director.write_moments('法式复古', scene, 1, _shot_requirement(1), [], scene_count=1)
+    rewritten = director.rewrite_shot('法式复古', scene, shot, 'half', 'portrait')
+    assert len(sent) == 4
+    assert all('text 请先写「整体影调：」' in sent[index] for index in (1, 3))
+    for moment in (generated, rewritten):
+        prompt = compose_moment_prompt('french_couture', moment.text, '3:4', scene=1, room='fireplace', styled=True)
+        assert shot_text_from_prompt(prompt) == styled_shot
+
+
 def test_director_waits_longer_for_model_output_and_reports_read_timeout(tmp_path, caplog):
+    import json
+
     import httpx
     import pytest
 
@@ -454,14 +558,15 @@ def test_director_waits_longer_for_model_output_and_reports_read_timeout(tmp_pat
         raise httpx.ReadTimeout(f'read timed out: {key}', request=request)
 
     config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_pptoken_api_key=key)
-    director = Api88Director(config, model='director-test', provider='pptoken', transport=httpx.MockTransport(handler))
+    director = Api88Director(config, model='gpt-6.1-sol', provider='pptoken', transport=httpx.MockTransport(handler))
 
     with pytest.raises(DirectorFailed) as failure:
         director.write_moments('韩系清新', 'scene', 4, _shot_requirement(4), [], scene_count=1)
 
     assert failure.value.reason == 'AI 导演等待模型响应超时，请稍后再试'
     assert len(requests) == 1
-    assert requests[0].extensions['timeout'] == {'connect': 60, 'read': 120, 'write': 60, 'pool': 60}
+    assert json.loads(requests[0].content)['reasoning_effort'] == 'medium'
+    assert requests[0].extensions['timeout'] == {'connect': 60, 'read': 180, 'write': 60, 'pool': 60}
     assert '[REDACTED]' in caplog.text and key not in caplog.text
 
 
@@ -537,7 +642,8 @@ def test_an_unbounded_style_gets_the_director_without_the_shared_limits():
     loose = system_prompt(True)
     for gone in ('极端机位', '夸张特技', '开怀大笑', '不统一安排露齿笑', '以一个主场景为主'):
         assert gone in SYSTEM_PROMPT and gone not in loose
-    for kept in ('不描述任何五官的固有形态', '避免多人；', '挽手臂只能是新娘挽着新郎', '不描写服装的款式和颜色', '只输出 JSON'):
+    for kept in ('不描述任何五官的固有形态', '避免多人；', '挽手臂只能是新娘挽着新郎',
+                 '服装由摄影团队决定', '参考服饰已有的色块、材质及其受光效果', '必须以「整体影调：」开头', '只输出 JSON'):
         assert kept in loose
     assert '以一个主场景为主' in _shot_requirement(8) and '明显的高处俯拍最多 1 张' in _shot_requirement(8)
     loose_shots = _shot_requirement(8, unbounded=True)

@@ -615,20 +615,19 @@ PREVIEW_MOMENT = '镜头：两人并肩站立，新娘轻挽新郎的手臂，�
 GENERAL_AVOID = '网红脸、整容脸、幼态脸、五官欧美化、磨皮后的塑料皮肤、厚重结块的底妆、面部大面积油光或汗珠、生硬的贴片状发际线、面部被遮挡、多余的人物、手部或手指畸形、人物像抠图贴在背景上、杂乱的地面和背景、影楼廉价感、过度锐化、粗糙的数码噪点、HDR 感、文字和水印'
 # One lighting contract for the director and every generated shot, including the front-facing sample.
 LIGHTING_RULES = (
-    '主光的来源、方向、软硬和色温以所选场景为准，两人按各自的位置和朝向受光，受光处到背光处自然衰减，阴影与光源方向一致。'
-    # V7.97: the two sides of the face follow the set's lighting (喜嫁 is lit flat from the front), not always unequal.
-    '补光只来自合理的环境反射或已明确的拍摄布光，保留既定反差，两侧脸的明暗差按所选场景的布光，不把人物提亮到脱离环境。'
-    '轮廓亮边只出现在场景侧后光实际照到的局部，不添加无来源的发光描边。'
+    '环境光的方向、软硬和色温跟随所选场景。人物光按镜头安排，明确主光方向，让两人依各自的位置和朝向形成可见的受光面与暗侧，明暗过渡有层次，投影与光源方向一致。'
+    '环境反射和画外补光只用于控制暗部，不抹平主光造成的脸部、衣料与背景明暗；补光明显弱于主光，人物亮度与环境协调。'
+    '轮廓亮边只出现在侧后光实际照到的局部。'
 )
-_FACE_CLEAR_SENTENCE = ('两人面部清晰可辨，亮度跟随场景的光线；鼻翼、眼窝、下颌与颈部的自然阴影随光线和头部朝向表现，'
-                        '不为看清面部而抹平，柔光下也保留细微的立体过渡；')
+_FACE_CLEAR_SENTENCE = ('两人面部清晰可辨，亮度按镜头布光并与环境协调；鼻翼、眼窝、下颌与颈部保留随光线和头部朝向形成的明暗差，'
+                        '不为看清面部而抹平；柔光也要有方向，不把两侧脸照成一样亮；')
+_HAND_ANATOMY = '两人的手比例自然、关节清楚，每只手五根手指，相握或相触时能分清各自的手指'
 QUALITY_PARAGRAPH = (
     '画面质感：真实相机拍摄的婚纱摄影作品。' + LIGHTING_RULES +
     '人物脚下或身后、手臂与身体以及相触的衣料之间有自然的接触阴影，深浅与场景光线一致；'
     '脚下的地面和背景都干净整齐、有美感，保留场景本身的材质和空间层次；' + _FACE_CLEAR_SENTENCE +
-    '表情和视线按镜头描写表现，微笑、露齿笑或开怀大笑的程度与当下互动一致，笑容与面部其余表情自然协调；'
-    '两人的手比例自然、关节清楚，每只手五根手指，相握或相触时能分清各自的手指；'
-    '焦外自然虚化，影调与所选场景一致、细节细腻，带有轻微的胶片颗粒感；反差、色彩和光晕按风格决定，'
+    '表情和视线按镜头描写表现，微笑、露齿笑或开怀大笑的程度与当下互动一致，笑容与面部其余表情自然协调；' +
+    _HAND_ANATOMY + '；焦外自然虚化，影调与所选场景一致、细节细腻，带有轻微的胶片颗粒感；反差、色彩和光晕按风格决定，'
     '高光柔和过渡，保留亮部织物纹理和暗部层次，不把所有暗部提亮到同一曝光；白色面料呈现当前光源下合理的冷暖与明暗，黑色礼服保留布料层次；'
     '肤色、皮肤状态与人物参考照片一致，保留当前景别能看见的微纹理、细微色彩变化和已有瑕疵，不额外修饰皮肤；'
     '局部高光随主光方向、头部朝向和妆面出现，柔和克制，不固定添加鼻梁亮条或全脸油亮反光。'
@@ -996,6 +995,12 @@ HAIRSTYLES = (
     # Sleek enough for the Chinese styles' headwear, like an updo.
     Hairstyle('slick_short', '后梳光洁短发', 'bride', ('short',), True,
               '后梳光洁短发，额前和两侧的头发顺着头型向后梳拢，后梳发流清楚，表层服帖、发束之间仍有细微层次；短发发尾自然贴向后脑，露出额头和耳朵，整体轮廓利落'),
+    Hairstyle('short_side_wave', '侧分柔卷短发', 'bride', ('short',), False,
+              '侧分柔卷短发，沿原有短发长度和发尾位置造型，侧分线清楚但不过分贴头；额侧至耳边形成舒展的浅 S 形弧度，发尾自然收向颈侧，卷度轻柔有层次，不做复古紧卷'),
+    Hairstyle('short_tucked', '耳后别发短发', 'bride', ('short',), False,
+              '耳后别发短发，沿原有短发长度和发尾位置造型，一侧发束顺着头型自然别至耳后，另一侧保留轻柔弧度并贴合脸侧；发根有自然支撑，露出一侧耳朵，轮廓清爽柔和，不增加发夹或头饰'),
+    Hairstyle('short_flipped', '自然外翘短发', 'bride', ('short',), False,
+              '自然外翘短发，沿原有短发长度和发尾位置造型，耳侧与后颈的发尾轻轻向外弯出 C 形，外翘幅度小而自然；顶部保持轻盈蓬松，发束松散有序，不做夸张翘角或增加长度'),
     Hairstyle('keep', '保留原发型', 'groom', GROOM_HAIR_LENGTHS, False,
               '沿用原照片的发长、分缝方向、刘海和整体轮廓，只做梳理与自然定型；头发沿原有生长方向排列，两侧和后颈边缘干净，顶部保留原发型的自然层次'),
     Hairstyle('side_part', '侧分短发', 'groom', ('short', 'medium'), False,
@@ -1039,6 +1044,9 @@ HAIRSTYLE_TEXT_EN = {
     ('bride', 'short_inward'): 'Short hair with a soft, rounded outline and the tips curved inward',
     ('bride', 'short_curls'): 'Vintage short curls with rounded, defined waves that add volume around the ears',
     ('bride', 'slick_short'): 'Sleek slicked-back short hair with a close-to-the-head outline and an exposed forehead',
+    ('bride', 'short_side_wave'): 'Short hair with a clean side part and soft, loose S-shaped waves around the temples',
+    ('bride', 'short_tucked'): 'Short hair with one side softly tucked behind the ear and the other side curved along the cheek',
+    ('bride', 'short_flipped'): 'Short hair with subtle outward-curving ends around the ears and nape, keeping its original length',
     ('groom', 'keep'): 'Keep the hairstyle in the input photo. Tidy the hair while preserving its part, length, texture and silhouette',
     ('groom', 'side_part'): 'A short side part with the longer top swept across to one side and naturally blended into shorter sides',
     ('groom', 'textured'): 'Natural textured short hair with a softly separated top, shorter sides and a relaxed outline',
@@ -1226,7 +1234,22 @@ _OUTFIT_DATA = (
      '新娘穿干净的纯白色缎面公主蓬蓬裙婚纱，底色不偏黄。平直抹胸领口，无肩带、无袖。上身是紧身胸衣式的合体剪裁，腰线在自然腰部明显收紧。裙身从腰部展开成饱满的钟形，内有裙撑，前摆及地，后摆比前摆长约一米。缎面平整，上身点缀疏朗的细小珍珠；裙身无蕾丝和亮片。',
      _TUX, _VEIL_LONG),
 )
-OUTFITS = tuple(Outfit(*item) for item in _OUTFIT_DATA + REFERENCE_OUTFIT_DATA)
+_SHORT_BRIDAL_OUTFIT_DATA = (
+    ('bridal_ivory_suit', '象牙白新娘西装',
+     '新娘穿象牙白色新娘西装套装：短款单排一粒扣西装外套，肩线利落、腰部轻收，窄平驳领，长袖；内搭同色真丝吊带，下穿高腰直筒西裤，裤线笔直、裤脚自然落在鞋面。面料是细腻哑光羊毛混纺，不加亮片、蕾丝、刺绣和胸针。',
+     '新郎穿纯黑色两件套礼服西装：单排一粒扣戗驳领上衣和同色直筒西裤，面料为哑光精纺羊毛；内搭白色翻领长袖衬衫，佩戴黑色缎面领结，配黑色系带皮鞋；不配马甲、胸花和口袋巾。',
+     '头纱与头饰：新娘不配头纱和头饰，不拿捧花，不改变造型照的发型。'),
+    ('bridal_minimal_column', '极简直身婚纱',
+     '新娘穿纯白色哑光缎面直身婚纱，底色干净不偏黄。简洁的一字肩领口，露出肩颈；无袖，上身合体，腰线自然，裙身从腰臀沿身体窄直地垂落至脚踝，不向外蓬开、不形成A字或鱼尾，后摆平齐，不设拖尾。面料挺括有垂感，表面平整；不加蕾丝、珠片、刺绣、立体花和腰带。',
+     '新郎穿纯黑色两件套礼服西装：单排一粒扣戗驳领上衣和同色直筒西裤，面料为哑光精纺羊毛；内搭白色翻领长袖衬衫，佩戴黑色缎面领结，配黑色系带皮鞋；不配马甲、胸花和口袋巾。',
+     '头纱与头饰：新娘不配头纱和头饰，不拿捧花，不改变造型照的发型。'),
+    ('bridal_sculpted_short', '利落短款仪式裙',
+     '新娘穿纯白色立体剪裁短款仪式裙，裙摆在膝盖上方约一掌，前后齐平，完整露出小腿，不是及地长裙。单肩斜领设计，另一侧肩部完整露出；上身合体，腰线清楚，裙身从腰部略微展开成挺括的微A字轮廓。面料为细腻哑光缎，不加蕾丝、亮片、刺绣、立体花和拖尾。',
+     '新郎穿纯黑色两件套礼服西装：单排一粒扣戗驳领上衣和同色直筒西裤，面料为哑光精纺羊毛；内搭白色翻领长袖衬衫，佩戴黑色缎面领结，配黑色系带皮鞋；不配马甲、胸花和口袋巾。',
+     '头纱与头饰：新娘不配头纱和头饰，不拿捧花，不改变造型照的发型。'),
+)
+SHORT_BRIDAL_OUTFIT_IDS = tuple(item[0] for item in _SHORT_BRIDAL_OUTFIT_DATA)
+OUTFITS = tuple(Outfit(*item) for item in _OUTFIT_DATA + REFERENCE_OUTFIT_DATA + _SHORT_BRIDAL_OUTFIT_DATA)
 OUTFIT_BY_ID = {item.id: item for item in OUTFITS}
 # V7.51: outfits no style offers any more; kept so the pictures shot in them still read, replay and show their name.
 # V7.60: the three French outfits of V7.35/V7.51 gave way to three after the user's reference collage.
@@ -1259,6 +1282,8 @@ STYLE_OUTFITS = {
     'lakeside': ('flowing_chiffon',),
 }
 STYLE_OUTFITS.update({style['id']: style['outfits'] for style in REFERENCE_STYLES})
+STYLE_OUTFITS.update({style_id: outfits + SHORT_BRIDAL_OUTFIT_IDS
+                      for style_id, outfits in STYLE_OUTFITS.items()})
 OUTFIT_RULE = ('整组照片都穿这一套服饰，不换装、不增减配件；款式、面料底色、领口、袖型、纹样类型和分布、裙摆和拖尾长度，以及头纱和头饰都保持一致。'
                '衣褶、遮挡、透视和受光明暗随镜头自然变化；服饰只表现当前镜头实际可见的部分，不为展示服饰改变景别、机位或姿态；'
                '远景按实际比例表现轮廓和色块，不强求近景级别的纹样细节。')
@@ -1294,7 +1319,11 @@ _OUTFIT_ART_VERSIONS = {'seaside_bow_ballgown': 3,  # V7.159: a three-metre veil
                         'bridal_petal_tulle': 3, 'bridal_beaded_vneck': 3, 'celebration_dragon_phoenix': 3,
                         'forest_satin_gloves': 4, 'flowerhouse_lace_highneck': 3,
                         'celebration_bubble_veil': 3,  # 11-17: both glove pictures made again without arms (V7.168)
-                        'flowerhouse_puff_cream': 3}  # V7.139: the groom in a brown three-piece instead of beige
+                        'flowerhouse_puff_cream': 3,  # V7.139: the groom in a brown three-piece instead of beige
+                        # 2026-11-20: replacement 喜嫁 outfit pictures without groom boutonnieres.
+                        'celebration_halter_scarf': 5, 'celebration_bubble_veil': 4,
+                        'celebration_white_sculpt': 3, 'celebration_red_chiffon': 3,
+                        'celebration_dragon_phoenix': 4}
 
 
 def style_art_version(outfit_id: str) -> int:
@@ -1471,9 +1500,8 @@ STYLE_ART_COMBINE_EXPOSURE = {
 }
 _COMBINE_EXPOSURE_TAIL = ('曝光和明暗与第二张图完全一致：不提亮画面，不补光，不把暗部提亮；第二张图里暗的墙面、墙角、家具和地面在结果里仍是同样深的暗部，'
                           '暗部面积与第二张图相同；窗、纱帘和窗外的亮度也与第二张图相同，不变得更白更亮。服饰只按场景原有的光受光：迎光一侧亮，背光一侧随场景变暗。'
-                          # V7.193: a shadow on the wall only where the scene has hard light; not every 法式 room does.
-                          '第二张图里有直射的阳光或聚光时，服饰在身后的墙面和地板上投下清楚的影子，影子的方向和长短与光一致；'
-                          '第二张图是柔和的散射光时，只有柔和的接触阴影，不另加硬影子。')
+                          '如果第二张图里已有方向明确、边缘清楚的投影，服饰在墙面或地面上的投影沿用同一方向和相近的边缘软硬；'
+                          '如果原图的阴影柔和，或看不出明确的投影方向，服饰的阴影也保持柔和，不另加硬影子。')
 
 
 # V7.194 (2026-11-19, user: 这个去掉，你就在里面加服饰整体在画面适中): the longer framing and light paragraph is gone;
@@ -1541,8 +1569,8 @@ STYLE_ART_TEXT = {
                          '中性偏暖柔光从左前方照来，另一侧有渐暗的红色与柔和斜影。'),
     # V7.66: rewritten after 参考照/街拍; the light comes from each street's area (app/rooms.py).
     # V7.100: the person lit, the street behind in shade, after 参考照/街拍 (median lightness 49, faces 65).
-    'city_story': ('城市街拍婚纱照：红砖、米白石墙、灰色路面和树冠的绿色，白纱和黑色、炭灰色礼服形成清楚的黑白色块。晴天的阳光照亮人物，身后的街道和墙面常落在深一些的阴影里，人物比背景亮，反差明显。面部受光清楚，保留正常的街道透视和远处建筑的细节，背景不全虚化。颜色饱满但不艳，白纱保留纹理不过曝，肤色是暖调的自然肤色，不偏粉；细微颗粒，不发黄，不做旧照片滤镜，全身照不用夸张的超广角。',
-                   '晴朗白天的阳光照亮人物，身后的街道落在柔和的阴影里。'),
+    'city_story': ('城市街拍婚纱照：红砖、米白石墙、灰色路面和树冠的绿色，白纱和黑色、炭灰色礼服形成清楚的黑白色块。保留街道、墙面和门洞在当前光线下的自然明暗层次。保留正常的街道透视和远处建筑的细节，背景不全虚化。颜色饱满但不艳，白纱保留纹理不过曝，肤色是暖调的自然肤色，不偏粉；细微颗粒，不发黄，不做旧照片滤镜，全身照不用夸张的超广角。',
+                   '两人和背景的受光跟随场景参考图里的光线。'),
     # V7.67: rewritten after 参考照/喜嫁; the light comes from each set's area (app/rooms.py). V7.69: bright clean red.
     # V7.92 (2026-11-13, user: 风格选择的背景是暗红，为啥你的红墙光影要深红呢): "干净明亮…不发暗" gave a flat neon red
     # (V≈80); the style example and 参考照/喜嫁 are a deep velvet red (V≈45–55) that darkens away from the couple.
@@ -1579,6 +1607,8 @@ STYLE_ART_TEXT = {
                        '白纱保留纹理不过曝，是干净的白，不发黄；肤色是暖调的自然肤色，不偏粉、不发青；暗部通透不发脏，没有噪点。',
                        '蓝调暮色或日落晚霞的天光，一盏柔和的灯从侧前方照亮人物，冷焰火是暖色的光点。'),
 }
+DIRECTOR_ROOM_LIGHT = '具体布光以「镜头」段为准；风格与场景文字不另行指定光源。'
+
 _ART_ROLE = ('图是服饰和场景参考：两人穿戴的礼服、头饰、配饰和捧花以图中的服饰为准，参考款式、面料与颜色；拍摄地点和陈设以图中的场景为准。'
              '图中的服饰是无人穿戴的展示，不参考其构图和摆放。')
 _ART_ROLE_MARKER = '图是服饰和场景参考'
@@ -1721,12 +1751,17 @@ def _bride_makeup(level: str, style_id: str, retouch_settings: RetouchSettings |
 # smaller and a drift away from the person shows at the step that caused it. The hair step keeps the face, makeup
 # and skin as they are: the makeup and whitening are never done twice. The groom's look stays one edit.
 _LOOK_BACKGROUND = '背景和光线：背景换成干净均匀的浅灰色纯色背景；柔和均匀的正面光，脸上没有明显的阴影；衣服保持原样。'
+_MAKEUP_BACKGROUND = ('背景改为均匀浅灰色，衣服保持原样。用柔和的正面补光抬亮脸部暗处，让两侧脸颊受光更均匀、五官清楚。'
+                      '保留原本肤色和自然的明暗过渡。')
 _FINE_STYLING_AVOID = '避免：重塑五官或骨相、超出精细调整的轮廓改动、磨皮、文字和水印。'
 
 
 # V7.113: Nano Banana and Seedream over-applied the emphatic default makeup instructions in user trials.
 # Compose a separate gentle prompt rather than appending a weak qualifier to the strong default text.
-_GENTLE_MAKEUP_IDENTITY = '保留本人的五官结构、脸型特征、眉形、年龄感和辨识特征；表情和头部角度保持原样。'
+_GENTLE_IDENTITY_CORE = '保留本人的五官结构、脸型特征、眉形、年龄感和辨识特征'
+_GENTLE_MAKEUP_IDENTITY = _GENTLE_IDENTITY_CORE + '；表情和头部角度保持原样。'
+_MAKEUP_HEAD_POSE = ('脸自然朝向镜头，采用与眼睛同高的正面视角，两侧脸颊自然可见。原照已是平视正脸时沿用原角度。'
+                     '轻微侧转、歪头、低头或仰头时，将头部转到自然正面。保留原表情、五官比例和身体姿势。')
 _GENTLE_LOOK_BACKGROUND = '背景改为均匀浅灰色，光线柔和自然，衣服保持原样。'
 _GENTLE_MAKEUP_LEVELS = {
     'gemini': {
@@ -1825,17 +1860,18 @@ def _glasses(remove_glasses: bool) -> tuple[str, ...]:
 def _compose_gentle_makeup_prompt(role: str, level: str, family: str, style_id: str | None,
                                  settings: RetouchSettings | None, remove_glasses: bool = False,
                                  color_id: str | None = None) -> str:
+    keep_hair = '头发和发色保持原样。'
     if family == 'seedream':
-        opening = '以原照为准，保留五官结构、脸型特征、眉形、年龄感和辨识特征，表情与角度不变。头发和发色保持原样。'
-        return '\n\n'.join((opening, _gentle_makeup(role, level, family, style_id, settings, color_id),
-                            *_glasses(remove_glasses), _GENTLE_LOOK_BACKGROUND))
-    name = '新娘' if role == 'bride' else '新郎'
-    skin_only = role == 'groom' and level == 'light'
-    action = '轻微皮肤整理' if skin_only else '轻微化妆和皮肤整理'
-    task = f'在这张照片上给{name}只做{action}。'
-    opening = task + _GENTLE_MAKEUP_IDENTITY + '头发和发色保持原样。'
+        identity = '保留五官结构、脸型特征、眉形、年龄感和辨识特征。'
+        opening = '平视正脸，偏头或俯仰时转正，表情照原片。' + identity + keep_hair
+    else:
+        name = '新娘' if role == 'bride' else '新郎'
+        skin_only = role == 'groom' and level == 'light'
+        action = '轻微皮肤整理' if skin_only else '轻微化妆和皮肤整理'
+        task = f'在这张照片上给{name}做{action}。'
+        opening = task + _MAKEUP_HEAD_POSE + _GENTLE_IDENTITY_CORE + '。' + keep_hair
     return '\n\n'.join((opening, _gentle_makeup(role, level, family, style_id, settings, color_id),
-                        *_glasses(remove_glasses), _GENTLE_LOOK_BACKGROUND))
+                        *_glasses(remove_glasses), _MAKEUP_BACKGROUND))
 
 
 def compose_bride_makeup_prompt(level: str, style_id: str, retouch_settings: RetouchSettings | None = None,
@@ -1848,48 +1884,50 @@ def compose_bride_makeup_prompt(level: str, style_id: str, retouch_settings: Ret
     if family:
         return _compose_gentle_makeup_prompt('bride', level, family, style_id, retouch_settings, remove_glasses, color_id)
     identity = _RETOUCH_IDENTITY if retouch_settings is not None else _IDENTITY_INVARIANTS
-    opening = ('把这张照片修成新娘婚礼当天化好妆后的样子：这一步只化妆、修整皮肤和换背景，头发保持原照片的样子。'
-               '原照片用来确定这个人的长相：' + identity + '头部的角度和表情保持原照片的样子。')
+    opening = ('把这张照片修成新娘婚礼当天化好妆后的样子：这一步只化妆、修整皮肤、补光和换背景，必要时调整头部朝向，'
+               '头发保持原照片的样子。' + _MAKEUP_HEAD_POSE + '原照片用来确定这个人的长相：' + identity)
     avoid = ('避免：改变发型和发色、改变脸和五官、浓重的舞台妆、磨皮、文字和水印。' if retouch_settings is None else
              '避免：改变发型和发色、重塑五官或骨相、超出精细调整的轮廓改动、浓重的舞台妆、磨皮、文字和水印。')
     return '\n\n'.join((opening, _bride_makeup(level, style_id, retouch_settings, color_id=color_id),
-                        *_glasses(remove_glasses), _LOOK_BACKGROUND, avoid))
+                        *_glasses(remove_glasses), _MAKEUP_BACKGROUND, avoid))
+
+
+def compose_finished_makeup_prompt(role: str, level: str, style_id: str | None,
+                                   retouch_settings: RetouchSettings, *, model_id: str | None = None) -> str:
+    """Apply makeup or retouching to one person in a finished photo without changing the shot."""
+    if role == 'bride':
+        if style_id is None:
+            raise ValueError('finished bride makeup requires a style')
+        appearance = _bride_makeup(level, style_id, retouch_settings, model_id=model_id)
+        person = '新娘'
+    else:
+        appearance = _groom_retouch(level, retouch_settings, model_id=model_id)
+        person = '新郎'
+    return '\n\n'.join((
+        f'只调整这张婚纱成片里{person}的妆容和皮肤精修，保持头发、表情、脸部结构和本人特征不变。',
+        appearance,
+        '只修改这位人物的脸部妆容与皮肤；另一位人物、服装、姿势、背景、光线、色彩、构图和画面比例全部保持原样。',
+    ))
 
 
 # V7.183 (2026-11-18, user: 换发型这一步，老是会瘦脸 → 改提示词): "仅补全原先被头发遮住而现在露出的区域" left the
 # outline of cheeks and jaw that long hair had covered to the model, which draws it narrow; the revealed outline now
 # continues the visible part at the photo's jaw width. The list of banned retouches (瘦脸, 大眼 ...) named the very
 # edits it banned; one plain sentence keeps the face as the input instead.
-# V7.192 (2026-11-19, user: 没用啊 … 要不这一步的提示词改成英文的？… 直接改): V7.183 still slimmed the face. The front
-# hair edit (bride and groom) is written in English with face protection first. Side looks share the English hairstyle
-# paragraph and use the existing language for makeup and retouching.
-_HAIR_FACE_FIRST = ('Absolutely do not slim or otherwise change the face. The face in the result must be identical to the face '
-                    'in this input photo: the same face width, jawline, chin and cheeks, and the same size, shape, position and '
-                    'spacing of every feature.')
-_HAIR_FACE_LOCK = ('The face is a no-edit zone: keep the visible face of the input photo as it is; do not regenerate it, redraw it, '
-                   'beautify it or retouch it in any way. '
-                   'The position, size, shape and spacing of the features, the face width, jaw, chin, ears, apparent age, '
-                   'expression and head angle all stay unchanged; the brows, eyes, nose, lips, makeup, skin tone, skin texture, '
-                   'blemishes and the light and shadow on the face all stay as in the input photo. '
-                   'The face stays exactly as in the input photo. '
-                   'The new hairstyle may naturally cover or reveal the forehead and the sides near the ears; where the outer '
-                   'edge of the face was hidden by hair and is now revealed, continue it along the direction of the visible part '
-                   'in the input photo, keep the width of both sides of the jaw the same as in the input photo, and do not use '
-                   'this to change any part of the face that was already visible. '
-                   'If the hairstyle conflicts with keeping the face, keep the face of the input photo.')
 _HAIR_RULES_EN = ('Follow the defining silhouette and placement of the chosen hairstyle. Adapt other styling details to this '
                   'person\'s hair length, density, texture and growth pattern as seen in the input photo. Let the part, volume '
                   'and curl size vary where the style allows. Changing the hair does not permit any change to the face, ears '
                   'or skull. Hair texture: keep the strands and highlights natural.')
 
 
-def _english_hairstyle_paragraph(role: str, hairstyle_id: str, *, side_view: bool = False) -> str:
+def _english_hairstyle_paragraph(role: str, hairstyle_id: str, *, side_view: bool = False,
+                                 concise: bool = False) -> str:
     hair = f'Hairstyle: {HAIRSTYLE_TEXT_EN[(role, hairstyle_id)]}. '
     if hairstyle_id == 'low_bun':
         hair += ('In profile, the bun sits behind the lower outline of the head. ' if side_view else
                  'In the front view, the gathered hair recedes behind the head on both sides. Keep the bun fully hidden behind '
                  'the head, with no part of it visible beside either ear, jaw or side of the neck. ')
-    hair += _HAIR_RULES_EN
+    hair += ('Follow this hairstyle and adapt it to the person\'s hair. Keep the result natural.' if concise else _HAIR_RULES_EN)
     if role == 'groom':
         hair += ' Keep the overall finish neat and natural.'
     if side_view:
@@ -1898,27 +1936,28 @@ def _english_hairstyle_paragraph(role: str, hairstyle_id: str, *, side_view: boo
     return hair
 
 
-def compose_bride_hair_prompt(hairstyle_id: str, jewelry_id: str | None = None, *, model_id: str | None = None) -> str:
+def compose_bride_hair_prompt(hairstyle_id: str, jewelry_id: str | None = None, *, model_id: str | None = None,
+                              change_background: bool = False) -> str:
     """Second edit of a bride look (V7.5): only the hair, on the made-up photo of the first edit. V7.61: and the
-    earrings and necklace picked for the look (JEWELRY), if any. V7.192: in English."""
+    earrings and necklace picked for the look (JEWELRY), if any. V7.192: in English. When makeup was skipped,
+    change the uploaded photo's background to light grey as well."""
     jewelry = jewelry_id is not None
-    task = ('Change her hair into the hairstyle below and put on the jewelry below; this step only changes the hair and '
-            'adds the jewelry. ' if jewelry else 'Change her hair into the hairstyle below; this step only changes the hair. ')
-    opening = _HAIR_FACE_FIRST + ' This is a local hairstyle edit on this input photo. ' + task
-    protection = ('Keep her face, features, expression, head angle, makeup, skin tone, skin condition, background, lighting and '
-                  'clothes exactly as in this photo; do not add makeup, brighten the skin or retouch the skin again. '
-                  'Keep the finished brow makeup, the depth and layering of the eyeshadow, the eyeliner, the lashes and false '
-                  'lashes, the blush intensity and the lip color coverage exactly as in this photo; do not lighten the makeup. '
-                  'Keep the main hairline boundary as in this photo. '
-                  + _HAIR_FACE_LOCK)
+    if change_background:
+        task = ('Only change her hairstyle and the background to a uniform light grey studio backdrop; keep everything else unchanged. '
+                if not jewelry else
+                'Only change her hairstyle, add the selected jewelry, and change the background to a uniform light grey studio backdrop; '
+                'keep everything else unchanged. ')
+    else:
+        task = ('Only change her hairstyle; keep everything else unchanged. ' if not jewelry else
+                'Only change her hairstyle and add the selected jewelry; keep everything else unchanged. ')
     if hairstyle_id == 'low_bun' and model_id is not None and require_model(model_id).family == 'seedream':
         hair = ('Sweep the loose hair from beside both cheeks and over the shoulders back around the head. Pin the lengths up '
                 'in a single twist in the center of the back of the head, just above the nape. Keep the gathered lengths completely '
                 'behind the head so they are hidden in this front view. The hair on both sides follows the head back behind '
                 'the ears, leaving the neck and shoulders clear of gathered hair. Adapt the fullness and texture to her own hair.')
-        paragraphs = (opening.rstrip(), hair, protection)
+        paragraphs = (task.rstrip(), hair)
     else:
-        paragraphs = (opening + protection, _english_hairstyle_paragraph('bride', hairstyle_id))
+        paragraphs = (task.rstrip(), _english_hairstyle_paragraph('bride', hairstyle_id, concise=True))
     return '\n\n'.join((*paragraphs, *(('Jewelry: ' + JEWELRY_TEXT_EN[jewelry_id],) if jewelry else ())))
 
 
@@ -1947,7 +1986,8 @@ JEWELRY = (
             '两只耳垂上各戴一只双颗珍珠耳坠，上面一颗白色珍珠贴着耳垂，下面垂一颗直径约一点二厘米的白色大珍珠，整只长约三厘米；'
             '脖子上戴三串长短叠戴的白色珍珠项链，珍珠直径约八毫米，最短的一串贴近颈根，另外两串依次垂到锁骨下方，自然搭在衣服领口外面。'),
     Jewelry('diamond_drops', '钻石耳坠',
-            '两只耳垂上各戴一只大气的钻石长耳坠：耳垂上贴着一颗约八毫米的圆钻，下面接一段约两厘米长、由小圆钻连成的钻链，末端垂一颗约三厘米长的大水滴形主钻，主钻外围镶一圈小碎钻；整只长约六厘米，垂到下颌线附近，有分量感，钻面切割清晰，闪亮通透，左右对称。'),
+            '两只耳垂上各戴一只大气的钻石耳坠：圆钻贴着耳垂，下接小圆钻连成的钻链，末端垂一颗水滴形主钻，外围镶一圈小碎钻。'
+            '耳坠的大小和垂坠长度与她的脸型和颈部比例相协调，钻面切割清晰，闪亮通透，左右对称。'),
     Jewelry('diamond_studs', '钻石耳钉', '两只耳垂上各戴一颗直径约八毫米的圆形透明钻石耳钉，细白金包边，贴着耳垂，闪亮通透。'),
     Jewelry('pearl_pendant_set', '珍珠耳钉和单珠项链',
             '两只耳垂上各戴一颗直径约一厘米的白色圆珍珠耳钉；脖子上戴一条细白金项链，链条沿颈根自然垂下，'
@@ -1999,11 +2039,10 @@ JEWELRY_TEXT_EN = {
     'pearl_drops_necklace': _PEARL_DROPS_EN + ' Around the neck, three layered strands of white pearls of different lengths, the '
                             'pearls about 8 mm in diameter: the shortest strand sits close to the base of the neck and the other '
                             'two hang in turn below the collarbones, lying naturally over the neckline of the clothes.',
-    'diamond_drops': 'On each earlobe, a striking long diamond drop earring: a round diamond about 8 mm across sits against the '
-                     'earlobe, below it a chain of small round diamonds about 2 cm long, ending in a large teardrop-shaped main '
-                     'diamond about 3 cm long, framed by a ring of small diamonds; each earring is about 6 cm long and reaches near '
-                     'the jawline, with a sense of weight; the facets are crisp, sparkling and clear, and the two sides are '
-                     'symmetrical.',
+    'diamond_drops': 'On each earlobe, a striking diamond drop earring: a round diamond sits against the earlobe, with a chain '
+                     'of small round diamonds ending in a teardrop-shaped center diamond framed by a halo of small diamonds. '
+                     'Size the earrings and their drop length to suit her face shape and neck proportions. The facets are crisp, '
+                     'sparkling and clear, and the earrings are symmetrical.',
     'diamond_studs': _DIAMOND_STUDS_EN + ' in a thin white-gold setting, sitting against the earlobe, sparkling and clear.',
     'pearl_pendant_set': 'On each earlobe, a white round pearl stud about 1 cm in diameter. Around the neck, a fine white-gold '
                          'chain hanging naturally from the base of the neck, with only one white pearl pendant about 1.2 cm in '
@@ -2119,28 +2158,24 @@ def compose_groom_retouch_prompt(level: str, retouch_settings: RetouchSettings |
         return _compose_gentle_makeup_prompt('groom', level, family, None, retouch_settings, remove_glasses)
     identity = _RETOUCH_IDENTITY if retouch_settings is not None else _IDENTITY_INVARIANTS
     # V7.91: with makeup (natural, refined, fine settings) "只修整皮肤" made the brow and makeup look out of scope.
-    step = ('修整好皮肤、化好男士妆后的样子：这一步只修整皮肤、化妆和画眉、按下面的档位精修和换背景'
+    step = ('修整好皮肤、化好男士妆后的样子：这一步只修整皮肤、化妆和画眉、按下面的档位精修、补光和换背景'
             if retouch_settings is not None and level != 'light' else
-            '修整好皮肤后的样子：这一步只修整皮肤、按下面的档位精修和换背景')
-    opening = ('把这张照片修成新郎婚礼当天' + step + '，头发保持原照片的样子。'
-               '原照片用来确定这个人的长相：' + identity + '头部的角度和表情保持原照片的样子。')
+            '修整好皮肤后的样子：这一步只修整皮肤、按下面的档位精修、补光和换背景')
+    opening = ('把这张照片修成新郎婚礼当天' + step + '，必要时调整头部朝向，头发保持原照片的样子。' +
+               _MAKEUP_HEAD_POSE + '原照片用来确定这个人的长相：' + identity)
     avoid = ('避免：改变发型和发色、改变脸和五官、浓妆、磨皮、文字和水印。' if retouch_settings is None else
              '避免：改变发型和发色、重塑五官或骨相、超出精细调整的轮廓改动、浓妆、磨皮、文字和水印。')
     return '\n\n'.join((opening, _groom_retouch(level, retouch_settings), *_glasses(remove_glasses),
-                        _LOOK_BACKGROUND, avoid))
+                        _MAKEUP_BACKGROUND, avoid))
 
 
-def compose_groom_hair_prompt(hairstyle_id: str) -> str:
-    """Second edit of a groom look (V7.22): only the hair, on the retouched photo of the first edit. V7.192: in English."""
-    opening = (_HAIR_FACE_FIRST + ' This is a local hairstyle edit on this input photo. '
-               'Change his hair into the hairstyle below; this step only changes the hair. '
-               'Keep his face, features, expression, head angle, skin tone, skin condition, background, lighting and clothes '
-               'exactly as in this photo; do not brighten the skin or retouch the skin again. '
-               'Keep the groomed brows, the cleanness of the skin and the light makeup, if any, exactly as in this photo. '
-               'Keep the main hairline boundary as in this photo. '
-               + _HAIR_FACE_LOCK)
-    hair = _english_hairstyle_paragraph('groom', hairstyle_id)
-    return '\n\n'.join((opening, hair))
+def compose_groom_hair_prompt(hairstyle_id: str, *, change_background: bool = False) -> str:
+    """Second edit of a groom look (V7.22): only the hair, on the retouched photo of the first edit. V7.192: in English.
+    When retouching was skipped, change the uploaded photo's background to light grey as well."""
+    task = ('Only change his hairstyle and the background to a uniform light grey studio backdrop; keep everything else unchanged.'
+            if change_background else 'Only change his hairstyle; keep everything else unchanged.')
+    hair = _english_hairstyle_paragraph('groom', hairstyle_id, concise=True)
+    return '\n\n'.join((task, hair))
 
 
 # Every styled shot prompt carries one of these sentences; it tells such prompts apart from older ones.
@@ -2192,7 +2227,7 @@ def director_height_line(gap: str) -> str:
 
 def _styled_identity_paragraph(with_preview: bool, side_references: list[tuple[str, str]] | None,
                                art: str | None = None, jewelry: bool = False, own_makeup: bool = False,
-                               height: str | None = None) -> str:
+                               height: str | None = None, *, director_authored: bool = False) -> str:
     """art: the ordinal of the style art among the references (V7.33), which comes last; None without one.
     jewelry: the bride's look wears jewelry (V7.64).
     own_makeup: the bride's look skipped the makeup step (V7.126); her makeup is her own, not a style's.
@@ -2204,10 +2239,19 @@ def _styled_identity_paragraph(with_preview: bool, side_references: list[tuple[s
     if with_preview:
         roles += _PREVIEW_REFERENCE_INSERTION.replace('第三张', _IMAGE_ORDINALS[len(labels)], 1)
     if art is not None:
-        roles += art + _ART_ROLE
+        roles += art + (_ART_ROLE_MARKER + '，只参考服饰和场景，不参考展示图的构图和摆放。'
+                        if director_authored else _ART_ROLE)
     if side_references:
         # V7.43 (tested 2026-11-05): without it the side looks' bare heads replaced the outfit's crown and veil.
         roles += _SIDE_LOOK_HEADWEAR + (f'{art}图的服饰为准。' if art is not None else '「服装与风格」的描写为准。')
+    if director_authored:
+        return ('图片角色：' + roles + _STYLED_MARKER + '。\n'
+                '以各自造型照为人物身份与造型基准，保留两人原有骨相、脸型、五官结构与比例、眉形及左右差异、肤色底调、年龄感和痣、疤痕等辨识特征。'
+                '禁止重画脸、美颜、磨皮、美白、瘦脸、减龄或改变五官，不混入他人面部特征。\n'
+                '沿用造型照的发型、发色、发际线、妆容和真实皮肤纹理。新娘保持原有妆容的色彩、浓度与质感。\n'
+                '构图、景别、头部朝向、表情、视线及动作按「镜头」描述自然表现。头发随姿态自然垂落，身体比例真实。'
+                + (height_sentence(height) if height is not None else '') + '\n'
+                '面部受光、阴影与反光按「镜头」变化，保留肤色底调和妆色。造型照的背景、服装及布光不作为参考。')
     # V7.0: the makeup is copied from the look, which was made for this style; the style paragraph repeats its
     # colours and finish as a reminder. "Stronger than daily makeup" made people larger in wide shots (V6.4).
     # V7.3 (with Codex): the looks fix identity, hair and makeup, but not the expression; "only clothes, pose, scene
@@ -2320,7 +2364,7 @@ def _identity_roles(with_preview: bool, side_references: list[tuple[str, str]] |
 
 def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None, styled: bool = False,
                      outfit: str | None = None, makeup_style: str | MakeupWorn | None = None, art: str | None = None,
-                     room: str | None = None, jewelry: bool = False) -> str:
+                     room: str | None = None, jewelry: bool = False, director_authored: bool = False) -> str:
     """scene is the 1-based variant; None leaves the scene to the shot text (director shots before V3.34).
     hair: None (prompts before V3.45) names no hairstyle. styled: hair and makeup come from the looks (V4.0, V7.0),
     so the clothes, the bride's makeup colour family (V6.0) and finish (V6.4) as a reminder of the look's makeup,
@@ -2333,14 +2377,21 @@ def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None
     jewelry: the bride's look wears jewelry (V7.64): the shot copies it, or she wears none."""
     makeup_style = makeup_style or style['id']
     area = room_area(style['id'], room, scene) if room is not None else None
+    director_lighting = director_authored and area is not None
+    look = '' if director_lighting else style['look']
     if art is not None:
         # V7.33: the clothes and the place are the style art's; words keep the makeup, the colour and the light.
         # V7.34: in a room, the words name the area and keep the area's own light. V7.50: the art shows the whole room
         # (its main picture); a shot in another area walks to that part of the picture, framed as its text says.
-        look, light = STYLE_ART_TEXT[style['id']]
+        if not director_lighting:
+            look, light = STYLE_ART_TEXT[style['id']]
+        else:
+            light = DIRECTOR_ROOM_LIGHT
         place = '图中的场景；'
         if area is not None:
-            place, light = f'图中的场景，这一张拍在{get_room(style["id"], room).name}的{area.name}；', area.light
+            place = f'图中的场景，这一张拍在{get_room(style["id"], room).name}的{area.name}；'
+            if not director_lighting:
+                light = area.light
             if scene != 1:
                 place += (f'参考图拍的是整个房间，这一张走到图中{area.name}那里拍，机位、角度和取景按镜头描述，不照搬参考图的取景；'
                           '陈设只用图里有的。')
@@ -2349,17 +2400,19 @@ def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None
                 headpiece_sentence(outfit, art) + OUTFIT_RULE + _makeup_reminder(makeup_style) + look + '场景：' + art + place + light)
     if outfit is not None:
         paragraph = ('服装与风格：' + outfit_text(outfit) + (_JEWELRY_FROM_LOOK if jewelry else _NO_JEWELRY) + (HAT_RULE if has_hat(outfit) else '') + veil_sentence(outfit) + OUTFIT_RULE +
-                     _makeup_reminder(makeup_style) + style['look'])
+                     _makeup_reminder(makeup_style) + look)
     elif styled:
         paragraph = ('服装与风格：' + _clothes(style) + _makeup_reminder(makeup_style) +
-                     UPDO_STYLES.get(style['id'], '') + style['look'])
+                     UPDO_STYLES.get(style['id'], '') + look)
     elif hair is None:
-        paragraph = style['scene_prompt']
+        paragraph = '服装与风格：' + style['costume'] + look
     else:
-        paragraph = '服装与风格：' + style['costume'] + _hair_sentence(style, hair) + style['look']
+        paragraph = '服装与风格：' + style['costume'] + _hair_sentence(style, hair) + look
     if scene is None:
         return paragraph
-    return paragraph + '场景：' + (area.text + area.light if area is not None else style['variants'][scene - 1][1])
+    if area is not None:
+        return paragraph + '场景：' + area.text + (DIRECTOR_ROOM_LIGHT if director_lighting else area.light)
+    return paragraph + '场景：' + style['variants'][scene - 1][1]
 
 
 def _avoid_paragraph(style: dict, *, faces_clear: bool) -> str:
@@ -2369,11 +2422,40 @@ def _avoid_paragraph(style: dict, *, faces_clear: bool) -> str:
     return '避免：' + '、'.join(terms) + '。'
 
 
+def _director_style_paragraph(style: dict, *, scene: int | None, outfit: str | None, art: str | None,
+                              room: str | None, jewelry: bool) -> str:
+    if art is not None:
+        clothes = (f'服装与场景以{art}图为准。两人始终穿图中同一套服饰，保留款式、材质、底色、领口、袖型、纹样分布、裙摆与拖尾长度。'
+                   '不换装、不增减配件。')
+    elif outfit is not None:
+        clothes = outfit_text(outfit)
+    else:
+        clothes = _clothes(style) + UPDO_STYLES.get(style['id'], '')
+    veil = veil_sentence(outfit)
+    if veil == VEIL_NEAT:
+        veil = '头纱固定在发型后方正中，左右对称、边缘平顺，随风和手部动作自然变化。'
+    headwear = (HAT_RULE + (HAT_ART_NOTE if art is not None else '')) if has_hat(outfit) else veil
+    if art is not None:
+        headwear += headpiece_sentence(outfit, art)
+    accessories = '新娘耳饰和项链沿用造型照。' if jewelry else '新娘不戴耳饰和项链。'
+    place = ''
+    if room is not None:
+        area = room_area(style['id'], room, scene)
+        reference = f'{art}图中的' if art is not None else ''
+        place = f'场景：{reference}「{get_room(style["id"], room).name}」的「{area.name}」。'
+    elif art is not None:
+        place = f'场景：{art}图中的场景。'
+    elif scene is not None:
+        place = f'场景：「{style["variants"][scene - 1][0]}」。'
+    return '服装与风格：' + clothes + accessories + headwear + place + '具体布光以「镜头」段为准。'
+
+
 def _compose_prompt(style_id: str, action: str, aspect_ratio: str, *, with_preview: bool = False,
                     scene: int | None = 1, faces_clear: bool = True, makeup: Makeup | None = None,
                     hair: Hair | None = None, side_references: list[tuple[str, str]] | None = None,
                     styled: bool = False, outfit: str | None = None, makeup_style: str | MakeupWorn | None = None,
-                    art: bool = False, room: str | None = None, jewelry: bool = False, height: str | None = None) -> str:
+                    art: bool = False, room: str | None = None, jewelry: bool = False, height: str | None = None,
+                    director_authored: bool = False) -> str:
     """art: the style art is the last reference (V7.33); outside a room the scene number is then ignored (one scene
     per style). room: the room the shot is in (V7.34); scene is the number of its area, and with art the art is that
     area's."""
@@ -2385,12 +2467,24 @@ def _compose_prompt(style_id: str, action: str, aspect_ratio: str, *, with_previ
     if room is not None and (get_room(style_id, room) is None or scene is None):
         raise ValueError(f'a shot in a room needs a room of its style and an area number: {style_id}/{room}/{scene}')
     ordinal = _IMAGE_ORDINALS[2 + len(side_references or ())] if art else None
+    director_photo = director_authored and styled
+    identity = (_styled_identity_paragraph(with_preview, side_references, ordinal, jewelry, makeup_style == OWN_MAKEUP,
+                                           height, director_authored=director_photo)
+                if styled else _identity_paragraph(with_preview, side_references, makeup))
+    if with_preview and (director_photo or (director_authored and room is not None)):
+        identity = identity.replace('只参考它的场景、服装、光线和色调', '只参考它的场景、服装和色调', 1)
+    if director_photo:
+        quality = f'画面质感：超写实婚纱摄影，保留当前景别可见的真实皮肤与织物细节。{_HAND_ANATOMY}。'
+        if not faces_clear:
+            quality += _ATMOSPHERE_SENTENCE
+        return '\n\n'.join((_aspect_paragraph(aspect_ratio), identity,
+                           _director_style_paragraph(style, scene=scene, outfit=outfit, art=ordinal, room=room, jewelry=jewelry),
+                           action, quality))
     return '\n\n'.join((
         _aspect_paragraph(aspect_ratio),
-        _styled_identity_paragraph(with_preview, side_references, ordinal, jewelry, makeup_style == OWN_MAKEUP, height) if styled else
-        _identity_paragraph(with_preview, side_references, makeup),
+        identity,
         _style_paragraph(style, scene=scene, hair=hair, styled=styled, outfit=outfit, makeup_style=makeup_style, art=ordinal,
-                         room=room, jewelry=jewelry),
+                         room=room, jewelry=jewelry, director_authored=director_authored),
         action,
         QUALITY_PARAGRAPH if faces_clear else ATMOSPHERE_QUALITY_PARAGRAPH,
         _avoid_paragraph(style, faces_clear=faces_clear),
@@ -2404,7 +2498,7 @@ def compose_preview_prompt(style_id: str, aspect_ratio: str, *, makeup: Makeup |
     action = PREVIEW_MOMENT if style_id in RETIRED_STYLE_IDS else STYLE_BY_ID[style_id]['preview']
     return compose_moment_prompt(style_id, action.removeprefix(SHOT_LABEL), aspect_ratio, scene=1, makeup=makeup,
                                  hair=hair, styled=styled, outfit=outfit, makeup_style=makeup_style, art=art,
-                                 room=room, jewelry=jewelry, height=height)
+                                 room=room, jewelry=jewelry, height=height, director_authored=False)
 
 
 def compose_photo_prompt(style_id: str, pose_id: str, aspect_ratio: str, *, with_preview: bool = False,
@@ -2465,21 +2559,27 @@ def director_scene_text(style_id: str, *, single_variant: bool, outfit: str | No
     style = STYLE_BY_ID[style_id]
     # The costume lets the director plan veil, skirt and train moments only where they exist (V3.36).
     costume = outfit_text(outfit) if outfit is not None else style['costume']
-    lines = ['服装（摄影团队已确定）：' + costume, '视觉语言（摄影团队已确定）：' + style['look']]
+    the_room = get_room(style_id, room)
+    lines = ['服装（摄影团队已确定）：' + costume]
+    if style_id == 'french_couture':
+        lines.append('视觉语言（供导演安排）：复古法式室内肖像，影调温暖饱满，画面干净清晰，细颗粒，轮廓清楚。'
+                     '用环境配色、自然窗光以及蕾丝、头纱和缎面的层次表现风格。')
+    elif the_room is None:
+        lines.append('视觉语言（摄影团队已确定）：' + style['look'])
     if height is not None:
         lines.append(director_height_line(height))
     if welcome:
         lines.append('拍摄方向（摄影团队已确定）：' + WELCOME_SHOOTING)
     elif style_id not in RETIRED_STYLE_IDS:
         lines.append('拍摄方向（摄影团队已确定）：' + style['shooting'])
-    the_room = get_room(style_id, room)
     # V7.53: a backdrop (a room of one area) is described like a single scene.
     if the_room is not None and (single_variant or len(the_room.areas) == 1):
-        lines.append('场景（所有镜头都在这个场景里，scene 填 1）：' + the_room.areas[0].text + the_room.areas[0].light)
+        area = the_room.areas[0]
+        lines.append('场景（所有镜头都在这个场景里，scene 填 1；光线以实景图为准）：' + area.text + '布光资料：' + area.light)
     elif the_room is not None:
         lines.append(f'场景：整组照片都在「{the_room.name}」这一个房间里拍，下面是房间里的几个区域。每个镜头选其中一个，把编号填在 scene；'
-                     '几个区域都要用到，让整组在同一个房间里有变化，光色和空间关系连贯：')
-        lines.extend(f'{index}. {area.name}：{area.text}{area.light}' + (f'可以做的互动：{area.play}' if area.play and not welcome else '')
+                     '几个区域都要用到，让整组在同一个房间里有变化，空间关系连贯；光线以实景图为准：')
+        lines.extend(f'{index}. {area.name}：{area.text}布光资料：{area.light}' + (f'可以做的互动：{area.play}' if area.play and not welcome else '')
                      for index, area in enumerate(the_room.areas, 1))
     elif single_variant:
         lines.append('场景（所有镜头都在这个场景里，scene 填 1）：' + style['variants'][0][1])
@@ -2535,7 +2635,8 @@ def compose_moment_prompt(style_id: str, moment_text: str, aspect_ratio: str, *,
                           faces_clear: bool = True, with_preview: bool = False, makeup: Makeup | None = None,
                           hair: Hair | None = None, side_references: list[tuple[str, str]] | None = None,
                           styled: bool = False, outfit: str | None = None, makeup_style: str | MakeupWorn | None = None,
-                          art: bool = False, room: str | None = None, jewelry: bool = False, height: str | None = None) -> str:
+                          art: bool = False, room: str | None = None, jewelry: bool = False, height: str | None = None,
+                          director_authored: bool = True) -> str:
     if not isinstance(moment_text, str) or not moment_text.endswith('。'):
         raise ValueError('moment text must end with exactly one Chinese full stop')
     # V7.40: styled shots (from the looks) end with the likeness reminder when their faces are hard to draw.
@@ -2543,14 +2644,14 @@ def compose_moment_prompt(style_id: str, moment_text: str, aspect_ratio: str, *,
     return _compose_prompt(style_id, SHOT_LABEL + moment_text + arm_note(moment_text) + note, aspect_ratio, with_preview=with_preview,
                            scene=scene, faces_clear=faces_clear, makeup=makeup, hair=hair, side_references=side_references,
                            styled=styled, outfit=outfit, makeup_style=makeup_style, art=art, room=room, jewelry=jewelry,
-                           height=height)
+                           height=height, director_authored=director_authored)
 
 
 def scene_from_prompt(style_id: str, prompt: str) -> int | None:
     """The scene number a stored director-shot prompt was built with; None for prompts before V3.34."""
     paragraph = prompt.split('\n\n')[2]
-    for number, (_name, text) in enumerate(STYLE_BY_ID[style_id]['variants'], 1):
-        if '场景：' + text in paragraph:
+    for number, (name, text) in enumerate(STYLE_BY_ID[style_id]['variants'], 1):
+        if '场景：' + text in paragraph or f'场景：「{name}」。' in paragraph:
             return number
     return None
 
@@ -2571,16 +2672,17 @@ def is_faceless_shot(prompt: str) -> bool:
     """An atmosphere shot (the director's faces_clear = false): no clear faces to swap."""
     paragraphs = prompt.split('\n\n')
     # Match the atmosphere sentence, not the whole paragraph: the quality text changes between versions (V3.40).
-    return len(paragraphs) == 6 and paragraphs[4].startswith('画面质感：') and _ATMOSPHERE_SENTENCE in paragraphs[4]
+    return len(paragraphs) in (5, 6) and paragraphs[4].startswith('画面质感：') and _ATMOSPHERE_SENTENCE in paragraphs[4]
 
 
 def _apply_identity_boost(prompt: str) -> str:
     """Apply the four identity-boost changes from docs/prompts.md section 6."""
     paragraphs = prompt.split('\n\n')
     paragraphs[1] += '本次是加强长相的重新生成：两人的长相比风格和动作更重要，宁可画面朴素，也要像本人。'
-    paragraphs[2] += '保持所选场景的主光方向与明暗关系，减少夸张光效，不把面部补成均匀平光。'
     paragraphs[3] = paragraphs[3][:-1] + '，两人面部正对或接近正对镜头，面部完整、清晰、占画面较大比例。'
-    paragraphs[-1] = paragraphs[-1][:-1] + '、侧脸、低头、头发遮挡眼睛。'
+    if paragraphs[-1].startswith('避免：'):
+        paragraphs[2] += '保持所选场景的主光方向与明暗关系，减少夸张光效，不把面部补成均匀平光。'
+        paragraphs[-1] = paragraphs[-1][:-1] + '、侧脸、低头、头发遮挡眼睛。'
     return '\n\n'.join(paragraphs)
 
 
@@ -2611,18 +2713,18 @@ def compose_identity_boost_moment_prompt(style_id: str, moment_text: str, aspect
 
 # AI face fix (V7.1, app/face_fix.py; the whole picture since V7.2). V7.4: the references are the couple's looks,
 # not the uploaded photos: the edit copied the bare-faced uploads' skin tone, missing makeup and old hairstyle onto
-# the faces (a face two shades darker than the body). The looks carry the right hair, makeup and whitening, so
-# whatever the edit copies from them is right. Attribute-by-attribute wording from Codex (V7.1).
+# the faces (a face two shades darker than the body). New face fixes use looks only to restore identity, not to copy
+# their lighting, skin tone or makeup onto a finished photograph.
 FACE_FIX_PROMPT = '\n\n'.join((
     '第一张图是需要修正的婚纱照。第二张图是新娘的造型照，第三张图是新郎的造型照：两人婚礼当天化好妆、做好发型后的样子，用于确定两人的长相。',
     '请校正照片里新娘和新郎的长相，使新娘与第二张图中的本人一致，新郎与第三张图中的本人一致，同时保留第一张图的拍摄状态。',
     '长相依据造型照：' + _IDENTITY_INVARIANTS + _EXPRESSION_ALLOWANCE +
     '保留第一张图的笑容、嘴部开合和眼睛开合状态，不转成造型照的正面姿态和表情。',
     # V7.5 (Codex): what is already right in the picture stays; only what differs from the look is corrected.
-    '第一张图中已经符合造型照的妆容、发型和肤色保持不动；与造型照不符的地方按造型照：新娘的妆色、妆面和提白程度，'
-    '两人的发型、发色和皮肤的白皙程度都和各自的造型照相同，每个人脸、脖子和手臂的肤色衔接自然，是同一种肤色。'
-    '只校正偏离本人的结构，以及结构校正必需的妆容位置调整：唇妆边缘随本人唇形贴合，眉妆沿本人眉形呈现；'
-    '不替换整颗头，不重新设计发型，不追加提白或重新上妆。光线只改变妆容和肤色在照片里的明暗和反光。',
+    '第一张图中已经合适的妆容、发型、肤色和皮肤质感保持不动。造型照只用于确认身份和五官结构，'
+    '不参考其中的肤色、妆色、提白程度、光线或白平衡。肤色冷暖、明暗、色温和受光以第一张图为准；'
+    '修正后的脸与第一张图中本人未修改的脖子和手臂自然衔接。不要单独提亮、美白、加暖或增红。'
+    '只校正偏离本人的五官结构，不替换整颗头，不改妆容或发型。',
     '除了两人的长相，第一张图的其余部分都保持原样：构图、两人的位置和大小、姿态、动作、手势、头部角度、表情和视线，'
     '光照方向、曝光、色温、明暗关系和原有彩色或黑白效果，头饰、服装、场景、背景及遮挡关系。',
     '输出与第一张图相同的画面比例和构图。不要重新取景、补全被遮挡的五官、混入其他人的特征，或输出拼图、文字和水印。',
@@ -2670,13 +2772,19 @@ FACE_FIX_BRIDE_MAKEUP_PROMPT = '\n\n'.join((
 # Hand fix (V7.25): one edit of the finished picture alone, correcting only the hands. No looks are sent: they show
 # faces, and a face reference invites the edit to redraw the faces too. A fix that makes either face less alike is
 # not kept, as with the face fix.
+HAND_FIX_PRESERVE_SOURCE = (
+    '只修正原图中可见的手部问题。不要添加原图没有的内容，包括新的手、手指、戒指、美甲或其他物品。'
+    '原图被遮挡或看不清的部分保持原样，不凭空补画。'
+)
+
 HAND_FIX_PROMPT = '\n\n'.join((
     '这是一张已经拍好的婚纱照。只修正画面里两个人的手和手指，其余部分全部保持原样：两人的脸、五官、表情、视线、发型、妆容和肤色，'
     '服饰、头纱、捧花和饰品，构图、两人的位置和大小、姿态、动作和头部角度，以及场景、光线和色调都不改变。',
-    '手的修正：每只手按正常的人体结构画，五根手指，手指的长短、粗细和关节比例自然，指甲完整；手的大小与身体相称，和手腕、手臂连接自然。'
+    '手的修正：只修正可见的结构错误，让手指和关节比例自然，不要求露出五根手指。手的大小与身体相称，和手腕、手臂连接自然。'
     '手的位置、朝向和动作保持原图的样子：原图里握着、牵着、搭着或拿着什么，修正后仍是同样的动作；两人的手接触时，能分清各自的手和手指。'
     '被衣袖、捧花、头纱或身体遮住的部分保持遮挡。',
-    '避免：多出或缺少手指、手指扭曲或粘连、多出来的手、改变脸和五官、改变动作和构图、文字和水印。',
+    HAND_FIX_PRESERVE_SOURCE,
+    '避免：手指扭曲或粘连、改变脸和五官、改变动作和构图、文字和水印。',
 ))
 
 # Wash (V7.26): one 4K edit of the finished picture alone that redraws it cleaner and sharper. Written from the user's
@@ -2713,25 +2821,15 @@ WASH_PROMPT = '\n\n'.join((
 # an AI-beautified portrait. V7.79's words are kept in docs/prompts.md section 11.3.
 # V7.86 (the user: 删掉吧): '眼睛过亮、面部过度对称' left the list of things to reduce: it asked the model to change the faces.
 WASH_REPAIR_PROMPT = '\n\n'.join((
-    '请以这张图片为唯一主体参考，对照片进行商业摄影级的图像修复和轻度摄影写实化处理，而不是重新生成，不要重新设计画面。',
-    '严格保持原始构图不变。保留人物的面部结构、五官比例、发型、年龄感、表情、姿势、服装和画面构图；保留现有背景、物体位置、镜头视角和画幅比例。',
-    '清理画面中的 AI 涂抹感、脏灰痕迹、色块、噪点、糊边、背景不均匀、材质发脏和光影断层问题，让画面更干净、更通透、更高级。',
-    # V7.170 (user: A): the skin half of this paragraph asked for work on the faces, the same words V7.80 had removed
-    # (bride 0.798 -> 0.561) and V7.85 brought back; the realism now goes to clothes, hair and setting only.
-    '改善摄影真实感：让衣服褶皱、发丝、物体接触阴影更加符合真实摄影，降低衣服、头发和背景上的塑料感及不自然的局部锐化；'
-    '人物的脸和皮肤保持原图的样子。'
-    '保留真实摄影的自然纹理，不要过度磨皮，不要油画感，不要塑料感。',
-    # V7.95 (2026-11-13, user: 加一句光影，只作用衣服和背景): V7.79's light paragraph asked for 人物有立体感 and the faces
-    # were redrawn (bride 0.798 -> 0.561); this one lifts the light on the clothes and the setting only, keeps the light's
-    # source and direction, and leaves the faces' light as it is.
-    # V7.96 (2026-11-13, user: 避免过度电影化、夸张轮廓光和过度 HDR 这句去掉): the next paragraph no longer rules them out.
-    '光影：光源的位置、方向和色温不变，加强服装和背景的光影层次：衣料的受光面到背光面过渡更清楚，褶皱更有立体感，'
-    '背景随原有光线有自然的明暗变化；人物的脸和皮肤保持原图的明暗，不重新打光。',
-    # V7.178 added a retoucher's finishing paragraph here (dodge and burn, local contrast, eye sharpening); V7.179
-    # removed it (user: 没发现有精修图变得有质感; one lawn wash: background 200.4 -> 199.8, eyes 444/482 -> 437/466,
-    # bride 0.555 -> 0.494). The finishing goes to local code instead.
-    '整体呈现真实相机拍摄的自然色彩、合理动态范围和细腻的自然颗粒（不是脏噪点）。',
-    '禁止改变人物身份、脸型、肢体、服装款式、背景结构，不新增或删除任何物体。输出一张干净、自然、可信的照片，而不是经过明显 AI 美化的人像。',
+    '请以这张照片为唯一参考，只修复衣料、发丝和背景中现有的画面瑕疵，不重新设计画面。',
+    '原图的人脸和皮肤不参与修复。保留五官形状和比例、脸宽与下颌轮廓、表情、年龄感、妆容、肤色、真实的皮肤纹理和脸上光影。'
+    '不瘦脸、不放大眼睛、不磨皮、不美白、不补妆，也不锐化或重新照亮脸部。',
+    '只在衣料和背景上清理涂抹感、脏灰、色块、噪点、糊边和光影断层；保留原来的构图、镜头、画幅、物体位置和人物姿势。',
+    '手部按正常人体结构修复：每只手五根手指，手掌和手指大小与人物相称、比例自然；手指线条清楚自然，不弯折扭曲、不粘连、不多指或缺指；手指、手掌和手腕连接自然。保持原有手部位置、动作、遮挡关系及手中物品不变。',
+    '保留衣料褶皱、蕾丝和发丝的自然纹理，不把衣料或背景抹成平滑色块，不增加人工颗粒或过度锐化。',
+    '光影和色调：保留原图的白平衡、主色、整体明暗和对比度，不加滤镜或重新调色。'
+    '光源的位置、方向和色温不变，只修复衣料和背景已有的明暗断层，不重新打光或提亮整张照片。',
+    '不改变人物、服装款式或背景结构，不新增或删除任何物体。输出干净自然的原照片，不做美颜。',
 ))
 
 # V7.32: the AI face fix also fixes the hands and washes the picture, in the same 4K edit (the user: 修脸、修手和洗图
@@ -2763,9 +2861,9 @@ FACE_FIX_GROOM_PROMPT = '\n\n'.join((
     '请只校正照片里新郎的长相，使他与第二张图中的本人一致，同时保留第一张图的拍摄状态。新娘不在这次修正范围内，保持第一张图的样子。',
     '长相依据造型照：' + _IDENTITY_INVARIANTS + _EXPRESSION_ALLOWANCE +
     '保留第一张图的笑容、嘴部开合和眼睛开合状态，不转成造型照的正面姿态和表情。',
-    '第一张图中已经符合造型照的发型和肤色保持不动；与造型照不符的地方按造型照：新郎的发型、发色和皮肤的白皙程度和造型照相同，'
-    '他的脸、脖子和手的肤色衔接自然，是同一种肤色。只校正偏离本人的结构；不替换整颗头，不重新设计发型，不追加提白。'
-    '光线只改变肤色在照片里的明暗和反光。',
+    '第一张图中的发型、肤色和皮肤质感保持不动。造型照只用于确认身份和五官结构，不参考其中的肤色、'
+    '修图效果、光线或白平衡。肤色冷暖、明暗、色温和受光以第一张图为准；修正后的脸与第一张图中本人未修改的脖子和手自然衔接。'
+    '不要单独提亮、美白、加暖或增红。只校正偏离本人的五官结构，不替换整颗头，不改发型。',
     '除了新郎的长相，第一张图的其余部分都保持原样：新娘的脸、妆容、发型、肤色、表情和全身，构图、两人的位置和大小、姿态、动作、手势、'
     '头部角度、表情和视线，光照方向、曝光、色温、明暗关系和原有彩色或黑白效果，头饰、服装、场景、背景及遮挡关系。',
     '输出与第一张图相同的画面比例和构图。不要重新取景、补全被遮挡的五官、混入其他人的特征，或输出拼图、文字和水印。',
@@ -2775,8 +2873,10 @@ FACE_FIX_BRIDE_PROMPT = '\n\n'.join((
     _BRIDE_ONLY_TASK,
     '长相依据造型照：' + _IDENTITY_INVARIANTS + _EXPRESSION_ALLOWANCE +
     '保留第一张图的笑容、嘴部开合和眼睛开合状态，不转成造型照的正面姿态和表情。',
-    '第一张图中已经符合造型照的妆容、发型和肤色保持不动；与造型照不符的地方按造型照：新娘的妆色、妆面、提白程度、发型和发色和造型照相同，'
-    '她的脸、脖子和手臂的肤色衔接自然，是同一种肤色。' + _BRIDE_ONLY_STRUCTURE,
+    '第一张图中的妆容、发型、肤色和皮肤质感保持不动。造型照只用于确认新娘的身份和五官结构，'
+    '不参考其中的肤色、妆色、提白程度、光线或白平衡。肤色冷暖、明暗、色温和受光以第一张图为准；'
+    '修正后的脸与第一张图中新娘未修改的脖子和手臂自然衔接。不要单独提亮、美白、加暖或增红。'
+    '只校正偏离本人的五官结构，不替换整颗头，不改妆容或发型。',
     *_BRIDE_ONLY_REST,
 ))
 

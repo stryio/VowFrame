@@ -41,13 +41,11 @@ def test_a_shot_prompt_from_the_art_names_the_picture_instead_of_the_clothes_and
     prompt = compose_moment_prompt('french_couture', '两人看向镜头。', '3:4', scene=2, side_references=[('bride', 'left')],
                                    styled=True, outfit='french_flower_hat', art=True)
     identity, style = prompt.split('\n\n')[1:3]
-    # The art comes after the side look: the fourth picture here.
-    assert '第四张图是服饰和场景参考' in identity and '服装和场景按第四张图、光线按本提示词表现' in identity
-    # V7.36: a hat outfit says how the hat is worn.
-    assert style.startswith('服装与风格：两人穿第四张图中的服饰；新娘不戴耳饰和项链，和造型照一致；不改变造型照的发型（帽子遮住的部分除外）。' + HAT_RULE)
+    assert '第四张图是服饰和场景参考' in identity
+    assert style.startswith('服装与风格：服装与场景以第四张图为准。') and HAT_RULE in style
     look, light = STYLE_ART_TEXT['french_couture']
-    assert style.endswith(look + '场景：第四张图中的场景；' + light)
-    # Neither the outfit's words nor any scene's objects are left; the scene number is not used.
+    assert look not in prompt and light not in prompt
+    assert style.endswith('场景：第四张图中的场景。具体布光以「镜头」段为准。')
     assert OUTFIT_BY_ID['french_flower_hat'].bride not in prompt and '雕花护墙板' not in style
     assert uses_style_art(prompt) and scene_from_prompt('french_couture', prompt) is None
     assert not uses_style_art(compose_preview_prompt('french_couture', '3:4', styled=True, outfit='french_flower_hat'))
@@ -302,9 +300,11 @@ def test_french_couture_arts_keep_the_scene_exposure():
     assert '四周留出自然空间' not in nano_pro
     assert french.startswith('最重要的要求是明暗') and '暗部面积与第二张图相同' in french
     assert french.endswith('没有文字和水印。写实摄影。')
-    # V7.193: against the walls and furniture, and a shadow on the wall only where the scene has hard light.
     assert '并排站在画面中央' not in french and '服饰和后墙之间不留出一大片空地板' in french
-    assert '有直射的阳光或聚光时' in french and '不另加硬影子' in french
+    for prompt in (french, nano_pro):
+        assert '已有方向明确、边缘清楚的投影' in prompt and '沿用同一方向和相近的边缘软硬' in prompt
+        assert '看不出明确的投影方向' in prompt and '不另加硬影子' in prompt
+        assert '阳光' not in prompt and '聚光' not in prompt
     assert '不另加硬影子' not in style_art_combine_prompt('flower_house')
     assert '明暗' not in style_art_combine_prompt('flower_house').split('写实摄影')[0][:20]
     assert style_art_combine_prompt('forest_film') == STYLE_ART_COMBINE_PROMPT

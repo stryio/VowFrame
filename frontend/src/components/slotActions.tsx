@@ -8,6 +8,9 @@ import {
   VERSION_MODE_LABEL,
   type FaceSwapStatus,
   type GradeId,
+  type MakeupLevel,
+  type RetouchSettings,
+  type Role,
   type Slot,
   type SlotAction,
   type VersionDetail,
@@ -17,6 +20,7 @@ import { FaceScore } from "./FaceScore";
 import { useConfirm, useToast } from "./feedback";
 import { useGenerateDialog } from "./GenerateDialog";
 import { RegionalEditDialog } from "./RegionalEditDialog";
+import { MakeupAdjustments } from "./MakeupAdjustments";
 
 const ACTION_HINT: Record<SlotAction, string> = {
   same: "沿用原来的参考照片、动作和提示词，再生成一次。",
@@ -35,26 +39,36 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
   const [editingSlot, setEditingSlot] = useState<{ slot: Slot; purpose?: "hands" } | null>(null);
+  const [makeupRequest, setMakeupRequest] = useState<{
+    slots: Slot[]; person: "a" | "b"; role: Role; level: MakeupLevel; settings: RetouchSettings;
+  } | null>(null);
 
-  const run = async (slots: Slot[], action: SlotAction) => {
+  const run = async (slots: Slot[], action: SlotAction, { editPrompt = false } = {}) => {
     if (slots.length === 0) return false;
     const label = SLOT_ACTION_LABEL[action];
-    const choice = await ask({
-      title: slots.length === 1 ? label : `为 ${slots.length} 张作品${label}`,
-      message: `${ACTION_HINT[action]} 原来的版本会保留在历史版本中。`,
-      taskCount: slots.length,
-      // Multi-select may mix shot sizes, so no single "current" is excluded there.
-      shotChoice: action === "change_shot" ? { current: slots.length === 1 ? slots[0].shot_size : null } : undefined,
-      // 2026-11-18: previews and photos each use their own model in Settings; a mixed selection lists the photos'.
-      stage: slots.every((slot) => slot.kind === "preview") ? "preview" : "photo",
-    });
-    if (!choice) return false;
     setBusy(true);
     try {
+      const originalPrompt = editPrompt && action === "same" && slots.length === 1 && slots[0].kind === "photo"
+        ? await api.regeneratePrompt(slots[0].id)
+        : undefined;
+      const choice = await ask({
+        title: slots.length === 1 ? label : `为 ${slots.length} 张作品${label}`,
+        message: `${originalPrompt ? "沿用原来的参考照片和画幅。" : ACTION_HINT[action]} 原来的版本会保留在历史版本中。`,
+        taskCount: slots.length,
+        initialPrompt: originalPrompt?.prompt,
+        // Multi-select may mix shot sizes, so no single "current" is excluded there.
+        shotChoice: action === "change_shot" ? { current: slots.length === 1 ? slots[0].shot_size : null } : undefined,
+        // 2026-11-18: previews and photos each use their own model in Settings; a mixed selection lists the photos'.
+        stage: slots.every((slot) => slot.kind === "preview") ? "preview" : "photo",
+      });
+      if (!choice) return false;
       if (slots.length > 1) await api.batchAction(slots.map((s) => s.id), action, choice.model, choice.shot);
       else if (action === "change_pose") await api.changePose(slots[0].id, choice.model);
       else if (action === "change_shot") await api.changeShot(slots[0].id, choice.shot!, choice.model);
-      else await api.regenerateSlot(slots[0].id, action, choice.model);
+      else {
+        const promptEdit = originalPrompt && { ...originalPrompt, prompt: choice.prompt ?? originalPrompt.prompt };
+        await api.regenerateSlot(slots[0].id, action, choice.model, promptEdit);
+      }
       toast.info(`已提交 ${slots.length} 个生成任务`);
       await onChanged();
       return true;
@@ -90,8 +104,8 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
     setBusy(true);
     try {
       for (const slot of slots) await api.grade(slot.id, gradeId);
-      const name = gradeId ? GRADE_OPTIONS.find((option) => option.id === gradeId)?.name : "按风格推荐";
-      toast.info(`已开始调色 ${slots.length} 张（${name}），本地处理、不产生费用，原图保留在历史版本中`);
+      const name = GRADE_OPTIONS.find((option) => option.id === gradeId)?.name;
+      toast.info(`已开始调色 ${slots.length} 张${name ? `（${name}）` : ""}，本地处理、不产生费用，原图保留在历史版本中`);
       await onChanged();
       return true;
     } catch (err) {
@@ -102,21 +116,20 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
     }
   };
 
-  // One paid 4K edit of the whole picture (V7.2) that also fixes the hands and washes it (V7.32); the original stays in history.
   const faceFix = async (slots: Slot[]) => {
     if (slots.length === 0) return false;
     const choice = await ask({
       title: slots.length === 1 ? "AI 修脸" : `AI 修脸 ${slots.length} 张`,
-      message: "一次修图同时做三件事：用两人的造型照把脸修得更像本人（发型、妆容和美白与造型照一致），修正手和手指，再把整张图洗干净、输出 4K。构图和光线保持不变。每张照片修一次，按 4K 计费，原图保留在历史版本中。",
+      message: "每张照片调用 AI 导演匹配一次人脸，再用所选模型按每张脸一次 1K 局部修图计费。修好的脸会融合回原图。",
       taskCount: slots.length,
       confirmText: "开始修脸",
       stage: "face",
     });
-    if (!choice) return false;
+    if (!choice?.faceTarget) return false;
     setBusy(true);
     try {
-      if (slots.length === 1) await api.faceFix(slots[0].id, choice.model);
-      else await api.batchFaceFix(slots.map((s) => s.id), choice.model);
+      if (slots.length === 1) await api.faceFix(slots[0].id, choice.model, choice.faceTarget);
+      else await api.batchFaceFix(slots.map((s) => s.id), choice.model, choice.faceTarget);
       toast.info(`已开始 AI 修脸 ${slots.length} 张，原图保留在历史版本中`);
       await onChanged();
       return true;
@@ -126,6 +139,17 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const makeup = (slots: Slot[], person: "a" | "b", role: Role, level: MakeupLevel, settings: RetouchSettings) => {
+    if (slots.length > 0) setMakeupRequest({ slots, person, role, level, settings });
+  };
+
+  const submitMakeup = async (level: MakeupLevel, settings: RetouchSettings, model: string) => {
+    if (!makeupRequest) return;
+    const request = makeupRequest;
+    setMakeupRequest(null);
+    await sendEach(request.slots, (slot) => api.makeup(slot.id, request.person, level, settings, model), "化妆");
   };
 
   // One paid 4K photographic finish of the picture (V7.79); it stays current, compared and restored by the user.
@@ -179,11 +203,14 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
   const remove = async (slots: Slot[]) => {
     if (slots.length === 0) return false;
     const withHistory = slots.filter((s) => s.version_count > 1).length;
+    const previews = slots.filter((s) => s.kind === "preview").length;
+    const photos = slots.length - previews;
+    const subject = previews === slots.length ? "样片" : photos === slots.length ? "作品" : "样片和作品";
     const ok = await confirm({
-      title: slots.length === 1 ? "删除这张作品？" : `删除 ${slots.length} 张作品？`,
-      message: `作品及其全部历史版本的图片都会被删除，无法恢复。${
+      title: slots.length === 1 ? `删除这张${subject}？` : `删除 ${slots.length} 张${subject}？`,
+      message: `${previews > 0 ? "样片、基于它拍出的相册照片及它们的全部历史版本都会被删除。" : "作品及其全部历史版本的图片都会被删除。"}${
         withHistory > 0 ? `其中 ${withHistory} 张有多个历史版本，也会一并删除。` : ""
-      }`,
+      }此操作无法恢复。`,
       confirmText: "删除",
       danger: true,
     });
@@ -195,7 +222,7 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
         await api.deleteSlot(slot.id);
         deleted += 1;
       }
-      toast.info(`已删除 ${deleted} 张作品`);
+      toast.info(`已删除 ${deleted} 张${slots.every((slot) => slot.kind === "preview") ? "样片及相关相册照片" : "作品"}`);
       return true;
     } catch (err) {
       toast.error(err);
@@ -209,14 +236,85 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
   // V7.79: 修手 is a crop edit of the marked hands (whole-picture hand fixes left the small hands as they were).
   const regionalEdit = (slot: Slot, purpose?: "hands") => setEditingSlot({ slot, purpose });
   const handFix = (slot: Slot) => regionalEdit(slot, "hands");
-  return { run, faceSwap, faceFix, handFix, wash, grade, regionalEdit, retryFailed, remove, busy, dialogs: (
+  return { run, faceSwap, faceFix, makeup, handFix, wash, grade, regionalEdit, retryFailed, remove, busy, dialogs: (
     <>
       {generateDialog}
       {confirmDialog}
       {editingSlot && <RegionalEditDialog slot={editingSlot.slot} purpose={editingSlot.purpose}
         onClose={() => setEditingSlot(null)} onChanged={onChanged} />}
+      {makeupRequest && <FinishedMakeupDialog request={makeupRequest} onCancel={() => setMakeupRequest(null)} onSubmit={submitMakeup} />}
     </>
   ) };
+}
+
+function FinishedMakeupDialog({ request, onCancel, onSubmit }: {
+  request: { slots: Slot[]; person: "a" | "b"; role: Role; level: MakeupLevel; settings: RetouchSettings };
+  onCancel: () => void;
+  onSubmit: (level: MakeupLevel, settings: RetouchSettings, model: string) => Promise<void>;
+}) {
+  const [level, setLevel] = useState(request.level);
+  const [settings, setSettings] = useState(request.settings);
+  const [model, setModel] = useState("");
+  const [models, setModels] = useState<{ id: string; name: string; description: string }[] | null>(null);
+  const [error, setError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const onPreset = (next: MakeupLevel) => {
+    setLevel(next);
+    const defaults: Record<MakeupLevel, RetouchSettings> = {
+      light: { slimming: "off", brightening: "light", concealing: "light", chin: "off", nasolabial: "off" },
+      natural: { slimming: "off", brightening: "moderate", concealing: "standard", chin: "light", nasolabial: "light" },
+      refined: { slimming: "light", brightening: "moderate", concealing: "full", chin: "light", nasolabial: "light" },
+    };
+    setSettings(defaults[next]);
+  };
+
+  useEffect(() => {
+    let alive = true;
+    api.settings().then(async (configuration) => {
+      const provider = configuration.makeup_provider || configuration.image_provider;
+      const list = await api.models(provider);
+      if (!alive) return;
+      setModels(list);
+      const preferred = configuration.makeup_model || configuration.default_model;
+      setModel(list.some((item) => item.id === preferred) ? preferred : (list[0]?.id ?? ""));
+    }).catch(() => setError(true));
+    return () => { alive = false; };
+  }, []);
+
+  const selectedModel = models?.find((item) => item.id === model);
+  const save = async () => {
+    if (!model) return;
+    setSubmitting(true);
+    await onSubmit(level, settings, model);
+    setSubmitting(false);
+  };
+
+  return (
+    <div className="backdrop" onClick={onCancel}>
+      <div className="card modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+        <h2>{request.role === "bride" ? "给新娘化妆" : "给新郎修整皮肤"}</h2>
+        <p>只修改所选成片中这位人物的妆容和皮肤；另一位人物、服装、场景、光线和构图保持原样。改妆前的照片会保留，可在版本里对比或恢复。</p>
+        <MakeupAdjustments role={request.role} level={level} settings={settings} disabled={submitting} saving={false}
+          onChange={setSettings} onPreset={onPreset} autoSave={false} expanded />
+        <label className="field">
+          <span className="field-label">本次使用的模型</span>
+          {error ? <span className="error-text">无法读取模型列表，请确认后端已启动</span> : (
+            <select className="input" value={model} disabled={!models} onChange={(event) => setModel(event.target.value)}>
+              {models?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          )}
+          {selectedModel && <span className="field-hint">{selectedModel.description}</span>}
+        </label>
+        <p className="field-hint">所选 {request.slots.length} 张照片，每张各生成一次，会产生相应费用。化妆模型可在“设置”中修改。</p>
+        <div className="modal-actions">
+          <button className="btn btn-ghost" disabled={submitting} onClick={onCancel}>取消</button>
+          <button className="btn btn-primary" disabled={!model || submitting} onClick={() => void save()}>
+            {submitting ? "提交中…" : "开始化妆"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ---------- FaceFusion availability ----------
@@ -408,6 +506,7 @@ function VersionPairCompare({
         title: versionTitle(v),
         subtitle: v.is_current ? "当前版本" : (v.model ?? undefined),
         scores: v.face_scores,
+        lvfaceScores: v.lvface_scores,
         actions: [
           {
             label: v.is_current ? "当前版本" : "设为当前",
@@ -564,7 +663,7 @@ export function VersionsDialog({
                     )}
                     {v.pose_name && <span className="muted">{v.pose_name}</span>}
                     {v.model && <span className="muted">{v.model}</span>}
-                    <FaceScore scores={v.face_scores} />
+                    <FaceScore scores={v.face_scores} lvfaceScores={v.lvface_scores} />
                     {v.size_warning && <span className="error-text">尺寸不符：{v.size_warning}</span>}
                     <span className="muted">{new Date(v.created_at).toLocaleString("zh-CN")}</span>
                   </div>

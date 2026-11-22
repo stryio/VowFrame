@@ -76,7 +76,8 @@ SQLite 的 `app_settings` 键值表中，并会影响之后新建的拍组任务
 ### AI 导演运行细节
 
 文字模型请求最多等待 120 秒读取响应，连接和写入等超时仍为 60 秒。
-读取超时会单独提示，且不会自动重发请求。请求使用 `temperature = 0.9`。响应允许带 Markdown 代码围栏或 JSON
+读取超时会单独提示，且不会自动重发请求。AI 导演使用 `gpt-6.*` 模型时默认发送 `reasoning_effort: "medium"`。
+拍摄分镜请求使用 `temperature = 0.9`。响应允许带 Markdown 代码围栏或 JSON
 对象前后的说明文字，解析时提取首个 `{` 到最后一个 `}` 之间的 JSON；无效响应会触发一次
 带校验问题的重写。导演请求的传输、鉴权和服务错误写入常规运行日志，日志位置为
 `<VOWFRAME_DATA_DIR>/logs/vowframe.log`，密钥会脱敏。
@@ -144,10 +145,16 @@ AI 导演使用单独的密钥，不借用上面的生图密钥：88API 填 `dir
 不加水印；最高 2K，所以不能用来洗图（4K），选它洗图会直接报错、不发请求。它不出文字，AI 导演不能选它。
 局部编辑可以用「放大局部修」，其他三种方式不支持。
 
-`backend/app/assets/` 里的 SegFace 人脸解析模型（28 MB，运行它需要 `requirements.txt` 里的
-`onnxruntime`）现在没有被调用：V6.x 用它把原照片的脸贴回造型照，V7.0 起造型照由修图直接画好发型和妆容，
-不再贴回。它暂时保留给程序美白去斑的试验，不采用就删除。SegFace 的权重只允许非商业用途
-（见 `backend/app/assets/face_parsing_segface_LICENSE`）。
+AI 修脸在本地用 ONNX Runtime 运行 `jonathandinu/face-parsing`（SegFormer-B5）。模型安装在项目的
+`data/models/face_parsing_segformer_b5_512.onnx`。新环境可直接复制这份 ONNX 文件，或在装有
+`torch`、`transformers`、`safetensors` 和 `onnx` 的环境中，从项目根目录导出原始权重：
+
+```bash
+python backend/scripts/export_face_parser.py /path/to/model.safetensors
+```
+
+选片斜水印使用随仓库提供的 `app/assets/proof_foreground_u2netp.onnx` 在本地识别前景，再在背景空处放置水印。
+权重来自 [U-2-Net](https://github.com/xuebinqin/U-2-Net) 的轻量模型，由 [rembg](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx) 提供 ONNX 文件，Apache 2.0 许可随模型附带。
 
 没有本地文件时使用模拟生成器；设置 `VOWFRAME_GENERATOR=mock` 可以临时覆盖
 文件中的真实生成器选择。配置在启动时读取，修改后需要重启。选择 `88api` 时，
@@ -193,7 +200,9 @@ AI 只接收成片和新娘的参考图，优先使用化妆后、改发型前�
 新郎任务与新娘修图版本在同一个事务里保存，评分期间批次仍在处理，支持暂停、继续、中断和重启恢复。
 新郎换脸失败后重试只执行本地换脸，不重复付费的新娘修图。未配置 FaceFusion 时只修新娘，设置页会显示原因。
 旧数据库中用户已选定的模式保留，可在「设置 → 生成后自动修脸」选择「新娘 AI 修脸 + 新郎 FaceFusion」。
-手动「AI 修脸」「换脸修正」仍分别处理两个人，原图和中间结果均保留在历史版本中。
+手动「AI 修脸」可选择只修新娘、只修新郎或两人都修。原图和修脸结果均保留在历史版本中。
+
+成片、造型和妆容候选同时保存 ArcFace 与 LVFace 相似度；自动选片和修脸判断仍只使用 ArcFace，LVFace 先用于并列观察。根目录的 `LVFace-B_Glint360K.onnx` 由 FaceFusion 配置的 CUDA 推理环境加载。`backend/scripts/recalculate_project_face_scores.py --project-name "项目名"` 可重算该项目全部历史成片、造型和妆容图片；运行前须等该项目的生成和评分任务结束。
 
 样片和相册作品的菜单增加「局部编辑…」：在照片上画圈或用画笔标记，再填写修改要求；
 「填入修手要求」可快速填写手指结构、遮挡和握物关系的修复要求。支持撤销、清空和手机触摸绘制。

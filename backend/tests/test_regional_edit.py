@@ -16,8 +16,9 @@ from app.db import Database, SCHEMA, new_id
 from app.generator import GeneratorError, ProviderGenerator
 from app.regional_edit import RegionalEdit, oriented_size, png_result, validate_annotation
 from app.storage import asset_path
-from conftest import PNG, ScriptedGenerator, create_project, preview_batch, wait_batch
+from conftest import PNG, ScriptedGenerator, create_project, preview_batch, wait_batch, wait_until
 from test_api88 import multipart_parts
+from test_makeups import detail, make_bride_looks, make_makeups
 
 SIZE = (256, 384)
 
@@ -408,6 +409,89 @@ class CropGenerator(RegionalGenerator):
             Image.new('RGB', (1024, 1024), (0, 0, 255)).save(output, 'PNG')
             return output.getvalue()
         return super().generate_image(images, prompt, model, aspect_ratio, resolution, provider, edit)
+
+
+@pytest.mark.parametrize(('table', 'method'), [('makeups', 'crop'), ('looks', 'text')])
+def test_styling_regional_edit_creates_an_unselected_candidate(app_factory, table, method):
+    generator = CropGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project_id = create_project(client)['id']
+        makeup_id, = make_makeups(client, project_id, 1)
+        source_id = makeup_id if table == 'makeups' else make_bride_looks(client, project_id, ['keep'])[0]
+
+        def candidates():
+            return {item['id']: item for item in detail(client, project_id)[table]}
+
+        source = candidates()[source_id]
+        assert source['selected'] and not source['regional_edited']
+        with app.state.db.connect() as conn:
+            path = conn.execute('SELECT file_path FROM image_assets WHERE id=?', (source['asset_id'],)).fetchone()[0]
+        original = asset_path(app.state.config, path)
+        original_color = (238, 230, 223)
+        Image.new('RGB', SIZE, original_color).save(original, 'PNG')
+
+        url = f'/api/styling/{table}/{source_id}/regional-edit'
+        data = {'client_request_id': 'styling-regional', 'source_asset_id': source['asset_id'], 'prompt': '把颜色调淡',
+                'provider': '88api', 'model': 'gpt-image-2.6-flare', 'method': method}
+        files = {'markup': ('crop.png', crop_annotation(), 'image/png')} if method == 'crop' else None
+        stale = client.post(url, data={**data, 'source_asset_id': 'wrong'}, files=files)
+        assert stale.status_code == 409 and stale.json()['detail']['code'] == 'source_changed'
+        response = client.post(url, data=data, files=files)
+        assert response.status_code == 201, response.text
+        candidate_id = response.json()['id']
+        duplicate = client.post(url, data=data, files=files)
+        assert duplicate.status_code == 200 and duplicate.json()['id'] == candidate_id
+        conflict = client.post(url, data={**data, 'prompt': '改成红色'}, files=files)
+        assert conflict.status_code == 409 and conflict.json()['detail']['code'] == 'request_conflict'
+        completed = wait_until(lambda: candidates()[candidate_id], lambda item: item['status'] not in ('waiting', 'running'))
+        assert completed['status'] == 'ready', completed
+        assert completed['regional_edited'] and not completed['selected']
+        assert completed['candidate_number'] != source['candidate_number']
+        assert completed['asset_id'] != source['asset_id'] and completed['source_asset_id'] == source['source_asset_id']
+        assert candidates()[source_id]['asset_id'] == source['asset_id'] and candidates()[source_id]['selected']
+        assert len(generator.calls) == 1 and '把颜色调淡' in generator.calls[0][1]
+        assert generator.providers[-1] == '88api' and generator.models[-1] == data['model']
+        if method == 'crop':
+            result = client.get(f"/api/assets/{completed['asset_id']}")
+            with Image.open(io.BytesIO(result.content)) as edited:
+                assert edited.size == SIZE and edited.getpixel((0, 0)) == original_color
+                assert edited.getpixel((80, 115)) == (0, 0, 255)
+            client.post(f'/api/makeups/{candidate_id}/select').raise_for_status()
+            look_id, = make_bride_looks(client, project_id, ['keep'])
+            look = next(look for look in detail(client, project_id)['looks'] if look['id'] == look_id)
+            assert look['makeup_id'] == candidate_id and look['makeup_asset_id'] == completed['asset_id']
+        else:
+            assert generator.calls[0][0] == [original]
+            assert completed['makeup_id'] == makeup_id and completed['makeup_asset_id'] == source['makeup_asset_id']
+            client.post(f'/api/looks/{candidate_id}/select').raise_for_status()
+            assert detail(client, project_id)['style_looks']['city_story']['bride'] == candidate_id
+
+
+@pytest.mark.parametrize('table', ['makeups', 'looks'])
+def test_retried_styling_edit_keeps_its_source_but_is_not_a_skipped_candidate(app_factory, table):
+    generator = ScriptedGenerator([GeneratorError('rejected')])
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project_id = create_project(client)['id']
+        body = {'person': 'b'}
+        makeup = client.post(f'/api/projects/{project_id}/makeups/skip', json=body).raise_for_status().json()
+        skip_url = f'/api/projects/{project_id}/{table}/skip'
+        source = makeup if table == 'makeups' else client.post(skip_url, json=body).raise_for_status().json()
+        response = client.post(f"/api/styling/{table}/{source['id']}/regional-edit", data={
+            'client_request_id': 'skipped-regional', 'source_asset_id': source['asset_id'], 'prompt': '淡化阴影',
+            'provider': '88api', 'model': 'gpt-image-2.6-flare', 'method': 'text',
+        }).raise_for_status()
+        candidate_id = response.json()['id']
+
+        def candidate():
+            return next(item for item in detail(client, project_id)[table] if item['id'] == candidate_id)
+
+        wait_until(candidate, lambda item: item['status'] == 'failed')
+        client.post(f'/api/{table}/{candidate_id}/retry').raise_for_status()
+        completed = wait_until(candidate, lambda item: item['status'] not in ('waiting', 'running'))
+        assert completed['status'] == 'ready', completed
+        assert not completed['selected'] and completed['asset_id'] != source['asset_id']
+        assert len(generator.calls) == 2 and generator.calls[0][:2] == generator.calls[1][:2]
+        assert client.post(skip_url, json=body).raise_for_status().json()['id'] == source['id']
 
 
 def test_a_crop_edit_enlarges_the_marked_area_and_changes_nothing_else(app_factory):

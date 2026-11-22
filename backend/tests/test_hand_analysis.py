@@ -12,6 +12,8 @@ from PIL import Image
 
 from app.config import Config
 from app.hand_analysis import ApiHandAnalyzer, HandAnalysisError, HandReport, analysis_inputs
+from app.prompts import HAND_FIX_PRESERVE_SOURCE
+from app.regional_edit import crop_edit_prompt
 from conftest import ScriptedGenerator, wait_batch
 from test_regional_edit import SIZE, annotation, crop_annotation, ready
 
@@ -178,7 +180,7 @@ def test_selected_reconstruction_can_be_explicitly_used_and_saved(app_factory):
         with app.state.db.connect() as conn:
             task = conn.execute('SELECT * FROM generation_tasks WHERE batch_id=?', (result.json()['id'],)).fetchone()
         assert json.loads(task['model_config_snapshot'])['hand_analysis']['regions'][0]['status'] == 'reconstruct'
-        assert task['prompt'] == diagnosis['repair_prompts'][0]
+        assert task['prompt'] == diagnosis['repair_prompts'][0] + '\n\n' + HAND_FIX_PRESERVE_SOURCE
 
 
 def test_analysis_validation_and_failures_never_start_an_edit(app_factory):
@@ -230,8 +232,28 @@ def test_diagnosis_is_bound_to_the_selection_and_saved_with_actual_prompt(app_fa
             task = conn.execute('SELECT * FROM generation_tasks WHERE batch_id=?', (result.json()['id'],)).fetchone()
         snapshot = json.loads(task['model_config_snapshot'])
         assert snapshot['hand_analysis'] == body
-        assert task['prompt'] == data['prompt'] and data['prompt'] in generator.calls[-1][1]
+        assert task['prompt'] == data['prompt'] + '\n\n' + HAND_FIX_PRESERVE_SOURCE
+        assert generator.calls[-1][1] == crop_edit_prompt(task['prompt'])
         assert task['source_version_id'] == body['source_version_id']
+
+
+@pytest.mark.parametrize(('hand_fix', 'has_preservation_rule'), [(False, False), (True, False), (True, True)])
+def test_hand_fix_keeps_the_source_rule_when_the_user_edits_the_prompt(app_factory, hand_fix, has_preservation_rule):
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator) as (client, app):
+        _, slot = ready(client, app)
+        instruction = '修正手指粘连，保持牵手动作。'
+        prompt = instruction + '\n\n' + HAND_FIX_PRESERVE_SOURCE if has_preservation_rule else instruction
+        data = {'client_request_id': 'manual-hand-fix', 'source_version_id': slot['current_version']['id'],
+                'prompt': prompt, 'model': 'gpt-image-2.6-flare', 'provider': '88api', 'method': 'crop'}
+        if hand_fix:
+            data['hand_fix'] = 'true'
+        result = client.post(f"/api/slots/{slot['id']}/regional-edit", data=data,
+                             files={'markup': ('mark.png', crop_annotation(), 'image/png')})
+        assert result.status_code == 201, result.text
+        wait_batch(client, result.json()['id'])
+        expected = instruction + '\n\n' + HAND_FIX_PRESERVE_SOURCE if hand_fix else instruction
+        assert generator.calls[-1][1] == crop_edit_prompt(expected)
 
 
 @pytest.mark.parametrize('mutation', ['source', 'selection', 'prompt', 'bbox'])

@@ -12,8 +12,8 @@ def ready_preview(client, project_id):
     return client.get(f'/api/projects/{project_id}').json()['previews'][0]
 
 
-def make_draft(client, project_id, preview_id, count=4):
-    response = client.post(f'/api/projects/{project_id}/moment-drafts', json={'preview_slot_id': preview_id, 'count': count})
+def make_draft(client, project_id, preview_id, **options):
+    response = client.post(f'/api/projects/{project_id}/moment-drafts', json={'preview_slot_id': preview_id, 'count': 4, **options})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -37,15 +37,15 @@ def test_each_shot_is_generated_in_the_frame_the_director_chose(app_factory):
         project = create_project(client)
         preview = ready_preview(client, project['id'])
         assert generator.aspect_ratios == ['3:4']  # samples are always portrait
-        draft = make_draft(client, project['id'], preview['id'])
+        draft = make_draft(client, project['id'], preview['id'], landscape_count=2)
         orientations = [moment['orientation'] for moment in draft['moments']]
-        assert orientations == ['landscape', 'portrait', 'portrait', 'portrait']  # mock director order
+        assert sorted(orientations) == ['landscape', 'landscape', 'portrait', 'portrait']
         tasks = shoot(client, project['id'], draft['id'])
         by_title = {moment['title']: moment['orientation'] for moment in draft['moments']}
         for task in tasks:
             expected = '4:3' if by_title[task['moment_title']] == 'landscape' else '3:4'
             assert task['prompt'].startswith(('横构图，4:3' if expected == '4:3' else '竖构图，3:4'))
-        assert sorted(generator.aspect_ratios[1:]) == ['3:4', '3:4', '3:4', '4:3']
+        assert sorted(generator.aspect_ratios[1:]) == ['3:4', '3:4', '4:3', '4:3']
 
 
 def test_portrait_ratio_setting_decides_both_frames(app_factory):
@@ -54,7 +54,7 @@ def test_portrait_ratio_setting_decides_both_frames(app_factory):
         assert client.patch('/api/settings', json={'portrait_ratio': '9:16'}).status_code == 200
         project = create_project(client)
         preview = ready_preview(client, project['id'])
-        draft = make_draft(client, project['id'], preview['id'])
+        draft = make_draft(client, project['id'], preview['id'], landscape_count=1)
         shoot(client, project['id'], draft['id'])
         assert generator.aspect_ratios[0] == '9:16'
         assert sorted(generator.aspect_ratios[1:]) == ['16:9', '9:16', '9:16', '9:16']
@@ -65,11 +65,26 @@ def test_plan_preview_can_flip_a_shot_between_portrait_and_landscape(app_factory
         project = create_project(client)
         preview = ready_preview(client, project['id'])
         draft = make_draft(client, project['id'], preview['id'])
+        assert all(moment['orientation'] == 'portrait' for moment in draft['moments'])
         flipped = client.patch(f"/api/moment-drafts/{draft['id']}/moments/1", json={'orientation': 'landscape'})
         assert flipped.status_code == 200, flipped.text
         assert flipped.json()['moments'][1]['orientation'] == 'landscape'
+        for index, orientation in enumerate(('portrait', 'landscape')):
+            rewritten = client.post(f"/api/moment-drafts/{draft['id']}/moments/{index}/rewrite", json={})
+            assert rewritten.status_code == 200, rewritten.text
+            assert rewritten.json()['moments'][index]['orientation'] == orientation
         invalid = client.patch(f"/api/moment-drafts/{draft['id']}/moments/1", json={'orientation': 'square'})
         assert invalid.status_code == 422
+
+
+def test_invalid_landscape_counts_are_rejected_before_writing(app_factory):
+    with app_factory() as (client, _app):
+        for purpose, landscape_count in (('album', -1), ('album', 5), ('welcome', 1)):
+            response = client.post('/api/projects/missing/moment-drafts', json={
+                'preview_slot_id': 'missing', 'count': 4, 'purpose': purpose, 'landscape_count': landscape_count,
+            })
+            assert response.status_code == 422
+            assert response.json()['detail']['code'] == 'invalid_landscape_count'
 
 
 def test_slot_actions_keep_the_source_frame_even_after_the_setting_changes(app_factory):
@@ -77,7 +92,7 @@ def test_slot_actions_keep_the_source_frame_even_after_the_setting_changes(app_f
     with app_factory(generator=generator, concurrency=1) as (client, app):
         project = create_project(client)
         preview = ready_preview(client, project['id'])
-        draft = make_draft(client, project['id'], preview['id'])
+        draft = make_draft(client, project['id'], preview['id'], landscape_count=1)
         tasks = shoot(client, project['id'], draft['id'])
         landscape = next(task for task in tasks if task['prompt'].startswith('横构图'))
         client.patch('/api/settings', json={'portrait_ratio': '9:16'})
