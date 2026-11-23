@@ -52,7 +52,8 @@ GRADES = (
     # stay; contrast +12. Portra 400 2 at 40%, then highlights -25, shadows deeper, contrast +12, saturation -10 (yellow
     # -15, green -20 more), R x1.02 B x0.975, baked into one table. No grain (a table cannot hold noise).
     Grade('city_portra', '街拍 Portra 400', 'city_portra400.npy', 1.0, '收高光、压深阴影、黄绿更克制，适合晴天街拍'),
-    Grade('city_reference', '街拍参考色', 'city_reference.npy', 1.0, '白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次'),
+    Grade('city_reference', '街拍参考色', 'city_reference.npy', 0.75, '白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次'),
+    Grade('city_soft', '街拍 Portra 轻调', 'city_portra400.npy', 0.4, '统一街拍色感，轻微压住高光和黄绿，不做浓重暖调'),
     # V7.172 (user pasted a 喜嫁 recipe: Kodak 2383 at 25-40%, contrast +10, highlights -25, shadows +10, warm, red sat
     # -5..-12, orange lightness +5..+10, yellow sat -10, blacks deeper … 那就喜嫁丝绒吧): on the 7 latest 喜嫁 pictures
     # the reds were already brighter and more saturated than the references (chroma 59 vs 49) and every grade pushed
@@ -75,7 +76,7 @@ GRADES = (
 )
 GRADE_BY_ID = {grade.id: grade for grade in GRADES}
 DEFAULT_GRADE = 'xijia_velvet'
-DEFAULT_GRADE_BY_STYLE = {'french_couture': 'french_soft'}
+DEFAULT_GRADE_BY_STYLE = {'city_story': 'city_soft', 'french_couture': 'french_soft'}
 
 
 def _cube(grade: Grade) -> np.ndarray:

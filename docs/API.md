@@ -410,6 +410,44 @@ interface RetouchSettings {
 }
 ```
 
+### Brief（拍摄方案，V7.206）
+
+```json
+{
+  "id": "…",
+  "project_id": "…",
+  "text": "客户希望海边日落合影",
+  "image_asset_ids": [],
+  "previous_brief_id": null,
+  "feedback": null,
+  "model": "mock",
+  "plan": {
+    "summary": "海边日落拍摄",
+    "customer_wants": ["日落合影"],
+    "customer_avoids": [],
+    "open_questions": [],
+    "bride_makeup_level": "light",
+    "groom_makeup_level": "natural",
+    "styles": [{
+      "style_id": "seaside_sunset", "reason": "客户喜欢海边日落", "direction": "色调清淡",
+      "outfit_id": "seaside_bow_ballgown", "outfit_reason": "裙摆适合海边全身照", "new_design": null,
+      "room_ids": [], "new_room": null, "makeup_color": "peach_coral", "shot_count": 4, "shot_notes": "拍一张日落合影"
+    }],
+    "retouch_notes": ""
+  },
+  "edited": false,
+  "confirmed_at": null,
+  "created_at": "2026-11-22T18:00:00+00:00",
+  "updated_at": "2026-11-22T18:00:00+00:00",
+  "estimate": {"styles": 1, "shot_images": 4, "proposals": 0}
+}
+```
+
+- `Plan` 的字段都必填。`summary`、`retouch_notes`、`reason`、`direction`、`shot_notes`、`new_room` 最多 200 个字符，`outfit_reason` 最多 120 个字符，`new_design` 最多 300 个字符。`outfit_id`、`new_design`、`new_room` 可以是 `null`。
+- `customer_wants` / `customer_avoids` 各最多 8 条，每条最多 80 个字符。`open_questions` 最多 5 条，每条最多 120 个字符。妆容档位是 `light`、`natural`、`refined` 之一。
+- `styles` 包含 1–4 个不重复的在用风格。服装须属于所选风格，该风格没有服装时用 `null`。`room_ids` 可为空，最多 3 个不重复的在用房间。`makeup_color` 必须在该风格的可选色系中，没有单独配置色系的风格可用全部色系。`shot_count` 为 4、8、12 或 20。
+- `direction`、`shot_notes`、`retouch_notes`、`new_design`、`new_room` 不能包含 AI 导演禁用词。`estimate` 返回风格数、各风格计划张数之和，以及 `new_design` 和 `new_room` 的非空值（非 `null`）总数。
+
 ### FaceSwapStatus
 
 ```json
@@ -559,6 +597,11 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | POST | `/api/looks/{id}/side-looks` | — | `SideLook[]`（201，V7.30）：为这套正面造型做侧面造型，这个人每个已上传、还没有侧面造型（或上次失败）的侧脸方向排一张，每张一次修图；返回这套造型的侧面造型。造型没生成好或不能用时 409 `look_unusable`；这个人没有侧脸照时 409 `side_photos_missing`；已有排队中、生成中或做好的不会重复做 |
 | DELETE | `/api/side-looks/{id}` | — | 204（V7.24）；隐藏这张侧面造型，下一张需要这个角度的新照片（新拍组、加强长相、换动作、换景别）会重新修一张；已经拍好的照片和它们的「重新生成」仍用原来那张。V7.31 起同一张正面造型图在各风格的这张侧面造型一起隐藏。不存在、已删除或是正面造型时 404 `look_not_found`；还在排队或生成时 409 `look_busy` |
 | POST | `/api/projects/{id}/previews` | `{"client_request_id": string, "style_ids"?: string[], "model"?: string}` | `Batch`（201）；`model` 缺省用默认模型，不在列表中时 422 `invalid_model`；某个风格还没有选用的新娘造型或新郎造型时 409 `looks_required`（V7.0 起不再接受 `looks`，带上会 422） |
+| POST | `/api/projects/{id}/briefs` | `multipart/form-data`，可选 `text`、重复字段 `images`、`previous_brief_id`、`feedback` | `Brief`（201），同步生成拍摄方案。每次最多上传 10 张 JPEG、PNG 或 WebP 客户图片，单张不超过 50 MB。指定本项目的上一版时沿用原素材，并把本次新增文字和图片追加在后面。 |
+| GET | `/api/projects/{id}/briefs` | — | `Brief[]`（200），按创建时间倒序。 |
+| PATCH | `/api/briefs/{id}` | `{"plan": Plan}` | `Brief`（200），替换方案并设置 `edited: true`。已确认时返回 409 `brief_confirmed`。 |
+| POST | `/api/briefs/{id}/confirm` | — | `Brief`（200），设为项目唯一已确认方案，并应用该方案的服装选择及两人的妆容档位。 |
+| POST | `/api/briefs/{id}/unconfirm` | — | `Brief`（200），清空 `confirmed_at`，方案可再次编辑。已应用的项目设置继续生效。 |
 | POST | `/api/projects/{id}/moment-drafts` | `{"preview_slot_id": string, "count": 4 \| 8 \| 12 \| 20, "purpose"?: "album" \| "welcome", "actions"?: string[], "landscape_count"?: integer}` | `MomentDraft`（201）；同步调用 AI 导演；`purpose` 默认 `album`，`welcome` 为迎宾照（docs/prompts.md 7.7），其他值 422；`actions` 是用户指定的动作，前几张依次按它们写（docs/prompts.md 7.8）；`landscape_count` 是本组横版张数，默认 0 |
 | GET | `/api/moment-drafts/{id}` | — | `MomentDraft` |
 | PATCH | `/api/moment-drafts/{id}/moments/{index}` | `{"title"?: string, "shot_size"?: string, "orientation"?: string, "bride_facing"?: string, "groom_facing"?: string, "text"?: string, "faces_clear"?: boolean}` | `MomentDraft`；用户手动修改第 `index`（从 0 开始）个瞬间 |
@@ -622,10 +665,12 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 - **造型（V5.0，docs/prompts.md 第 8 节）**：造型候选由用户点按钮生成，每张是一次付费编辑（从这个人上传的正面照修一次，图片类型 `styled`，`source_asset_id` 指向上传照片），在任务队列里排在拍摄任务前面；后端重启时正在生成的候选变为 `interrupted`，还在排队的变为 `failed`（`not_started`），都不会自动重发。V7.0 起造型放在选风格之后：新娘每个风格做造型（`style_id`），一次修图做好这个风格适合的发型和这个风格的妆容（主推色系和妆面），新郎的造型所有风格共用；修图走项目当前的生图模型，编辑结果原样保存，不带遮罩、不贴回原脸（V6.x 的遮罩和 PPTOKEN 已删除，`pptoken_api_key` 不再读取）。每个风格只选用一套新娘造型，新郎只选用一套；第一套生成好的自动选用，之后选别的会替换。生成样片时直接用这个风格选用的造型，没有就 409 `looks_required`；样片和照片的提示词照着造型照的妆拍，不再写档位。镜头任务在模型快照里记录 `looks`（`{"version": 4, "bride": look_id, "groom": look_id}`；V6.x 为 3，V5.x 为 2）和每张参考图是谁的哪个角度 `reference_slots`；正面参考图就是两人造型的图片。拍组沿用样片的造型，加强长相、换动作、换景别沿用来源作品的造型；来源作品没有记录造型（V5.0 以前）时 409 `looks_required`，造型已不能用于新照片时 409 `look_unusable`。镜头需要某人的侧面参考时，任务开始生成时按这套造型的发型和妆容编辑侧面照，得到一张侧面造型（V7.46 起只发侧面照；同一套造型、同一角度、同一张侧面照只编辑一次，文件丢失时重新编辑），并写回任务的 `reference_image_ids`；编辑失败按生成失败的同一套规则处理，不退回用原侧面照。作品的「重新生成」原样重放任务记录的参考图。换脸用作品自己的参考图：正面是它的造型，用到的侧面是它的侧面造型，其他侧面优先用这套造型的侧面造型，没有就用原侧面照；V4.0 以前的作品用项目当前的上传照片。V4.0 的任务没做完造型照就重试时失败，`error_code` 为 `styling_retired`。服饰场景参考图（V7.33，docs/prompts.md 第 12 节）：`style_art_mode` 为 `on` 时，在用风格的新镜头（样片、拍组、加强长相、换动作、换景别）在参考图最后加这个风格的服饰场景图，模型快照记录 `style_art: {"style", "outfit", "version"}`，`reference_slots` 末尾多一个 `null`。图已做好时建任务时就放进 `reference_image_ids`；还没做好时任务开始生成时先做（三次付费生成，同风格只做一张，等着的任务共用），再写回 `reference_image_ids`，所以「重新生成」原样重放。图是所有项目共用的文件（`data/style_art/<id>/`），每个项目第一次用到时添加一条指向它的 `image_assets`（`asset_type = 'style_art'`），删除项目或作品不会删掉共用文件。做图失败按生成失败处理，记录保留做好的步骤，下次接着做。参考图张数超过模型上限时与其他参考图一样 422 `invalid_model`。后端重启时正在做的图标为 `interrupted`。人脸相似度：造型与上传照片比较（`face_score`）；样片和作品（V7.127 起）与生成它所用的正面造型照背后的上传照片比较，衡量「像不像本人」；换脸后两张图都按上传照片重新打分，换脸程序自己按造型照测出的前后分数不再记录。V7.33～V7.126 是与造型照比较，这些分数在后端启动后重算。
 - **防重复提交**：同一 `client_request_id` 再次提交，返回已存在的批次（200），不新建任务。
 - **手动重试**：任务只能成功手动重试一次。原任务行永不修改，新任务通过 `retry_of_task_id` 指向原任务；再次重试已被替代的任务返回 409 `task_already_retried`（`该任务已经重试过，请查看最新的任务`）。批次统计、项目任务统计和 `Slot.latest_task` 均只考虑重试链中最新的任务。
+- **拍摄方案（briefs，V7.206）**：创建需要两人的正面照（409 `photos_missing`）和至少一条非空聊天文字或一张客户图片（422 `brief_empty`）。客户图片可通过 `/api/assets/{id}` 读取。找不到方案或上一版不属于该项目时返回 404 `brief_not_found`。模型配置和服务错误沿用 AI 导演的 409 `director_not_configured` 和 502 `director_failed`。结构或目录校验失败自动重试一次，仍失败返回 502 `brief_invalid`。PATCH 的结构错误返回 422 `validation_error`，目录或禁用词错误返回 422 `brief_invalid` 并说明原因。
 - **AI 导演（moment-drafts）**（PRD 3.3）：
   - 照片须齐全（409 `photos_missing`），样片须属于本项目且有当前版本（404 `slot_not_found` / 409 `slot_not_ready`），`count` 不在 4/8/12/20 中时 422 `invalid_count`，未配置导演模型时 409 `director_not_configured`（「请先在设置中填写 AI 导演使用的文字模型」）。
   - `landscape_count` 须在 0 到 `count` 之间，迎宾照只接受 0；超出范围时返回 422 `invalid_landscape_count`，不会调用 AI 导演。婚纱照初稿必须有指定数量的横版，其余为竖版；数量不符时按下述规则重写。草稿生成后仍可逐张修改画幅。
   - 新建和改写方案时，AI 导演在同一次调用中收到风格、镜头要求、避开重复的标题、当前样片，以及可用的场景主图。场景主图用于判断空间与环境光，样片用于校准实际出图的明暗。导演根据每个镜头里两人的站位和朝向安排人物光。样片文件缺失时返回 409 `asset_missing`。导演提示词见 docs/prompts.md 第 7 节。
+  - V7.206 创建草稿时，若已确认的拍摄方案包含样片风格，导演会收到一行「客户要求：」，内容是该风格的非空 `direction` 和 `shot_notes`，用「；」连接。
   - 后端校验（每个瞬间与整组）：字段齐全且合法；`title` 2～12 个汉字、组内不重复且不与避开列表重复；`text` ≤ 220 个字、以「。」结尾、不含 docs/prompts.md 第 7.3 节的禁用词；`shot_size` 是四种之一。**不校验整组的景别数量分布**，景别由导演按场景自由选择。不通过时把具体问题告诉文字模型并自动重写一次；仍不通过返回 502 `director_invalid_output`（「AI 导演没有写出符合要求的方案，请重试」）。
   - 文字模型调用失败（网络、鉴权、余额、超时）返回 502 `director_failed`，附中文原因（鉴权/余额与图片模型使用相同提示）；不产生任何生成任务。
   - 用户修改（PATCH）同样执行单个瞬间的校验，不通过时 422 `invalid_moment` 并说明原因。

@@ -486,6 +486,39 @@ def test_face_matching_uses_labeled_images_and_accepts_an_unmatched_role(tmp_pat
     assert director.match_faces({'bride': portrait, 'groom': portrait}, [portrait, portrait]) == {'bride': 1}
 
 
+def test_style_art_planner_uses_scene_and_outfit_images_and_validates_points(tmp_path):
+    import json
+
+    import httpx
+    import pytest
+    from PIL import Image
+    from app.config import Config
+    from app.director import Api88Director, DirectorFailed
+
+    scene, outfit = tmp_path / 'scene.png', tmp_path / 'outfit.png'
+    Image.new('RGB', (90, 60)).save(scene)
+    Image.new('RGB', (80, 60)).save(outfit)
+    responses = iter((
+        {'bride': {'x': 350, 'y': 840}, 'groom': {'x': 650, 'y': 840}},
+        {'bride': {'x': 350, 'y': 1200}, 'groom': {'x': 650, 'y': 840}},
+    ))
+
+    def handler(request):
+        payload = json.loads(request.content)
+        parts = payload['messages'][1]['content']
+        assert [part['type'] for part in parts] == ['text', 'image_url', 'text', 'image_url', 'text']
+        assert '空场景图' in parts[0]['text'] and '两套服饰' in parts[2]['text']
+        assert '落脚在两组落地花艺之间' in parts[-1]['text']
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps(next(responses))}}]})
+
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='image', director_api_key='test')
+    director = Api88Director(config, model='test', transport=httpx.MockTransport(handler))
+    staging = '落脚在两组落地花艺之间。'
+    assert director.plan_style_art(scene, outfit, staging) == ((350, 840), (650, 840))
+    with pytest.raises(DirectorFailed, match='没有返回有效的服饰落点'):
+        director.plan_style_art(scene, outfit, staging)
+
+
 def test_the_real_director_retries_when_the_landscape_count_is_wrong(tmp_path):
     import json
 

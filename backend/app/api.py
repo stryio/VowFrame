@@ -20,6 +20,7 @@ from PIL import Image
 from starlette.background import BackgroundTask
 
 from .aspect import PORTRAIT_RATIOS, orientation_of, ratio_for
+from .brief import Brief, BriefPatch, Plan, validate_plan
 from .db import BATCH_REFERENCE_MODES, PROMPT_LANGUAGE_DEFAULTS, STAGE_KINDS, new_id, utc_now
 from .color_grade import DEFAULT_GRADE, DEFAULT_GRADE_BY_STYLE, GRADES, grade_file
 from .face_fix import face_fix_snapshot, hand_fix_snapshot, wash_snapshot
@@ -679,7 +680,7 @@ def _director_write(request: Request, *, style: str, scene: str, scene_count: in
                     avoid_titles: list[str], facings: dict, images: list | None = None, welcome: bool = False,
                     actions: list[str] = (), target_shot: str | None = None,
                     target_orientation: str | None = None, landscape_count: int | None = None,
-                    unbounded: bool = False) -> list[Moment]:
+                    unbounded: bool = False, customer_requirements: str | None = None) -> list[Moment]:
     """unbounded (V7.164): the style's director_unbounded. welcome (V7.122): the shots must also be welcome-board shots (validate_moment). actions (V7.134): the user's own
     actions, which the first shots follow and carry as requested_action; target_shot / target_orientation: every shot
     must use them."""
@@ -693,6 +694,8 @@ def _director_write(request: Request, *, style: str, scene: str, scene_count: in
         extra.update(target_shot=target_shot, target_orientation=target_orientation)
     if landscape_count is not None:
         extra['landscape_count'] = landscape_count
+    if customer_requirements:
+        extra['customer_requirements'] = customer_requirements
     checks = {'count': count, 'avoid_titles': avoid_titles, 'scene_count': scene_count, 'allowed_facings': facings,
               'welcome': welcome, 'target_shot': target_shot, 'target_orientation': target_orientation,
               'landscape_count': landscape_count}
@@ -1946,15 +1949,19 @@ def patch_project(project_id: str, body: ProjectPatch, request: Request):
         return project_response(conn, get_project(conn, project_id))
 
 
+def _set_style_outfit(conn, project_id: str, style_id: str, outfit_id: str):
+    if outfit_id not in STYLE_OUTFITS.get(style_id, ()):
+        error(422, 'invalid_outfit', '这个风格没有这套服饰')
+    conn.execute('INSERT INTO project_outfits (project_id,style_id,outfit_id) VALUES (?,?,?) '
+                 'ON CONFLICT(project_id,style_id) DO UPDATE SET outfit_id=excluded.outfit_id', (project_id, style_id, outfit_id))
+
+
 @router.put('/projects/{project_id}/style-outfits/{style_id}', response_model=ProjectDetail)
 def choose_style_outfit(project_id: str, style_id: str, body: OutfitChoice, request: Request):
     """The outfit new samples of this style wear (V7.17). Existing samples and their sets keep theirs."""
     with request.app.state.db.connect(write=True) as conn:
-        project = get_project(conn, project_id)
-        if body.outfit_id not in STYLE_OUTFITS.get(style_id, ()):
-            error(422, 'invalid_outfit', '这个风格没有这套服饰')
-        conn.execute('INSERT INTO project_outfits (project_id,style_id,outfit_id) VALUES (?,?,?) '
-                     'ON CONFLICT(project_id,style_id) DO UPDATE SET outfit_id=excluded.outfit_id', (project_id, style_id, body.outfit_id))
+        get_project(conn, project_id)
+        _set_style_outfit(conn, project_id, style_id, body.outfit_id)
         conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (utc_now(), project_id))
         return project_response(conn, get_project(conn, project_id))
 
@@ -2224,6 +2231,190 @@ def create_previews(project_id: str, body: PreviewCreate, request: Request, resp
     return result
 
 
+# V7.206 (2026-11-22): the project brief is reviewed before it guides the shot director.
+def _get_brief(conn, brief_id: str):
+    row = conn.execute('SELECT * FROM project_briefs WHERE id=?', (brief_id,)).fetchone()
+    if row is None:
+        error(404, 'brief_not_found', '拍摄方案不存在')
+    return row
+
+
+def _brief_response(row):
+    plan = Plan.model_validate_json(row['plan'])
+    return {**dict(row), 'plan': plan, 'image_asset_ids': json.loads(row['image_asset_ids']), 'edited': bool(row['edited']),
+            'estimate': {'styles': len(plan.styles), 'shot_images': sum(item.shot_count for item in plan.styles),
+                         'proposals': sum(value is not None for item in plan.styles for value in (item.new_design, item.new_room))}}
+
+
+def _brief_asset_path(conn, config, project_id: str, asset_id: str) -> Path:
+    row = conn.execute('SELECT file_path FROM image_assets WHERE id=? AND project_id=?', (asset_id, project_id)).fetchone()
+    if row is None:
+        error(409, 'asset_missing', '拍摄方案所需的图片缺失，请重新上传')
+    path = asset_path(config, row['file_path'])
+    if not path.is_file():
+        error(409, 'asset_missing', '拍摄方案所需的图片缺失，请重新上传')
+    return path
+
+
+def _validate_brief_image(upload: UploadFile, number: int):
+    stream = upload.file
+    # Use the existing per-image upload limit for regional edits.
+    size = stream.seek(0, os.SEEK_END)
+    stream.seek(0)
+    if size > MAX_ANNOTATION_BYTES:
+        error(422, 'invalid_image', f'客户图片 {number} 不能超过 50 MB')
+    try:
+        extension, _ = image_format(stream.read(12))
+        if extension not in ('.jpg', '.png', '.webp'):
+            raise ValueError('unsupported brief image format')
+        stream.seek(0)
+        with Image.open(stream) as image:
+            image.load()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        error(422, 'invalid_image', f'无法读取客户图片 {number}，请上传有效的 JPEG、PNG 或 WebP 图片')
+    stream.seek(0)
+
+
+@router.post('/projects/{project_id}/briefs', response_model=Brief, status_code=201)
+def create_brief(project_id: str, request: Request, text: str = Form(''), images: list[UploadFile] | None = File(None),
+                 previous_brief_id: str | None = Form(None), feedback: str | None = Form(None)):
+    if images and len(images) > 10:
+        error(422, 'too_many_images', '每次最多上传 10 张客户图片')
+    db, config = request.app.state.db, request.app.state.config
+    text = text.strip()
+    feedback = (feedback or '').strip() or None
+    with db.connect() as conn:
+        project = get_project(conn, project_id)
+        if not project['person_a_image_id'] or not project['person_b_image_id']:
+            error(409, 'photos_missing', '请先上传两个人的照片')
+        previous = _get_brief(conn, previous_brief_id) if previous_brief_id is not None else None
+        if previous is not None and previous['project_id'] != project_id:
+            error(404, 'brief_not_found', '拍摄方案不存在')
+        previous_plan = previous['plan'] if previous is not None else None
+        image_ids = json.loads(previous['image_asset_ids']) if previous is not None else []
+        if previous is not None:
+            text = '\n\n'.join(filter(None, (previous['text'], text)))
+        if not (text or image_ids or images):
+            error(422, 'brief_empty', '请填写聊天记录或上传至少一张客户图片')
+        bride, groom = ('a', 'b') if project['person_a_role'] == 'bride' else ('b', 'a')
+        references = [(label, _brief_asset_path(conn, config, project_id, project[f'person_{person}_image_id']), 1024)
+                      for label, person in (('新娘照片', bride), ('新郎照片', groom))]
+        references.extend((f'客户图片 {number}', _brief_asset_path(conn, config, project_id, asset_id), 1600)
+                          for number, asset_id in enumerate(image_ids, 1))
+    for number, upload in enumerate(images or (), len(image_ids) + 1):
+        _validate_brief_image(upload, number)
+        references.append((f'客户图片 {number}', upload.file, 1600))
+
+    # Like moment drafts, let other database writers proceed while the model is working.
+    director = _director(request)
+    model = getattr(director, 'model', None) or 'mock'
+    try:
+        plan = director.write_brief(project, text, references, previous_plan, feedback)
+    except DirectorFailed as exc:
+        error(502, 'director_failed', exc.reason)
+    except DirectorInvalidOutput as exc:
+        logger.warning('creative brief rejected twice: %s', '；'.join(exc.problems))
+        error(502, 'brief_invalid', 'AI 创意总监未能生成有效的拍摄方案：' + '；'.join(exc.problems))
+    except (OSError, Image.DecompressionBombError):
+        error(409, 'asset_missing', '无法读取拍摄方案所需的图片，请检查后重新上传')
+
+    brief_id, now = new_id(), utc_now()
+    saved_paths = []
+    try:
+        with db.connect(write=True) as conn:
+            get_project(conn, project_id)
+            for upload in images or ():
+                asset_id = new_id()
+                upload.file.seek(0)
+                try:
+                    path = save_image(config, project_id, asset_id, upload.file.read(), original=True)
+                except OSError:
+                    logger.exception('Brief image storage failed for project %s', project_id)
+                    error(507, 'storage_error', '客户图片保存失败，请检查存储空间及目录权限')
+                saved_paths.append(path)
+                image_ids.append(asset_id)
+                conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
+                             (asset_id, project_id, path, 'brief_reference', now))
+            conn.execute('INSERT INTO project_briefs (id,project_id,text,image_asset_ids,previous_brief_id,feedback,model,plan,created_at,updated_at) '
+                         'VALUES (?,?,?,?,?,?,?,?,?,?)', (brief_id, project_id, text, json.dumps(image_ids), previous_brief_id,
+                                                         feedback, model, plan.model_dump_json(), now, now))
+            result = _brief_response(_get_brief(conn, brief_id))
+    except Exception:
+        for path in saved_paths:
+            try:
+                asset_path(config, path).unlink(missing_ok=True)
+            except OSError:
+                logger.exception('Failed to clean up brief image for project %s', project_id)
+        raise
+    return result
+
+
+@router.get('/projects/{project_id}/briefs', response_model=list[Brief])
+def list_briefs(project_id: str, request: Request):
+    with request.app.state.db.connect() as conn:
+        get_project(conn, project_id)
+        rows = conn.execute('SELECT * FROM project_briefs WHERE project_id=? ORDER BY created_at DESC,rowid DESC', (project_id,))
+        return [_brief_response(row) for row in rows]
+
+
+@router.patch('/briefs/{brief_id}', response_model=Brief)
+def patch_brief(brief_id: str, body: BriefPatch, request: Request):
+    with request.app.state.db.connect(write=True) as conn:
+        row = _get_brief(conn, brief_id)
+        if row['confirmed_at'] is not None:
+            error(409, 'brief_confirmed', '拍摄方案已确认，请先取消确认再修改')
+        problems = validate_plan(body.plan)
+        if problems:
+            error(422, 'brief_invalid', '；'.join(problems))
+        conn.execute('UPDATE project_briefs SET plan=?,edited=1,updated_at=? WHERE id=?',
+                     (body.plan.model_dump_json(), utc_now(), brief_id))
+        return _brief_response(_get_brief(conn, brief_id))
+
+
+@router.post('/briefs/{brief_id}/confirm', response_model=Brief)
+def confirm_brief(brief_id: str, request: Request):
+    with request.app.state.db.connect(write=True) as conn:
+        row = _get_brief(conn, brief_id)
+        plan = Plan.model_validate_json(row['plan'])
+        problems = validate_plan(plan)
+        if problems:
+            error(422, 'brief_invalid', '；'.join(problems))
+        now, project_id = utc_now(), row['project_id']
+        conn.execute('UPDATE project_briefs SET confirmed_at=NULL,updated_at=? '
+                     'WHERE project_id=? AND id<>? AND confirmed_at IS NOT NULL', (now, project_id, brief_id))
+        conn.execute('UPDATE project_briefs SET confirmed_at=?,updated_at=? WHERE id=?', (now, now, brief_id))
+        for item in plan.styles:
+            if item.outfit_id is not None:
+                _set_style_outfit(conn, project_id, item.style_id, item.outfit_id)
+        # Like patch_project: a changed level is a new preset and resets its fine adjustments; an unchanged one keeps them.
+        project = get_project(conn, project_id)
+        for level_field, settings_field, level in (('makeup_level', 'bride_retouch_settings', plan.bride_makeup_level),
+                                                   ('groom_makeup_level', 'groom_retouch_settings', plan.groom_makeup_level)):
+            if project[level_field] != level:
+                conn.execute(f'UPDATE projects SET {level_field}=?,{settings_field}=NULL,updated_at=? WHERE id=?',
+                             (level, now, project_id))
+        return _brief_response(_get_brief(conn, brief_id))
+
+
+@router.post('/briefs/{brief_id}/unconfirm', response_model=Brief)
+def unconfirm_brief(brief_id: str, request: Request):
+    with request.app.state.db.connect(write=True) as conn:
+        row = _get_brief(conn, brief_id)
+        if row['confirmed_at'] is not None:
+            conn.execute('UPDATE project_briefs SET confirmed_at=NULL,updated_at=? WHERE id=?', (utc_now(), brief_id))
+            row = _get_brief(conn, brief_id)
+        return _brief_response(row)
+
+
+def _brief_customer_requirements(conn, project_id: str, style_id: str) -> str:
+    row = conn.execute('SELECT plan FROM project_briefs WHERE project_id=? AND confirmed_at IS NOT NULL', (project_id,)).fetchone()
+    if row is not None:
+        for item in Plan.model_validate_json(row['plan']).styles:
+            if item.style_id == style_id:
+                return '；'.join(' '.join(value.split()) for value in (item.direction, item.shot_notes) if value.strip())
+    return ''
+
+
 @router.post('/projects/{project_id}/moment-drafts', response_model=MomentDraft, status_code=201)
 def create_moment_draft(project_id: str, body: MomentDraftCreate, request: Request):
     preview_slot_id = body.preview_slot_id
@@ -2277,7 +2468,8 @@ def create_moment_draft(project_id: str, body: MomentDraftCreate, request: Reque
                                  count=count, shot_requirement=shot_requirement, avoid_titles=avoid,
                                  facings=facings, welcome=welcome, actions=actions,
                                  landscape_count=None if welcome else body.landscape_count,
-                                 unbounded=style.get('director_unbounded', False) and not welcome)
+                                 unbounded=style.get('director_unbounded', False) and not welcome,
+                                 customer_requirements=_brief_customer_requirements(conn, project_id, preview['style_id']))
     now, draft_id = utc_now(), new_id()
     director_model = request.app.state.db.get_director_model() or ('mock' if request.app.state.config.generator == 'mock' else None)
     with request.app.state.db.connect(write=True) as conn:

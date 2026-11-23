@@ -30,10 +30,10 @@ from .photo_prep import detect_photo_faces
 from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, style_art_combine_prompt,
                       style_art_version,
                       STYLING_ASPECT_RATIO, compose_look_prompt, is_faceless_shot, style_art_product_prompt,
-                      style_art_scene_prompt)
+                      style_art_scene_prompt, style_art_spatial_brief)
 from .storage import asset_path, jpeg_copy, save_image, save_room_area_image, save_style_art_image
 from .rooms import main_image, room_image_version
-from .style_art import (art_area, art_files_present, art_pending, current_style_art, failed_style_art, outfit_product_image,
+from .style_art import (art_area, art_files_present, art_pending, current_style_art, failed_style_art, marked_style_art_scene, outfit_product_image,
                         project_art_asset, shared_product)
 from .styling import (side_by_side, auto_select, auto_select_makeup, backfill_shared_looks, find_side_look, side_look_key,
                       makeup_style_of, sync_makeup_looks, task_face_swap_reference_ids, uploaded_asset_id)
@@ -586,8 +586,19 @@ class TaskManager:
                     content = await asyncio.to_thread(asset_path(self.config, paths[column]).read_bytes)
                     copy = await asyncio.to_thread(jpeg_copy, content, scale=scale)
                     inputs.append(asset_path(self.config, await asyncio.to_thread(save_style_art_image, self.config, art_id, name, copy)))
+                try:
+                    if self.director is None:
+                        raise DirectorFailed('请先配置 AI 导演的文字服务')
+                    points = await asyncio.to_thread(self.director.plan_style_art, inputs[1], inputs[0],
+                                                     style_art_spatial_brief(style_id, room))
+                except DirectorFailed as error:
+                    raise GeneratorError(OutcomeKind.REJECTED, f'服饰场景选位失败。{error.reason}',
+                                         error_code='style_art_placement_failed') from error
+                marked = await asyncio.to_thread(marked_style_art_scene, inputs[1], points)
+                marked_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'placement_ref', marked)
+                inputs.append(asset_path(self.config, marked_path))
                 # V7.52: the art has one shape, whatever the scene's (V7.49 gave it the scene's, 16:9 for a room); 4:3 since V7.141.
-                combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1])
+                combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1], room=room)
                 combined = await self._style_art_request(inputs, combine_prompt, combine_choice, f'{what} combine',
                                                          aspect, prompt_language=prompt_language)
                 image_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'art',

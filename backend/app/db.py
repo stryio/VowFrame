@@ -214,6 +214,16 @@ CREATE TABLE IF NOT EXISTS moment_drafts (
     purpose TEXT NOT NULL DEFAULT 'album' CHECK(purpose IN ('album','welcome')),
     front_faces INTEGER NOT NULL DEFAULT 0 CHECK(front_faces IN (0,1))
 );
+-- V7.206 (2026-11-22): project shooting plans and their revision history.
+CREATE TABLE IF NOT EXISTS project_briefs (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    text TEXT NOT NULL, image_asset_ids TEXT NOT NULL CHECK(json_valid(image_asset_ids)),
+    previous_brief_id TEXT REFERENCES project_briefs(id), feedback TEXT, model TEXT NOT NULL,
+    plan TEXT NOT NULL CHECK(json_valid(plan)), edited INTEGER NOT NULL DEFAULT 0 CHECK(edited IN (0,1)),
+    confirmed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_brief_history ON project_briefs(project_id,created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS project_brief_confirmed ON project_briefs(project_id) WHERE confirmed_at IS NOT NULL;
 -- V7.33: one picture of a style's outfit standing in its main scene, shared by every project. Made in three edits
 -- (product on white, empty scene, the two combined); files live under data/style_art/<id>/. A project's task
 -- refers to it through an image_assets row of its own that points at the shared file. V7.34: room_id and area name

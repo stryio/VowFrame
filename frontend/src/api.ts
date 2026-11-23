@@ -280,6 +280,51 @@ export interface LookOptions {
   style_jewelry: Record<string, string>;
 }
 
+/** V7.206: one style of the creative director's shooting plan. */
+export interface BriefStyle {
+  style_id: string;
+  reason: string;
+  /** This couple's changes to the style; read by later stages. */
+  direction: string;
+  outfit_id: string | null;
+  outfit_reason: string;
+  /** A proposed new outfit, waiting for the studio's review. */
+  new_design: string | null;
+  room_ids: string[];
+  new_room: string | null;
+  makeup_color: string;
+  shot_count: 4 | 8 | 12 | 20;
+  /** Shots the customer asked for; passed to the AI director. */
+  shot_notes: string;
+}
+
+export interface BriefPlan {
+  summary: string;
+  customer_wants: string[];
+  customer_avoids: string[];
+  open_questions: string[];
+  bride_makeup_level: MakeupLevel;
+  groom_makeup_level: MakeupLevel;
+  styles: BriefStyle[];
+  retouch_notes: string;
+}
+
+export interface Brief {
+  id: string;
+  project_id: string;
+  text: string;
+  image_asset_ids: string[];
+  previous_brief_id: string | null;
+  feedback: string | null;
+  model: string | null;
+  plan: BriefPlan;
+  edited: boolean;
+  confirmed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  estimate: { styles: number; shot_images: number; proposals: number };
+}
+
 export interface PhotoSet {
   style_id: string;
   style_name: string;
@@ -388,7 +433,7 @@ export type VersionMode = SlotAction | "face_swap" | "face_fix" | "hand_fix" | "
 /** V7.146: the grade presets; a single-photo grade uses the style's recommended preset when none is given. */
 export type GradeId = "ektar" | "portra" | "cool" | "portra_pushed"
   | "french_portra" | "french_reference" | "french_soft"
-  | "city_portra" | "city_reference" | "xijia_velvet" | "xijia_portra";
+  | "city_portra" | "city_reference" | "city_soft" | "xijia_velvet" | "xijia_portra";
 export const GRADE_OPTIONS: { id: GradeId; name: string; note: string }[] = [
   { id: "ektar", name: "胶片 Ektar", note: "收高光、找回白纱细节，偏暖、偏胶片" },
   { id: "portra", name: "柔和 Portra", note: "最轻的一档，几乎不改变原图" },
@@ -399,6 +444,7 @@ export const GRADE_OPTIONS: { id: GradeId; name: string; note: string }[] = [
   { id: "french_soft", name: "法式复古轻调", note: "淡淡胶片感，略收白纱的黄调，保留窗光和自然肤色" },
   { id: "city_portra", name: "街拍 Portra 400", note: "收高光、压深阴影、黄绿更克制，适合晴天街拍" },
   { id: "city_reference", name: "街拍参考色", note: "白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次" },
+  { id: "city_soft", name: "街拍 Portra 轻调", note: "统一街拍色感，轻微压住高光和黄绿，不做浓重暖调" },
   { id: "xijia_velvet", name: "喜嫁丝绒", note: "红色更沉、像丝绒，不刺眼，暗部扎实，适合喜嫁" },
   { id: "xijia_portra", name: "喜嫁 Portra 160", note: "红色鲜明不刺眼、肤色红润，适合喜嫁" },
 ];
@@ -784,6 +830,20 @@ export const api = {
       }),
     ),
   lookOptions: () => request<LookOptions>("/look-options"),
+  /** V7.206: the creative director's shooting plans of a project, newest first. */
+  briefs: (projectId: string) => request<Brief[]>(`/projects/${projectId}/briefs`),
+  /** Write a plan from the customer's chat (text and pictures); with previousBriefId, revise that plan. Text model only. */
+  createBrief: (projectId: string, input: { text: string; images: File[]; previousBriefId?: string; feedback?: string }) => {
+    const form = new FormData();
+    if (input.text.trim()) form.append("text", input.text);
+    input.images.forEach((file) => form.append("images", file));
+    if (input.previousBriefId) form.append("previous_brief_id", input.previousBriefId);
+    if (input.feedback?.trim()) form.append("feedback", input.feedback);
+    return request<Brief>(`/projects/${projectId}/briefs`, { method: "POST", body: form });
+  },
+  updateBrief: (briefId: string, plan: BriefPlan) => request<Brief>(`/briefs/${briefId}`, json("PATCH", { plan })),
+  confirmBrief: (briefId: string) => request<Brief>(`/briefs/${briefId}/confirm`, json("POST")),
+  unconfirmBrief: (briefId: string) => request<Brief>(`/briefs/${briefId}/unconfirm`, json("POST")),
   chooseStyleOutfit: (projectId: string, styleId: string, outfitId: string) =>
     request<ProjectDetail>(`/projects/${projectId}/style-outfits/${styleId}`, json("PUT", { outfit_id: outfitId })),
   /** styleId: the style a bride look is made for; omitted for the groom (V7.0). */

@@ -2588,3 +2588,123 @@ button.status-chip {
 /* Proof export options (2026-11-17) */
 .proof-options { display: flex; flex-direction: column; gap: 12px; }
 .proof-option-label { font-size: 13px; font-weight: 600; }
+
+/* V7.206: the creative director's shooting plan (components/BriefPanel.tsx). */
+.brief-card {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.brief-card h3 { margin: 0 0 4px; }
+.brief-card h4 { margin: 0 0 6px; font-size: 14px; }
+.brief-head { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; }
+.brief-head p { margin: 0; }
+.brief-head-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.brief-input { display: flex; flex-direction: column; gap: 10px; }
+.brief-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.brief-actions > .muted:first-child { margin-right: auto; }
+.brief-images { display: flex; gap: 8px; flex-wrap: wrap; }
+.brief-thumb {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+.brief-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.brief-thumb-num {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: rgba(41, 39, 37, 0.7);
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+}
+.brief-thumb-remove {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(41, 39, 37, 0.7);
+  color: #fff;
+  cursor: pointer;
+  line-height: 20px;
+  padding: 0;
+}
+.brief-thumb-add {
+  border-style: dashed;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.brief-view { display: flex; flex-direction: column; gap: 14px; }
+.brief-material summary { cursor: pointer; color: var(--text-secondary); }
+.brief-material[open] { display: flex; flex-direction: column; gap: 8px; }
+.brief-text {
+  margin: 8px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.brief-summary { margin: 0; font-family: var(--font-serif); font-size: 16px; line-height: 1.7; }
+.brief-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.brief-lists ul, .brief-questions ul { margin: 0; padding-left: 18px; line-height: 1.7; }
+.brief-lists p { margin: 0; }
+.brief-questions {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.brief-levels { display: flex; flex-direction: column; gap: 8px; }
+.brief-styles { display: flex; flex-direction: column; gap: 12px; }
+.brief-style {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.brief-style header { display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.brief-style header h4 { margin: 0; font-family: var(--font-serif); font-size: 16px; }
+.brief-style > p { margin: 0; }
+.brief-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.brief-grid label, .brief-text-row { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.brief-rooms { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.brief-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.brief-proposals { display: flex; flex-direction: column; gap: 8px; }
+.brief-proposal {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-sm);
+}
+.brief-proposal p { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 1.6; }
+.brief-proposal .badge { justify-self: start; }
+.brief-estimate { margin: 0; }
+@media (max-width: 720px) {
+  .brief-head { flex-direction: column; }
+  .brief-lists { grid-template-columns: 1fr; }
+}
+.brief-folded { flex-direction: row; align-items: center; gap: 12px; }
+.brief-folded h3 { margin: 0; white-space: nowrap; }
+.brief-folded-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

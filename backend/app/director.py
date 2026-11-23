@@ -11,9 +11,12 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
+from pydantic import ValidationError
 
 from .api88 import AUTH_MESSAGE
 from .aspect import ORIENTATION_NAMES, ORIENTATIONS
+from .brief import BRIEF_RESPONSE_FORMAT, Plan, brief_prompt, mock_plan, validate_plan
+from .brief_prompts import SYSTEM_PROMPT as BRIEF_SYSTEM_PROMPT
 from .config import Config
 from .facings import DIRECTION_WORDS, FACINGS, SIDE_FACINGS, direction, is_full
 from .prompts import DETAIL_SHOT, LIGHTING_RULES
@@ -130,11 +133,15 @@ class Director(Protocol):
 
     def match_faces(self, references: dict[str, Path], candidates: list[Path]) -> dict[str, int]: ...
 
+    def plan_style_art(self, scene: Path, outfit: Path, spatial_brief: str) -> tuple[tuple[int, int], tuple[int, int]]: ...
+
+    def write_brief(self, project, text: str, images, previous_plan: str | None, feedback: str | None) -> Plan: ...
+
     def write_moments(self, style: str, scene_text: str, count: int, shot_requirement: str,
                       avoid_titles: list[str], *, scene_count: int, facings: dict | None = None,
                       actions: list[str] = (), target_shot: str | None = None,
                       target_orientation: str | None = None, landscape_count: int | None = None,
-                      unbounded: bool = False) -> list[Moment]:
+                      unbounded: bool = False, customer_requirements: str | None = None) -> list[Moment]:
         """unbounded (V7.164): the style's director_unbounded, the system prompt without the shared limits.
         actions (V7.134): the user's own actions; the first len(actions) shots follow them in order.
         target_shot / target_orientation: every shot must use them (rewriting one shot by the user's action)."""
@@ -445,11 +452,14 @@ _FACING_FORMAT = ('facing 按画面所见判断，left/right 是脸朝画面左�
 
 
 def _user_prompt(style: str, scene_text: str, count: int, shot_requirement: str, avoid_titles: list[str],
-                 facings: dict[str, tuple[str, ...]] | None = None, actions=(), *, landscape_count: int | None = None) -> str:
+                 facings: dict[str, tuple[str, ...]] | None = None, actions=(), *, landscape_count: int | None = None,
+                 customer_requirements: str | None = None) -> str:
     framing = (f'画幅要求：整组必须有 {landscape_count} 张横版（orientation 填 landscape），'
                f'其余 {count - landscape_count} 张为竖版（orientation 填 portrait）。\n'
                if landscape_count is not None else '')
-    return (f'风格：{style}\n{scene_text}\n需要的镜头数量：{count}\n'
+    # V7.206 (2026-11-22): customer direction and shot notes from the confirmed brief.
+    customer = f'客户要求：{customer_requirements}\n' if customer_requirements else ''
+    return (f'风格：{style}\n{scene_text}\n{customer}需要的镜头数量：{count}\n'
             + actions_text(actions, count, welcome=is_welcome_requirement(shot_requirement)) +
             f'景别要求：{shot_requirement}\n{framing}已拍过的镜头（不要重复）：{"、".join(avoid_titles) if avoid_titles else "无"}\n'
             f'{facings_text(facings)}\n'
@@ -459,18 +469,19 @@ def _user_prompt(style: str, scene_text: str, count: int, shot_requirement: str,
 
 
 def _user_content(user: str, images=()):
-    """Send the labeled scene and sample pictures as 768-pixel JPEGs, followed by the shot brief."""
+    """Send labeled JPEGs (768 pixels by default), followed by the user text."""
     if not images:
         return user
     import base64
     import io
 
-    from PIL import Image
+    from PIL import Image, ImageOps
     parts = []
-    for label, path in images:
+    for label, path, *size in images:
         with Image.open(path) as source:
-            picture = source.convert('RGB')
-        picture.thumbnail((768, 768))
+            picture = (ImageOps.exif_transpose(source) if size else source).convert('RGB')
+        long_side = size[0] if size else 768
+        picture.thumbnail((long_side, long_side))
         buffer = io.BytesIO()
         picture.save(buffer, 'JPEG', quality=85)
         parts.append({'type': 'text', 'text': label})
@@ -493,6 +504,9 @@ class MockDirector:
     def translate_image_prompt(self, prompt: str, target_language: str = 'en') -> str:
         return '模拟中文生图提示词。' if target_language == 'zh' else 'Simulated English image prompt.'
 
+    def plan_style_art(self, scene: Path, outfit: Path, spatial_brief: str) -> tuple[tuple[int, int], tuple[int, int]]:
+        return (380, 850), (620, 850)
+
     def match_faces(self, references: dict[str, Path], candidates: list[Path]) -> dict[str, int]:
         return {role: index for index, role in enumerate(('bride', 'groom'))
                 if role in references and index < len(candidates)}
@@ -502,8 +516,12 @@ class MockDirector:
         ('这边请', 'three_quarter', 'portrait', 'front', 'front', '70mm 镜头，平视，七分身。新郎侧身伸手做出请进的手势，新娘靠在他肩旁看镜头笑，两人在画面中间，头顶留出一截背景，正面的柔光照亮两人。'),
     )
 
+    def write_brief(self, project, text, images, previous_plan, feedback) -> Plan:
+        return mock_plan(project)
+
     def write_moments(self, style, scene_text, count, shot_requirement, avoid_titles, *, scene_count, images=(), facings=None,
-                      actions=(), target_shot=None, target_orientation=None, landscape_count=None, unbounded=False):
+                      actions=(), target_shot=None, target_orientation=None, landscape_count=None, unbounded=False,
+                      customer_requirements=None):
         result = []
         used = set(avoid_titles)
         welcome = is_welcome_requirement(shot_requirement)
@@ -660,6 +678,56 @@ class Api88Director:
             raise DirectorFailed(f'文字模型没有返回完整的{language_name}提示词')
         return translated
 
+    def write_brief(self, project, text, images, previous_plan, feedback) -> Plan:
+        user = brief_prompt(project, text, previous_plan, feedback)
+        parts = _user_content(user, images)
+        for attempt in range(2):
+            try:
+                content = self._complete(BRIEF_SYSTEM_PROMPT, parts, response_format=BRIEF_RESPONSE_FORMAT)
+                plan = Plan.model_validate_json(content)
+            except ValidationError as exc:
+                fields = ['.'.join(map(str, entry['loc'])) for entry in exc.errors(include_input=False)]
+                problems = ['方案的 JSON 格式或字段无效' + ('：' + '、'.join(filter(None, fields)) if any(fields) else '')]
+            except ValueError:
+                problems = ['文字模型没有返回完整的方案 JSON']
+            else:
+                problems = validate_plan(plan)
+                if not problems:
+                    return plan
+            if attempt == 0:
+                correction = '上面的输出不符合要求：' + '；'.join(problems) + '。请修正后重新输出完整 JSON。'
+                corrected = user + '\n\n' + correction
+                parts = [*parts[:-1], {'type': 'text', 'text': corrected}] if images else corrected
+        raise DirectorInvalidOutput(problems)
+
+    def plan_style_art(self, scene: Path, outfit: Path, spatial_brief: str) -> tuple[tuple[int, int], tuple[int, int]]:
+        brief = ('按场景图里的实际空间为两套服饰选择最利于拍摄的站位。先对照地面透视、现有物件的落地位置和光线方向，'
+                 '选择受光合适、容得下两人和裙摆、能体现前后层次的位置。有陈设时优先站进陈设之间或贴近合适的物件一侧，'
+                 '让部分陈设自然处于前景或侧面。有真实空地但没有近处陈设时，按地形或背景过渡安排，保持原场景。'
+                 '新娘在镜头左侧，新郎在右侧。只返回两套服饰各自的双脚中心落在图上哪个位置。'
+                 '以空场景图左上角为 (0,0)，右下角为 (1000,1000)，坐标用整数。落点要在可站立的地面上。')
+        if spatial_brief:
+            brief += f'\n{spatial_brief}'
+        point_schema = {'type': 'object', 'additionalProperties': False, 'required': ['x', 'y'],
+                        'properties': {'x': {'type': 'integer'}, 'y': {'type': 'integer'}}}
+        roles = ('bride', 'groom')
+        response_format = {'type': 'json_schema', 'json_schema': {'name': 'style_art_placement', 'strict': True,
+                           'schema': {'type': 'object', 'additionalProperties': False, 'required': list(roles),
+                                      'properties': {role: point_schema for role in roles}}}}
+        try:
+            response = self._complete('你是负责选站位的婚纱摄影师，只返回 JSON。',
+                                      _user_content(brief, [('空场景图（坐标以此图为准）', scene), ('两套服饰参考图', outfit)]),
+                                      response_format=response_format)
+            payload = _require_json(response)
+            bride, groom = tuple((payload[role]['x'], payload[role]['y']) for role in roles)
+            if not all(type(value) is int and 0 < value < 1000 for point in (bride, groom) for value in point):
+                raise ValueError('invalid ground point')
+            if bride[0] >= groom[0]:
+                raise ValueError('ground points must preserve the left/right order')
+        except (KeyError, TypeError, ValueError):
+            raise DirectorFailed('AI 导演没有返回有效的服饰落点，请重试') from None
+        return bride, groom
+
     def match_faces(self, references: dict[str, Path], candidates: list[Path]) -> dict[str, int]:
         labels = [(f'造型照 {role}', path) for role, path in references.items()]
         labels.extend((f'候选人脸 {index}', path) for index, path in enumerate(candidates, 1))
@@ -681,9 +749,10 @@ class Api88Director:
                 and 1 <= matched[role] <= len(candidates)}
 
     def write_moments(self, style, scene_text, count, shot_requirement, avoid_titles, *, scene_count, images=(), facings=None,
-                      actions=(), target_shot=None, target_orientation=None, landscape_count=None, unbounded=False):
+                      actions=(), target_shot=None, target_orientation=None, landscape_count=None, unbounded=False,
+                      customer_requirements=None):
         user = _user_prompt(style, scene_text, count, shot_requirement, avoid_titles, facings, actions,
-                            landscape_count=landscape_count)
+                            landscape_count=landscape_count, customer_requirements=customer_requirements)
         try:
             moments = self._call(user, images, unbounded)
         except ValueError:

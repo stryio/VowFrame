@@ -29,7 +29,9 @@ def test_every_grade_has_its_table_and_only_changes_colours():
 def test_optional_grade_settings_are_preserved():
     assert GRADE_BY_ID['cool'].strength == 0.6
     city = GRADE_BY_ID['city_reference']
-    assert (city.file, city.strength, city.highlight_warmth_reduction) == ('city_reference.npy', 1.0, 0.0)
+    assert (city.file, city.strength, city.highlight_warmth_reduction) == ('city_reference.npy', 0.75, 0.0)
+    city_soft = GRADE_BY_ID['city_soft']
+    assert (city_soft.file, city_soft.strength) == ('city_portra400.npy', 0.4)
 
 
 def test_french_reference_grade_keeps_the_portra_base_with_a_small_highlight_adjustment():
@@ -46,7 +48,7 @@ def test_french_reference_grade_keeps_the_portra_base_with_a_small_highlight_adj
 
 
 @pytest.mark.parametrize(('style_id', 'expected_grade'), [
-    ('city_story', 'xijia_velvet'),
+    ('city_story', 'city_soft'),
     ('chinese_celebration', 'xijia_velvet'),
     ('forest_film', 'xijia_velvet'),
     ('french_couture', 'french_soft'),
@@ -56,7 +58,7 @@ def test_a_default_grade_is_a_new_version_made_without_any_model(app_factory, st
     with app_factory(generator=generator, concurrency=1) as (client, app):
         assert [option['id'] for option in client.get('/api/grades').json()] == [
             'ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'french_reference', 'french_soft',
-            'city_portra', 'city_reference', 'xijia_velvet', 'xijia_portra',
+            'city_portra', 'city_reference', 'city_soft', 'xijia_velvet', 'xijia_portra',
         ]
         project = create_project(client)
         wait_batch(client, preview_batch(client, project['id'], style_ids=[style_id])['id'])

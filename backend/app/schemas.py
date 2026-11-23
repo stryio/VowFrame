@@ -11,7 +11,7 @@ FaceFixTarget = Literal['bride', 'groom', 'both']
 TaskStatus = Literal['waiting', 'held', 'running', 'completed', 'failed', 'cancelled', 'interrupted']
 GradeId = Literal[
     'ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'french_reference', 'french_soft',
-    'city_portra', 'city_reference', 'xijia_velvet', 'xijia_portra',
+    'city_portra', 'city_reference', 'city_soft', 'xijia_velvet', 'xijia_portra',
 ]
 # Shots written from now on; stored works may also carry the retired V3.4–V3.11 ladder.
 ShotSize = Literal['wide', 'full', 'three_quarter', 'half', 'close']

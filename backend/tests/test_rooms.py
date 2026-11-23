@@ -8,7 +8,7 @@ from PIL import Image
 from app.prompts import (LIGHTING_RULES, STYLE_BY_ID, style_art_combine_prompt, STYLE_OUTFITS, style_art_version,
                          compose_moment_prompt, compose_preview_prompt,
                          director_scene_count, director_scene_text, style_art_product_prompt, style_art_scene_prompt,
-                         uses_style_art)
+                         style_art_spatial_brief, uses_style_art)
 from app.rooms import STYLE_ROOMS, default_room, get_room, main_image, style_rooms
 from conftest import PNG, ScriptedGenerator, create_director_photo_batch, create_project, ensure_looks, preview_batch, wait_batch, wait_until
 
@@ -250,10 +250,12 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         data_dir = app.state.config.data_dir
         scene_path = data_dir / room_art['scene_path']
         assert scene_path.read_bytes() == main_image(STYLE, ROOM).read_bytes()
-        [(product_ref, scene_ref)] = [images for images, _ in combine]
+        [(product_ref, scene_ref, placement_ref)] = [images for images, _ in combine]
         with Image.open(scene_path) as scene, Image.open(scene_ref) as reference:
             assert reference.format == 'JPEG'
             assert reference.size == tuple(round(dimension * 0.6) for dimension in scene.size)
+            with Image.open(placement_ref) as marked:
+                assert marked.size == reference.size
         with Image.open(data_dir / room_art['product_path']) as product, Image.open(product_ref) as reference:
             assert reference.size == product.size
         art_path = data_dir / room_art['image_path']
@@ -283,6 +285,48 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         assert client.post(f'/api/styles/{STYLE}/rooms/{ROOM}/areas/2/generate').status_code in (404, 405)
 
 
+def test_korean_fresh_uses_the_selected_scenes_depth(app_factory, monkeypatch):
+    style_id = 'korean_fresh'
+    room_id = 'gray_floor_floral'
+    area = get_room(style_id, room_id).areas[0]
+    staging = area.staging
+    with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
+        points = ((350, 850), (710, 870))
+        planned = []
+
+        def plan(scene, outfit, brief):
+            planned.append((scene, outfit, brief))
+            return points
+
+        monkeypatch.setattr(app.state.director, 'plan_style_art', plan)
+        project_id = create_project(client)['id']
+        ensure_looks(client, project_id, [style_id])
+        response = client.post(f'/api/projects/{project_id}/previews', json={
+            'client_request_id': 'korean-floral', 'style_ids': [style_id], 'rooms': {style_id: [room_id]},
+        })
+        assert response.status_code == 201, response.text
+        wait_batch(client, response.json()['id'])
+        [(inputs, combine)] = [(images, prompt) for images, prompt, _ in app.state.stylist.calls
+                               if '第三张图是同一场景的站位标记' in prompt]
+        outfit, scene, marked = inputs
+        spatial_brief = f'场景布局参考：{area.text}具体陈设位置以空场景图为准。\n场景站位要求：{staging}'
+        assert planned == [(scene, outfit, spatial_brief)]
+        assert combine.endswith(spatial_brief) and '以第三张图为编辑底图' in combine
+        with Image.open(marked) as picture:
+            for point, color in zip(points, ((255, 0, 184), (0, 221, 255)), strict=True):
+                pixel = tuple(round(value * (size - 1) / 1000) for value, size in zip(point, picture.size, strict=True))
+                assert picture.getpixel(pixel) == color
+        assert '落地中心在花盘前沿朝背景的一侧' in staging
+        assert '花叶挡住一小段外侧裙边' in staging
+        assert staging in tasks_of(app, project_id)[-1]['prompt']
+    assert staging in director_scene_text(style_id, single_variant=False, room=room_id)
+    arch = style_art_spatial_brief(style_id, 'white_arch_floral')
+    assert '窗墙和花丛落地前缘之间' in arch and '鞋底落在花丛前缘靠窗墙的一侧' in arch
+    assert '浅色空地' in arch and area.text not in arch
+    assert get_room(STYLE, ROOM).areas[0].text in style_art_spatial_brief(STYLE, ROOM)
+    assert '无缝背景纸弧形过渡前的平地上' in style_art_combine_prompt(style_id, room='blush_plain')
+
+
 def test_an_existing_outfit_picture_goes_straight_into_the_combine_request(app_factory):
     from app.style_art import outfit_product_image
     outfit = 'french_illusion_satin'
@@ -295,7 +339,7 @@ def test_an_existing_outfit_picture_goes_straight_into_the_combine_request(app_f
         wait_batch(client, preview_batch(client, project['id'], style_ids=[STYLE])['id'])
         [(images, prompt, _)] = app.state.stylist.calls[before:]
         source = outfit_product_image(outfit).read_bytes()
-        assert prompt == style_art_combine_prompt(STYLE) and len(images) == 2
+        assert prompt == style_art_combine_prompt(STYLE) and len(images) == 3
         assert images[0].read_bytes() == source
         with app.state.db.connect() as conn:
             art = conn.execute("SELECT * FROM style_arts WHERE status='ready'").fetchone()

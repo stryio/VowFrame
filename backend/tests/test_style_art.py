@@ -71,7 +71,7 @@ def test_the_first_sample_makes_the_art_and_later_shots_reuse_it(app_factory):
         # Three edits: the outfit on white and the empty scene from words, then the two together.
         steps = art_calls(stylist)
         assert [step for step, _ in steps] == ['product', 'scene', 'combine']
-        assert steps[0][1] == steps[1][1] == [] and len(steps[2][1]) == 2
+        assert steps[0][1] == steps[1][1] == [] and len(steps[2][1]) == 3
         task = shot_tasks(app, project['id'])[0]
         references, snapshot = json.loads(task['reference_image_ids']), json.loads(task['model_config_snapshot'])
         assert snapshot['style_art'] == {'style': STYLE, 'outfit': OUTFIT, 'version': style_art_version(OUTFIT)}
@@ -147,6 +147,24 @@ def test_a_failed_art_fails_the_shot_and_the_next_try_keeps_the_finished_steps(a
         assert [step for step, _ in art_calls(stylist)] == ['product', 'scene', 'combine', 'combine']
 
 
+def test_a_failed_placement_stops_before_image_composition(app_factory, monkeypatch):
+    from app.director import DirectorFailed
+
+    def fail_placement(scene, outfit, staging):
+        raise DirectorFailed('AI 导演没有返回有效的服饰落点，请重试')
+
+    with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
+        monkeypatch.setattr(app.state.director, 'plan_style_art', fail_placement)
+        project = create_project(client)
+        batch = preview_batch(client, project['id'], style_ids=[STYLE])
+        wait_batch(client, batch['id'], status='needs_attention')
+        assert [step for step, _ in art_calls(app.state.stylist)] == ['product', 'scene']
+        with app.state.db.connect() as conn:
+            art = conn.execute('SELECT * FROM style_arts').fetchone()
+        assert art['error_code'] == 'style_art_placement_failed'
+        assert art['product_path'] and art['scene_path'] and not art['image_path']
+
+
 def test_the_art_page_lists_live_styles_and_making_it_again_replaces_it_for_new_shots(app_factory):
     with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
         arts = client.get('/api/style-arts').json()
@@ -218,7 +236,7 @@ def test_style_art_combine_can_use_a_different_model_and_service(app_factory):
         wait_batch(client, preview_batch(client, project['id'], style_ids=[STYLE])['id'])
         stylist = app.state.stylist
         assert list(zip(stylist.providers[-3:], stylist.models[-3:])) == [source, source, combine]
-        assert '服饰整体在画面中大小适中。没有文字和水印。' in stylist.calls[-1][1]
+        assert '服饰整体在画面中大小适中。没有文字、水印和标记。' in stylist.calls[-1][1]
 
         def current_art():
             return next(item for item in client.get('/api/style-arts').json() if item['style_id'] == STYLE)
@@ -284,9 +302,12 @@ def test_flower_house_arts_place_the_outfits_against_the_set():
     from pathlib import Path
     from app.prompts import style_art_combine_prompt
     flower = style_art_combine_prompt('flower_house')
-    assert '并排站在画面中央' not in flower and '不放在房间中间的空地板上' in flower
-    assert style_art_combine_prompt('forest_film') == STYLE_ART_COMBINE_PROMPT
-    assert flower in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+    assert '并排站在画面中央' not in flower and '靠前的花枝可以挡住一部分裙摆' in flower
+    forest = style_art_combine_prompt('forest_film')
+    assert forest.startswith(STYLE_ART_COMBINE_PROMPT + '\n场景布局参考：')
+    assert '草围在裙摆边' in forest and '场景站位要求' not in forest
+    docs = (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+    assert STYLE_ART_COMBINE_PROMPT in docs and flower.splitlines()[-1] in docs
 
 
 def test_french_couture_arts_keep_the_scene_exposure():
@@ -299,7 +320,7 @@ def test_french_couture_arts_keep_the_scene_exposure():
     assert '服饰整体在画面中大小适中。' in nano_pro and '暗部面积与第二张图相同' in nano_pro
     assert '四周留出自然空间' not in nano_pro
     assert french.startswith('最重要的要求是明暗') and '暗部面积与第二张图相同' in french
-    assert french.endswith('没有文字和水印。写实摄影。')
+    assert '没有文字、水印和标记。写实摄影。' in french
     assert '并排站在画面中央' not in french and '服饰和后墙之间不留出一大片空地板' in french
     for prompt in (french, nano_pro):
         assert '已有方向明确、边缘清楚的投影' in prompt and '沿用同一方向和相近的边缘软硬' in prompt
@@ -307,6 +328,6 @@ def test_french_couture_arts_keep_the_scene_exposure():
         assert '阳光' not in prompt and '聚光' not in prompt
     assert '不另加硬影子' not in style_art_combine_prompt('flower_house')
     assert '明暗' not in style_art_combine_prompt('flower_house').split('写实摄影')[0][:20]
-    assert style_art_combine_prompt('forest_film') == STYLE_ART_COMBINE_PROMPT
-    assert french in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+    assert '最重要的要求是明暗' not in style_art_combine_prompt('forest_film')
+    assert french.splitlines()[-1] in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
     assert all(room_image_version('french_couture', room.id) >= 4 for room in STYLE_ROOMS['french_couture'] if not room.retired)

@@ -25,6 +25,7 @@ import { useGenerateDialog } from "../components/GenerateDialog";
 import { useCurrentProject } from "../components/Layout";
 import { RegionalEditDialog, type RegionalEditCandidate } from "../components/RegionalEditDialog";
 import { ShootPlanner } from "../components/ShootPlanner";
+import { BriefPanel } from "../components/BriefPanel";
 import {
   download,
   SlotMenu,
@@ -577,6 +578,7 @@ function ExampleCard({
 }
 
 function LooksStep({ project, onBack, onNext }: { project: ProjectDetail; onBack: () => void; onNext: () => void }) {
+  const { refresh } = useCurrentProject();
   const options = usePolledResource(api.lookOptions, []);
   const styles = usePolledResource(api.styles, []);
   // Keep existing work available even if only the makeup step has been completed.
@@ -656,6 +658,17 @@ function LooksStep({ project, onBack, onNext }: { project: ProjectDetail; onBack
         可多选拍摄风格，每次专心调整一套妆发；从造型列表切换，其他风格的选择会保留。
         每张妆容、修脸照、发型照各是一次付费修图，服饰和场景在下一步选择。
       </p>
+
+      <BriefPanel
+        projectId={project.id}
+        styles={offered}
+        options={options.data}
+        onConfirmed={(styleIds) => {
+          // V7.206: the confirmed plan's styles become the picked styles; the plan set their outfits and makeup levels.
+          setPicked((previous) => [...new Set([...previous, ...styleIds])]);
+          refresh();
+        }}
+      />
 
       <details className="card looks-disclosure looks-shared-settings">
         <summary>

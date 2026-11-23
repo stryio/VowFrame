@@ -11,7 +11,10 @@ through an image_assets row of its own whose file path is the shared file, so ev
 stale checks, deleting a project) keeps working and never removes the shared file.
 """
 
+import io
 from pathlib import Path
+
+from PIL import Image, ImageDraw
 
 from .config import Config
 from .db import new_id
@@ -32,6 +35,21 @@ def outfit_product_image(outfit_id: str) -> Path | None:
 
 def default_outfit(style_id: str) -> str:
     return STYLE_OUTFITS[style_id][0]
+
+
+def marked_style_art_scene(scene: Path, points: tuple[tuple[int, int], tuple[int, int]]) -> bytes:
+    with Image.open(scene) as source:
+        picture = source.convert('RGB')
+    draw = ImageDraw.Draw(picture)
+    radius = max(3, round(min(picture.size) * 0.014))
+    for (x_coordinate, y_coordinate), color in zip(points, ('#ff00b8', '#00ddff'), strict=True):
+        center_x = round(x_coordinate * (picture.width - 1) / 1000)
+        center_y = round(y_coordinate * (picture.height - 1) / 1000)
+        draw.ellipse((center_x - radius, center_y - radius, center_x + radius, center_y + radius),
+                     outline='black', fill=color, width=max(1, radius // 5))
+    buffer = io.BytesIO()
+    picture.save(buffer, 'PNG')
+    return buffer.getvalue()
 
 
 def style_art_applies(db, style_id: str, outfit: str | None) -> bool:

@@ -6,7 +6,7 @@ from typing import NamedTuple
 from .facings import facing_phrase
 from .models import require_model
 from .reference_styles import REFERENCE_OUTFIT_DATA, REFERENCE_STYLES
-from .rooms import get_room, room_area
+from .rooms import default_room, get_room, room_area
 from .retouch import RetouchSettings, retouch_preset
 
 
@@ -1323,7 +1323,8 @@ _OUTFIT_ART_VERSIONS = {'seaside_bow_ballgown': 3,  # V7.159: a three-metre veil
                         # 2026-11-20: replacement 喜嫁 outfit pictures without groom boutonnieres.
                         'celebration_halter_scarf': 5, 'celebration_bubble_veil': 4,
                         'celebration_white_sculpt': 3, 'celebration_red_chiffon': 3,
-                        'celebration_dragon_phoenix': 4}
+                        'celebration_dragon_phoenix': 4,
+                        'korean_fresh_slip_satin': 4}
 
 
 def style_art_version(outfit_id: str) -> int:
@@ -1470,22 +1471,26 @@ def style_art_scene_prompt(style_id: str) -> str:
 
 
 STYLE_ART_COMBINE_PROMPT = (
-    '第一张图是两套婚礼服饰（隐形人拍法），第二张图是一个空的场景。把第一张图里的两套服饰原样放进第二张图的场景里，并排站在画面中央，'
-    '正面、全身完整入镜：服饰的款式、面料、颜色和配饰都与第一张图完全一致，仍是「隐形人」效果：按真人穿戴时的位置和立体形状摆放，'
+    '第一张图提供两套婚礼服饰，第二张图提供空场景，第三张图是同一场景的站位标记。'
+    '以第三张图为编辑底图，就地放置服饰的双脚中心，洋红点放新娘服饰，青蓝点放新郎服饰。以附近陈设的落地边缘和地面透视为准，'
+    '保留两个落点各自的前后位置，按落点处的透视确定服饰大小。第一张图只取服饰，站位和机位以第三张图为准。'
+    '画幅变化时，保持原机位，落点随对应的陈设和地面一起调整画幅。靠近镜头的原有物件自然遮挡其后方的局部衣料。'
+    '最后用第二张图的地面还原标记处。'
+    '两套服饰正面、全身在画幅内，款式、面料、颜色和配饰都与第一张图完全一致，仍是「隐形人」效果：按真人穿戴时的位置和立体形状摆放，'
     '但穿戴的人完全不存在，领口、袖口、裙腰和裤腿内部是空的，看不到任何人、人台、支架、头部、脸或身体。'
-    '场景的陈设、地面、光线和色调都与第二张图一致，服饰的受光和阴影与场景的光线协调，脚下有自然的接触阴影。没有文字和水印。写实摄影。')
+    '场景的陈设、地面、光线和色调都与第二张图一致，服饰的受光和阴影与场景的光线协调，脚下有自然的接触阴影。没有文字、水印和标记。写实摄影。')
 
 # V7.148 (2026-11-17, user: 参考照\花房 花房构图，大部分都有坐的姿势，然后大部分都离背景很近 … 改吧): shots copy where the
 # art puts the outfits, and 并排站在画面中央 put every 花房 couple in the middle of the floor; about 30 of the 34
 # references stand or sit right against the set. A style listed here gets its own placing instead.
 # V7.149: 贴着布景 alone changed nothing (the outfits stayed mid-floor); named a side and the flowers over the hem.
 STYLE_ART_COMBINE_STAGING = {
-    'flower_house': '放在场景一侧的花丛或陈设旁边，不放在房间中间的空地板上：两套服饰紧挨着花丛或家具，花枝挡住一部分裙摆，',
+    'flower_house': '放在场景一侧的花丛或陈设旁边，两套服饰紧挨着花丛或家具，靠前的花枝可以挡住一部分裙摆。',
     # V7.193 (2026-11-19, user: 法式复古…光从哪里来…后面还有影子…离背景太远…开始改吧): the 法式复古 arts stood the outfits
     # mid-floor (10 of 10) and the shots copied it. The words name what the picture shows, since 贴着布景 alone did not
     # move the 花房 outfits (V7.149).
     'french_couture': ('紧挨着第二张图里的墙面或家具摆放：服饰的裙摆和鞋落在墙脚、门边、窗下或家具脚前的地板上，离身后的墙或家具不到半米，'
-                       '服饰和墙面、家具在画面里挨在一起；服饰和后墙之间不留出一大片空地板，不放在房间中间，'),
+                       '服饰和墙面、家具在画面里挨在一起，服饰和后墙之间不留出一大片空地板。'),
 }
 
 
@@ -1509,14 +1514,28 @@ _COMBINE_EXPOSURE_TAIL = ('曝光和明暗与第二张图完全一致：不提�
 _NANO_COMBINE_FRAMING = '服饰整体在画面中大小适中。'
 
 
-def style_art_combine_prompt(style_id: str, *, model_id: str | None = None) -> str:
-    staging = STYLE_ART_COMBINE_STAGING.get(style_id)
-    prompt = STYLE_ART_COMBINE_PROMPT if staging is None else STYLE_ART_COMBINE_PROMPT.replace('并排站在画面中央，', staging)
+def style_art_spatial_brief(style_id: str, room: str | None = None) -> str:
+    the_room = get_room(style_id, room or default_room(style_id))
+    area = the_room.areas[0] if the_room is not None else None
+    lines = []
+    if area is not None:
+        lines.append(f'场景布局参考：{area.text}具体陈设位置以空场景图为准。')
+    staging = (area.staging if area is not None else '') or STYLE_ART_COMBINE_STAGING.get(style_id, '')
+    if staging:
+        lines.append(f'场景站位要求：{staging}')
+    return '\n'.join(lines)
+
+
+def style_art_combine_prompt(style_id: str, *, model_id: str | None = None, room: str | None = None) -> str:
+    prompt = STYLE_ART_COMBINE_PROMPT
+    spatial_brief = style_art_spatial_brief(style_id, room)
+    if spatial_brief:
+        prompt = f'{prompt}\n{spatial_brief}'
     exposure = STYLE_ART_COMBINE_EXPOSURE.get(style_id)
     if exposure is not None:
-        prompt = exposure + prompt.replace('没有文字和水印。', _COMBINE_EXPOSURE_TAIL + '没有文字和水印。')
+        prompt = exposure + prompt.replace('没有文字、水印和标记。', _COMBINE_EXPOSURE_TAIL + '没有文字、水印和标记。')
     if model_id is not None and require_model(model_id).family == 'gemini':
-        prompt = prompt.replace('没有文字和水印。', _NANO_COMBINE_FRAMING + '没有文字和水印。')
+        prompt = prompt.replace('没有文字、水印和标记。', _NANO_COMBINE_FRAMING + '没有文字、水印和标记。')
     return prompt
 
 # What a shot from the style art still says in words: the style's colour, light and mood without the things in its
@@ -1569,7 +1588,7 @@ STYLE_ART_TEXT = {
                          '中性偏暖柔光从左前方照来，另一侧有渐暗的红色与柔和斜影。'),
     # V7.66: rewritten after 参考照/街拍; the light comes from each street's area (app/rooms.py).
     # V7.100: the person lit, the street behind in shade, after 参考照/街拍 (median lightness 49, faces 65).
-    'city_story': ('城市街拍婚纱照：红砖、米白石墙、灰色路面和树冠的绿色，白纱和黑色、炭灰色礼服形成清楚的黑白色块。保留街道、墙面和门洞在当前光线下的自然明暗层次。保留正常的街道透视和远处建筑的细节，背景不全虚化。颜色饱满但不艳，白纱保留纹理不过曝，肤色是暖调的自然肤色，不偏粉；细微颗粒，不发黄，不做旧照片滤镜，全身照不用夸张的超广角。',
+    'city_story': ('城市街拍婚纱照：红砖、米白石墙、灰色路面和树冠的绿色，服饰颜色以所选搭配为准。保留街道、墙面和门洞在当前光线下的自然明暗层次。保留正常的街道透视和远处建筑的细节，背景不全虚化。颜色饱满但不艳，浅色衣料保留纹理不过曝，深色衣料保留暗部层次，肤色是暖调的自然肤色，不偏粉；细微颗粒，不发黄，不做旧照片滤镜，全身照不用夸张的超广角。',
                    '两人和背景的受光跟随场景参考图里的光线。'),
     # V7.67: rewritten after 参考照/喜嫁; the light comes from each set's area (app/rooms.py). V7.69: bright clean red.
     # V7.92 (2026-11-13, user: 风格选择的背景是暗红，为啥你的红墙光影要深红呢): "干净明亮…不发暗" gave a flat neon red
@@ -2377,6 +2396,7 @@ def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None
     jewelry: the bride's look wears jewelry (V7.64): the shot copies it, or she wears none."""
     makeup_style = makeup_style or style['id']
     area = room_area(style['id'], room, scene) if room is not None else None
+    staging = area.staging if area is not None else ''
     director_lighting = director_authored and area is not None
     look = '' if director_lighting else style['look']
     if art is not None:
@@ -2397,7 +2417,7 @@ def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None
                           '陈设只用图里有的。')
         hair = '不改变造型照的发型（帽子遮住的部分除外）。' + HAT_RULE + HAT_ART_NOTE if has_hat(outfit) else '不改变造型照的发型。'
         return ('服装与风格：两人穿' + art + '图中的服饰；' + (_JEWELRY_FROM_LOOK if jewelry else _NO_JEWELRY) + hair + veil_sentence(outfit) +
-                headpiece_sentence(outfit, art) + OUTFIT_RULE + _makeup_reminder(makeup_style) + look + '场景：' + art + place + light)
+                headpiece_sentence(outfit, art) + OUTFIT_RULE + _makeup_reminder(makeup_style) + look + '场景：' + art + place + staging + light)
     if outfit is not None:
         paragraph = ('服装与风格：' + outfit_text(outfit) + (_JEWELRY_FROM_LOOK if jewelry else _NO_JEWELRY) + (HAT_RULE if has_hat(outfit) else '') + veil_sentence(outfit) + OUTFIT_RULE +
                      _makeup_reminder(makeup_style) + look)
@@ -2411,7 +2431,7 @@ def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None
     if scene is None:
         return paragraph
     if area is not None:
-        return paragraph + '场景：' + area.text + (DIRECTOR_ROOM_LIGHT if director_lighting else area.light)
+        return paragraph + '场景：' + area.text + staging + (DIRECTOR_ROOM_LIGHT if director_lighting else area.light)
     return paragraph + '场景：' + style['variants'][scene - 1][1]
 
 
@@ -2442,7 +2462,7 @@ def _director_style_paragraph(style: dict, *, scene: int | None, outfit: str | N
     if room is not None:
         area = room_area(style['id'], room, scene)
         reference = f'{art}图中的' if art is not None else ''
-        place = f'场景：{reference}「{get_room(style["id"], room).name}」的「{area.name}」。'
+        place = f'场景：{reference}「{get_room(style["id"], room).name}」的「{area.name}」。' + area.staging
     elif art is not None:
         place = f'场景：{art}图中的场景。'
     elif scene is not None:
@@ -2575,7 +2595,7 @@ def director_scene_text(style_id: str, *, single_variant: bool, outfit: str | No
     # V7.53: a backdrop (a room of one area) is described like a single scene.
     if the_room is not None and (single_variant or len(the_room.areas) == 1):
         area = the_room.areas[0]
-        lines.append('场景（所有镜头都在这个场景里，scene 填 1；光线以实景图为准）：' + area.text + '布光资料：' + area.light)
+        lines.append('场景（所有镜头都在这个场景里，scene 填 1；光线以实景图为准）：' + area.text + area.staging + '布光资料：' + area.light)
     elif the_room is not None:
         lines.append(f'场景：整组照片都在「{the_room.name}」这一个房间里拍，下面是房间里的几个区域。每个镜头选其中一个，把编号填在 scene；'
                      '几个区域都要用到，让整组在同一个房间里有变化，空间关系连贯；光线以实景图为准：')
@@ -2821,15 +2841,18 @@ WASH_PROMPT = '\n\n'.join((
 # an AI-beautified portrait. V7.79's words are kept in docs/prompts.md section 11.3.
 # V7.86 (the user: 删掉吧): '眼睛过亮、面部过度对称' left the list of things to reduce: it asked the model to change the faces.
 WASH_REPAIR_PROMPT = '\n\n'.join((
-    '请以这张照片为唯一参考，只修复衣料、发丝和背景中现有的画面瑕疵，不重新设计画面。',
+    '请以原照为唯一参考，只修复明显的画面瑕疵和局部结构错误，不重新设计画面。',
     '原图的人脸和皮肤不参与修复。保留五官形状和比例、脸宽与下颌轮廓、表情、年龄感、妆容、肤色、真实的皮肤纹理和脸上光影。'
     '不瘦脸、不放大眼睛、不磨皮、不美白、不补妆，也不锐化或重新照亮脸部。',
     '只在衣料和背景上清理涂抹感、脏灰、色块、噪点、糊边和光影断层；保留原来的构图、镜头、画幅、物体位置和人物姿势。',
+    '修正物体局部不自然的断裂、粘连、穿插、变形，以及明显错误的连接、遮挡或支撑关系，让物体的边界和衔接恢复自然。'
+    '只改有问题的部分，保留物体原有的款式、颜色、位置和整体轮廓，不新增、删除或替换物体。'
+    '正常的重叠、遮挡和裁切不属于错误；看不清或无法确定的细节保持原样，不猜测、不补画。',
     '手部按正常人体结构修复：每只手五根手指，手掌和手指大小与人物相称、比例自然；手指线条清楚自然，不弯折扭曲、不粘连、不多指或缺指；手指、手掌和手腕连接自然。保持原有手部位置、动作、遮挡关系及手中物品不变。',
     '保留衣料褶皱、蕾丝和发丝的自然纹理，不把衣料或背景抹成平滑色块，不增加人工颗粒或过度锐化。',
     '光影和色调：保留原图的白平衡、主色、整体明暗和对比度，不加滤镜或重新调色。'
     '光源的位置、方向和色温不变，只修复衣料和背景已有的明暗断层，不重新打光或提亮整张照片。',
-    '不改变人物、服装款式或背景结构，不新增或删除任何物体。输出干净自然的原照片，不做美颜。',
+    '不改变人物身份、服装款式或背景的整体布局。输出干净自然的原照片，不做美颜。',
 ))
 
 # V7.32: the AI face fix also fixes the hands and washes the picture, in the same 4K edit (the user: 修脸、修手和洗图
