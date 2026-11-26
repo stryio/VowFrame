@@ -180,7 +180,7 @@ def test_a_shot_with_the_style_art_names_the_outfit_headpiece():
     from app.prompts import (OUTFIT_BY_ID, OUTFIT_HEADPIECES, STYLE_OUTFITS, compose_moment_prompt, has_hat,
                              headpiece_sentence)
     live = {outfit for outfits in STYLE_OUTFITS.values() for outfit in outfits}
-    named = re.compile(r'(?<![不加另])(?:发冠|花冠|花环|发簪|玉簪|发饰|发夹|发梳|发箍|头花|蝴蝶|小花(?!束)|白花)')
+    named = re.compile(r'(?<![不加另])(?:发冠|花冠|花环|发簪|玉簪|发饰|发夹|发梳|发箍|头花|蝴蝶|小花(?!束)|白花|绢花|缎带)')
     wearing = {outfit for outfit in live
                if not has_hat(outfit) and named.search(OUTFIT_BY_ID[outfit].headwear.split('捧花')[0])}
     assert set(OUTFIT_HEADPIECES) == wearing

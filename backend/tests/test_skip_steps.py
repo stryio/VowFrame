@@ -124,3 +124,35 @@ def test_hair_made_on_a_skipped_makeup_is_a_hair_edit_of_the_uploaded_photo(app_
         assert 'Hairstyle: A low bun' in prompt and look['makeup_skipped'] is True and look['hair_skipped'] is False
         assert 'background to a uniform light grey studio backdrop' in prompt
         assert uploaded_ids(app, [look['makeup_asset_id']]) == [project['person_a']['asset_id']]
+
+
+def test_a_look_that_skips_the_hair_takes_both_models_scores_from_its_makeup(app_factory):
+    # The UI shows one model's score (Settings face_score_model); the copy used to carry ArcFace only, so a
+    # look on LVFace showed no score and nothing ever filled it in.
+    from test_face_swap import ScriptedFaceSwapper
+    with app_factory(generator=ScriptedGenerator(), face_swapper=ScriptedFaceSwapper()) as (client, _app):
+        project = create_project(client)
+        [made] = make_makeups(client, project['id'], 1)
+        wait_until(lambda: makeup_state(client, project['id'])[made],
+                   lambda item: item['face_score'] is not None and item['lvface_face_score'] is not None)
+        look = skip_hair(client, project['id'])
+        assert (look['face_score'], look['lvface_face_score']) == (0.55, 0.46)
+        assert (look['makeup_face_score'], look['lvface_makeup_face_score']) == (0.55, 0.46)
+
+
+def test_a_look_that_skipped_the_hair_before_its_makeup_was_scored_gets_the_score_later(app_factory):
+    from test_face_swap import ScriptedFaceSwapper
+    swapper = ScriptedFaceSwapper()
+    with app_factory(generator=ScriptedGenerator(), face_swapper=swapper) as (client, app):
+        project = create_project(client)
+        [made] = make_makeups(client, project['id'], 1)
+        wait_until(lambda: makeup_state(client, project['id'])[made], lambda item: item['face_score'] is not None)
+        with app.state.db.connect(write=True) as conn:
+            conn.execute('UPDATE makeups SET face_score=NULL,lvface_face_score=NULL WHERE id=?', (made,))
+        look = skip_hair(client, project['id'])
+        assert (look['face_score'], look['lvface_face_score']) == (None, None)
+        with app.state.db.connect(write=True) as conn:
+            app.state.task_manager._queue_face_score(conn, 'makeups', made)
+        done = wait_until(lambda: next(item for item in detail(client, project['id'])['looks'] if item['id'] == look['id']),
+                          lambda item: item['face_score'] is not None and item['lvface_face_score'] is not None)
+        assert (done['face_score'], done['lvface_face_score']) == (0.55, 0.46)

@@ -338,7 +338,6 @@ def test_face_swap_lane_runs_while_generation_lane_is_full(app_factory):
         app.state.task_manager.generator = blocker
         generating = preview_batch(client, project['id'], request_id='generation-blocked', style_ids=['forest_film'])
         assert blocker.started.wait(2)
-        app.state.task_manager._backoff_until = time.monotonic() + 30
 
         face_batch = client.post(f"/api/slots/{existing['id']}/face-swap", json={'client_request_id': 'swap-alongside'})
         assert face_batch.status_code == 201

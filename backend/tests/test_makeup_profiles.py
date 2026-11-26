@@ -76,7 +76,7 @@ def test_front_makeup_prompt_sets_head_pose_and_fills_facial_shadows(model_id):
         assert '表情和头部角度保持原样' not in prompt
         assert '表情与角度不变' not in prompt
         assert '正面补光抬亮脸部暗处' in prompt
-        assert '保留原本肤色和自然的明暗过渡' in prompt
+        assert '不偏粉；保留' in prompt
 
 
 def test_nano_banana_and_seedream_have_distinct_gentle_wording():

@@ -387,7 +387,7 @@ def makeup_response(project, makeup) -> dict:
         'selected': makeup['selected_by'] is not None, 'selected_by': makeup['selected_by'],
         'usable': problem is None,
         'unusable_reason': MAKEUP_PROBLEM_MESSAGES[problem] if problem not in (None, 'not_ready') else None,
-        'face_score': makeup['face_score'], 'lvface_face_score': makeup['lvface_face_score'],
+        'face_score': makeup['face_score'], 'lvface_face_score': makeup['lvface_face_score'], 'face_score_pending': bool(makeup['face_score_pending']),
         'created_at': makeup['created_at'],
         'skipped': bool(makeup['skipped']),
         'regional_edited': makeup['regional_edit_snapshot'] is not None,
@@ -463,7 +463,8 @@ def current_side_looks(conn, project) -> list[dict]:
                 result.append({'id': row['id'], 'parent_look_id': front['id'], 'person': row['person'], 'role': row['role'],
                                'angle': angle, 'facing': facing, 'asset_id': row['image_asset_id'], 'source_asset_id': upload,
                                'status': row['status'], 'error_message': row['error_message'], 'created_at': row['created_at'],
-                               'face_score': row['face_score'], 'lvface_face_score': row['lvface_face_score']})
+                               'face_score': row['face_score'], 'lvface_face_score': row['lvface_face_score'],
+                               'face_score_pending': bool(row['face_score_pending'])})
     return result
 
 
@@ -563,6 +564,7 @@ def look_response(project, look) -> dict:
         'usable': problem is None,
         'unusable_reason': LOOK_PROBLEM_MESSAGES[problem] if problem not in (None, 'not_ready') else None,
         'face_score': look['face_score'], 'lvface_face_score': look['lvface_face_score'], 'created_at': look['created_at'],
+        'face_score_pending': bool(look['face_score_pending']),
         'makeup_asset_id': look['makeup_asset_id'], 'makeup_face_score': look['makeup_face_score'],
         'lvface_makeup_face_score': look['lvface_makeup_face_score'],
         'selected_by': look['selected_by'], 'makeup_id': look['makeup_id'],

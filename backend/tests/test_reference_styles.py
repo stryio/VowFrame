@@ -49,11 +49,7 @@ def test_each_reference_theme_can_make_looks_sample_and_set(client_app, style_id
     assert len(tasks) == 4 and all(outfit_text(outfit) in item['prompt'] for item in tasks)
     assert STYLE_BY_ID[style_id]['shooting'] in recorder.scene
     assert recorder.unbounded == STYLE_BY_ID[style_id].get('director_unbounded', False)  # V7.164: 街拍 only
-    if STYLE_BY_ID[style_id]['atmospheric']:
-        assert '氛围镜头 1 张' in recorder.requirement
-        assert '互动 2 张' in recorder.requirement
-    else:
-        assert '这组不安排氛围镜头' in recorder.requirement
+    assert '氛围镜头' not in recorder.requirement and '互动 3 张' in recorder.requirement
 
 
 def test_twelve_themes_are_distinct_and_keep_the_original_catalogue():
@@ -72,11 +68,9 @@ def test_twelve_themes_are_distinct_and_keep_the_original_catalogue():
             assert style['shooting'] in director_scene_text(sid, single_variant=single, outfit=style['outfits'][0])
 
 
-def test_short_set_atmosphere_changes_only_opted_in_themes():
-    assert '这组不安排氛围镜头' in _shot_requirement(4)
-    assert '氛围镜头 1 张' in _shot_requirement(4, atmospheric=True)
-    for count in (1, 8, 12, 20):
-        assert _shot_requirement(count, atmospheric=True) == _shot_requirement(count)
+def test_no_set_gets_a_back_view_quota():
+    for count in (4, 8, 12, 20):
+        assert '氛围镜头' not in _shot_requirement(count)
 
 
 def test_review_plan_rejects_stale_specs_before_sending_image_requests(tmp_path):

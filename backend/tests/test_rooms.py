@@ -1,15 +1,16 @@
 """Rooms (V7.34): a style shot in a room the user picks, its set spread over the room's areas."""
 
+import io
 import json
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app.prompts import (LIGHTING_RULES, STYLE_BY_ID, style_art_combine_prompt, STYLE_OUTFITS, style_art_version,
                          compose_moment_prompt, compose_preview_prompt,
                          director_scene_count, director_scene_text, style_art_product_prompt, style_art_scene_prompt,
                          style_art_spatial_brief, uses_style_art)
-from app.rooms import STYLE_ROOMS, default_room, get_room, main_image, style_rooms
+from app.rooms import STYLE_ROOMS, default_room, get_room, main_image, room_placed, style_rooms
 from conftest import PNG, ScriptedGenerator, create_director_photo_batch, create_project, ensure_looks, preview_batch, wait_batch, wait_until
 
 DOC = (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text(encoding='utf-8')
@@ -183,7 +184,7 @@ def test_a_sample_without_a_pick_takes_the_first_room(app_factory):
 
 def art_steps(stylist):
     names = {style_art_product_prompt(OUTFIT): 'product', style_art_scene_prompt(STYLE): 'scene',
-             style_art_combine_prompt(STYLE): 'combine'}
+             style_art_combine_prompt(STYLE, outfit_id=OUTFIT): 'combine'}
     return [names[prompt] for _images, prompt, _ in stylist.calls if prompt in names]
 
 
@@ -244,7 +245,7 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         assert {art['aspect_ratio'] for art in arts} == {'4:3'}
         stylist = app.state.stylist
         combine = [(images, ratio) for (images, prompt, _), ratio in zip(stylist.calls, stylist.aspect_ratios)
-                   if prompt == style_art_combine_prompt(STYLE)]
+                   if prompt == style_art_combine_prompt(STYLE, outfit_id=OUTFIT)]
         assert {ratio for _images, ratio in combine} == {'4:3'}
         room_art = next(art for art in arts if art['room_id'] == ROOM)
         data_dir = app.state.config.data_dir
@@ -285,46 +286,95 @@ def test_a_room_has_one_art_of_its_main_picture_and_every_area_uses_it(app_facto
         assert client.post(f'/api/styles/{STYLE}/rooms/{ROOM}/areas/2/generate').status_code in (404, 405)
 
 
-def test_korean_fresh_uses_the_selected_scenes_depth(app_factory, monkeypatch):
-    style_id = 'korean_fresh'
-    room_id = 'gray_floor_floral'
-    area = get_room(style_id, room_id).areas[0]
-    staging = area.staging
-    with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
-        points = ((350, 850), (710, 870))
-        planned = []
+def test_every_active_korean_fresh_room_and_every_celebration_room_with_furniture_is_placed():
+    assert style_rooms('korean_fresh') and all(room_placed('korean_fresh', room.id) for room in style_rooms('korean_fresh'))
+    celebration = {room.id: room_placed('chinese_celebration', room.id) for room in style_rooms('chinese_celebration')}
+    assert celebration.pop('red_light') is False  # an empty backdrop: no table or chair to stand in line with
+    assert all(celebration.values())
+    for style_id in ('korean_fresh', 'chinese_celebration'):
+        for room in style_rooms(style_id):
+            if room_placed(style_id, room.id):
+                assert len(room.areas) == 1 and len(room.areas[0].staging) > 30
 
-        def plan(scene, outfit, brief):
-            planned.append((scene, outfit, brief))
-            return points
 
-        monkeypatch.setattr(app.state.director, 'plan_style_art', plan)
+def test_korean_fresh_uses_placed_arts_for_samples_and_directed_shots(app_factory, monkeypatch):
+    from app.prompts import placed_art_combine_prompt
+    from app.storage import asset_path, save_style_art_image
+
+    style_id, room_id = 'korean_fresh', 'wildflower_gray'
+    staging = get_room(style_id, room_id).areas[0].staging
+    outfit = STYLE_OUTFITS[style_id][0]
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator, style_art='on') as (client, app):
+        def no_point_selection(*args):
+            raise AssertionError('Station arts must not ask the director for coordinates')
+
+        monkeypatch.setattr(app.state.director, 'plan_style_art', no_point_selection)
+        assert client.patch('/api/settings', json={'gpt_quality': 'high'}).status_code == 200
         project_id = create_project(client)['id']
         ensure_looks(client, project_id, [style_id])
-        response = client.post(f'/api/projects/{project_id}/previews', json={
+        # A ready cache entry created before stations belongs to the old flow.
+        legacy_paths = [save_style_art_image(app.state.config, 'legacy', kind, PNG) for kind in ('product', 'scene', 'art')]
+        with app.state.db.connect(write=True) as conn:
+            conn.execute("INSERT INTO style_arts (id,style_id,outfit_id,art_version,status,model,created_at,"
+                         "room_id,area,scene_version,aspect_ratio,product_path,scene_path,image_path) "
+                         "VALUES ('legacy',?,?,?,'ready','gpt-image-2','2026-11-23',?,1,3,'4:3',?,?,?)",
+                         (style_id, outfit, style_art_version(outfit), room_id, *legacy_paths))
+
+        preview = client.post(f'/api/projects/{project_id}/previews', json={
             'client_request_id': 'korean-floral', 'style_ids': [style_id], 'rooms': {style_id: [room_id]},
         })
-        assert response.status_code == 201, response.text
-        wait_batch(client, response.json()['id'])
-        [(inputs, combine)] = [(images, prompt) for images, prompt, _ in app.state.stylist.calls
-                               if '第三张图是同一场景的站位标记' in prompt]
-        outfit, scene, marked = inputs
-        spatial_brief = f'场景布局参考：{area.text}具体陈设位置以空场景图为准。\n场景站位要求：{staging}'
-        assert planned == [(scene, outfit, spatial_brief)]
-        assert combine.endswith(spatial_brief) and '以第三张图为编辑底图' in combine
-        with Image.open(marked) as picture:
-            for point, color in zip(points, ((255, 0, 184), (0, 221, 255)), strict=True):
-                pixel = tuple(round(value * (size - 1) / 1000) for value, size in zip(point, picture.size, strict=True))
-                assert picture.getpixel(pixel) == color
-        assert '落地中心在花盘前沿朝背景的一侧' in staging
-        assert '花叶挡住一小段外侧裙边' in staging
-        assert staging in tasks_of(app, project_id)[-1]['prompt']
-    assert staging in director_scene_text(style_id, single_variant=False, room=room_id)
-    arch = style_art_spatial_brief(style_id, 'white_arch_floral')
-    assert '窗墙和花丛落地前缘之间' in arch and '鞋底落在花丛前缘靠窗墙的一侧' in arch
-    assert '浅色空地' in arch and area.text not in arch
-    assert get_room(STYLE, ROOM).areas[0].text in style_art_spatial_brief(STYLE, ROOM)
-    assert '无缝背景纸弧形过渡前的平地上' in style_art_combine_prompt(style_id, room='blush_plain')
+        assert preview.status_code == 201, preview.text
+        wait_batch(client, preview.json()['id'], timeout=30)  # V7.248: the 4K scene
+        preview_slot = client.get(f'/api/projects/{project_id}').json()['previews'][0]['id']
+        draft = client.post(f'/api/projects/{project_id}/moment-drafts', json={
+            'preview_slot_id': preview_slot, 'count': 4, 'landscape_count': 1,
+        })
+        assert draft.status_code == 201, draft.text
+        moments = draft.json()['moments']
+        rewrite = client.post(f"/api/moment-drafts/{draft.json()['id']}/moments/0/rewrite", json={'shot_size': 'wide'})
+        assert rewrite.status_code == 200, rewrite.text
+        moments = rewrite.json()['moments']
+
+        batch = client.post(f'/api/projects/{project_id}/photo-batches', json={
+            'client_request_id': 'korean-album', 'draft_id': draft.json()['id'],
+        })
+        assert batch.status_code == 201, batch.text
+        wait_batch(client, batch.json()['id'])
+        stylist = app.state.stylist
+        prompts = {placed_art_combine_prompt(staging, outfit)}
+        calls = [i for i, (_, prompt, _) in enumerate(stylist.calls) if prompt in prompts]
+        assert len(calls) == 1
+        for i in calls:
+            scene, product = stylist.calls[i][0]
+            # V7.256: the room's picture and the outfit picture go in as they are, to Seedream 5.5, at 2K, 3:2.
+            with Image.open(scene) as image, Image.open(main_image(style_id, room_id)) as room_picture:
+                assert image.size == room_picture.size
+            assert product.is_file()
+            assert (stylist.providers[i], stylist.models[i]) == ('ark', 'doubao-seedream-5-5-261028')
+            assert stylist.aspect_ratios[i] == '3:2' and stylist.resolutions[i] == '2K'
+        tasks = tasks_of(app, project_id)
+        assert len(tasks) == len(generator.calls)
+        for task in tasks:
+            snapshot = snapshot_of(task)
+            # The shot prompt is the one of the older flow (user: 这个不要弄啊，恢复之前的提示词).
+            assert '两人就在图中服饰所在的位置' not in task['prompt']
+            assert get_room(style_id, room_id).areas[0].staging in task['prompt']
+            asset_id = json.loads(task['reference_image_ids'])[-1]
+            with app.state.db.connect() as conn:
+                path = conn.execute('SELECT file_path FROM image_assets WHERE id=?', (asset_id,)).fetchone()['file_path']
+            reference_path = asset_path(app.state.config, path)
+            assert any(references[-1] == reference_path for references, _, _ in generator.calls)
+            with Image.open(reference_path) as reference:
+                # V7.238 (user: 不裁): the fused art goes to the shot whole, 3:2, whatever the shot's aspect ratio.
+                assert snapshot['aspect_ratio'] != '3:2'
+                assert abs(reference.width / reference.height - 3 / 2) < .01
+        with app.state.db.connect() as conn:
+            rows = conn.execute('SELECT * FROM style_arts').fetchall()
+        assert {(row['aspect_ratio'], row['status']) for row in rows} == {('4:3', 'ready'), ('3:2', 'ready')}
+
+    scene = director_scene_text(style_id, single_variant=False, room=room_id)
+    assert get_room(style_id, room_id).areas[0].staging in scene  # the original staging text is kept
 
 
 def test_an_existing_outfit_picture_goes_straight_into_the_combine_request(app_factory):
@@ -339,7 +389,7 @@ def test_an_existing_outfit_picture_goes_straight_into_the_combine_request(app_f
         wait_batch(client, preview_batch(client, project['id'], style_ids=[STYLE])['id'])
         [(images, prompt, _)] = app.state.stylist.calls[before:]
         source = outfit_product_image(outfit).read_bytes()
-        assert prompt == style_art_combine_prompt(STYLE) and len(images) == 3
+        assert prompt == style_art_combine_prompt(STYLE, outfit_id=outfit) and len(images) == 3
         assert images[0].read_bytes() == source
         with app.state.db.connect() as conn:
             art = conn.execute("SELECT * FROM style_arts WHERE status='ready'").fetchone()

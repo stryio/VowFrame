@@ -454,7 +454,7 @@ function MomentRow({
         ) : editing ? (
           <>
             <input className="input" value={title} maxLength={12} onChange={(e) => setTitle(e.target.value)} />
-            <textarea className="input textarea" value={text} maxLength={480} rows={8} onChange={(e) => setText(e.target.value)} />
+            <textarea className="input textarea" value={text} rows={8} onChange={(e) => setText(e.target.value)} />
             <div className="moment-actions">
               <button className="btn btn-sm btn-primary" onClick={commit} disabled={!title.trim() || !text.trim()}>
                 保存

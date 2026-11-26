@@ -151,21 +151,28 @@ class HandAnalysisRecord(HandReport):
         return self
 
 
-def analysis_inputs(source: Path, annotation: bytes | None, kind: str) -> tuple[list[dict], tuple[int, int]]:
-    """Keep full-image coordinates stable and show a clean crop beside its location-only mark."""
+def open_analysis_photo(source: Path, size_error: str) -> Image.Image:
     with Image.open(source) as image:
         if image.width * image.height > MAX_EDIT_PIXELS:
-            raise ValueError('原图超过手部分析的像素限制（16777216 像素）')
-        picture = ImageOps.exif_transpose(image).convert('RGB')
-    parts = []
+            raise ValueError(size_error)
+        return ImageOps.exif_transpose(image).convert('RGB')
 
+
+def vision_image_parts(label: str, image: Image.Image, limit: int) -> list[dict]:
+    image = image.copy()
+    image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, 'JPEG', quality=95)
+    return [{'type': 'text', 'text': label}, {'type': 'image_url', 'image_url': {
+        'url': 'data:image/jpeg;base64,' + base64.b64encode(buffer.getvalue()).decode()}}]
+
+
+def analysis_inputs(source: Path, annotation: bytes | None, kind: str) -> tuple[list[dict], tuple[int, int]]:
+    """Keep full-image coordinates stable and show a clean crop beside its location-only mark."""
+    picture = open_analysis_photo(source, '原图超过手部分析的像素限制（16777216 像素）')
+    parts = []
     def add(label: str, image: Image.Image, limit: int):
-        image = image.copy()
-        image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
-        buffer = io.BytesIO()
-        image.save(buffer, 'JPEG', quality=95)
-        parts.extend([{'type': 'text', 'text': label}, {'type': 'image_url', 'image_url': {
-            'url': 'data:image/jpeg;base64,' + base64.b64encode(buffer.getvalue()).decode()}}])
+        parts.extend(vision_image_parts(label, image, limit))
 
     add('第一张：方向校正后的完整原图。所有 bbox 都相对这张图。', picture, 1600)
     if annotation is not None:
@@ -191,6 +198,27 @@ def analysis_inputs(source: Path, annotation: bytes | None, kind: str) -> tuple[
     return parts, picture.size
 
 
+def vision_completion(config: Config, transport: httpx.BaseTransport | None, *, model: str, provider: str,
+                      system_prompt: str, parts: list[dict]) -> httpx.Response:
+    key = config.director_pptoken_api_key if provider == 'pptoken' else config.director_api_key
+    base = config.pptoken_base_url if provider == 'pptoken' else config.base_url
+    with httpx.Client(transport=transport, timeout=90, trust_env=False, follow_redirects=False) as client:
+        return client.post(base.rstrip('/') + '/v1/chat/completions',
+                           headers={'Authorization': 'Bearer ' + key},
+                           json={'model': model, 'messages': [{'role': 'system', 'content': system_prompt},
+                                                             {'role': 'user', 'content': parts}], 'temperature': 0.2})
+
+
+def vision_json(response: httpx.Response, *, max_length: int):
+    content = response.json()['choices'][0]['message']['content']
+    if not isinstance(content, str) or len(content) > max_length:
+        raise ValueError('Invalid content')
+    value = content.strip()
+    if value.startswith('```'):
+        value = value.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+    return json.loads(value)
+
+
 class ApiHandAnalyzer:
     def __init__(self, config: Config, *, transport: httpx.BaseTransport | None = None):
         self.config, self.transport = config, transport
@@ -199,14 +227,9 @@ class ApiHandAnalyzer:
         problem = director_key_problem(self.config, provider)
         if problem:
             raise HandAnalysisError('hand_analysis_unavailable', problem)
-        key = self.config.director_pptoken_api_key if provider == 'pptoken' else self.config.director_api_key
-        base = self.config.pptoken_base_url if provider == 'pptoken' else self.config.base_url
         try:
-            with httpx.Client(transport=self.transport, timeout=90, trust_env=False, follow_redirects=False) as client:
-                response = client.post(base.rstrip('/') + '/v1/chat/completions',
-                    headers={'Authorization': 'Bearer ' + key},
-                    json={'model': model, 'messages': [{'role': 'system', 'content': SYSTEM_PROMPT},
-                                                     {'role': 'user', 'content': parts}], 'temperature': 0.2})
+            response = vision_completion(self.config, self.transport, model=model, provider=provider,
+                                         system_prompt=SYSTEM_PROMPT, parts=parts)
         except httpx.HTTPError as exc:
             logger.warning('Hand analysis transport failed provider=%s model=%s error=%s', provider, model, type(exc).__name__)
             raise HandAnalysisError('hand_analysis_failed', '手部分析连接失败，请稍后重试；未提交修图任务') from None
@@ -216,13 +239,7 @@ class ApiHandAnalyzer:
             logger.warning('Hand analysis rejected provider=%s model=%s status=%s', provider, model, response.status_code)
             raise HandAnalysisError('hand_analysis_failed', '手部分析请求被拒绝，请检查 AI 导演模型是否支持图片输入；未自动切换模型或提交修图')
         try:
-            content = response.json()['choices'][0]['message']['content']
-            if not isinstance(content, str) or len(content) > 20000:
-                raise ValueError('Invalid content')
-            value = content.strip()
-            if value.startswith('```'):
-                value = value.split('\n', 1)[1].rsplit('```', 1)[0].strip()
-            report = HandReport.model_validate(json.loads(value))
+            report = HandReport.model_validate(vision_json(response, max_length=20000))
             if selection and len(report.regions) > 1:
                 raise ValueError('Selection must be analyzed as one target')
             return report

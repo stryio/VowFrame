@@ -7,6 +7,7 @@ import { ProjectsPage } from "./pages/ProjectsPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { AlbumPage } from "./pages/AlbumPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { LibraryPage } from "./pages/LibraryPage";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
@@ -19,6 +20,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:projectId/workspace" element={<WorkspacePage />} />
             <Route path="/projects/:projectId/album" element={<AlbumPage />} />
+            <Route path="/library" element={<LibraryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/projects" replace />} />
           </Route>

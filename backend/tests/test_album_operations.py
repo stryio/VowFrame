@@ -49,6 +49,73 @@ def task_for_batch(client, batch_id):
     return tasks[0]
 
 
+def test_album_collections_share_slots_without_moving_photos(client_app):
+    client, app = client_app
+    project = create_project(client)
+    project_url = f"/api/projects/{project['id']}"
+    collections_url = f'{project_url}/photo-collections'
+    preview, photos = ready_photos(client, project['id'])
+    first, second = [photo['id'] for photo in photos[:2]]
+    pending = add_empty_photo_slot(app, project['id'], photos[0]['batch_id'])
+
+    def detail():
+        return client.get(project_url).json()
+
+    assert detail()['photo_collections'] == []
+    response = client.post(collections_url, json={'name': ' 客人初选 ', 'slot_ids': [first, preview['id'], first]})
+    assert response.status_code == 201, response.text
+    collection = response.json()
+    assert collection['name'] == '客人初选'
+    assert set(collection['slot_ids']) == {first, preview['id']}
+    url = f"{collections_url}/{collection['id']}"
+    assert client.post(collections_url, json={'name': '客人初选', 'slot_ids': [first]}).status_code == 409
+
+    response = client.patch(f'{url}/members', json={'action': 'add', 'slot_ids': [first, second, pending]})
+    assert response.status_code == 204, response.text
+    assert client.patch(url, json={'name': '最终入册'}).status_code == 204
+    renamed = detail()['photo_collections'][0]
+    assert renamed['id'] == collection['id'] and renamed['name'] == '最终入册'
+    assert set(renamed['slot_ids']) == {first, second, pending, preview['id']}
+
+    other = client.post(collections_url, json={'name': '备选', 'slot_ids': [first, pending]}).json()
+    assert client.patch(f'{url}/members', json={'action': 'remove', 'slot_ids': [first]}).status_code == 204
+    assert client.delete(f'/api/slots/{pending}').status_code == 204
+    assert detail()['photo_collections'] == [
+        {'id': collection['id'], 'name': '最终入册', 'slot_ids': sorted([second, preview['id']])},
+        {'id': other['id'], 'name': '备选', 'slot_ids': [first]},
+    ]
+    assert client.delete(url).status_code == 204
+    after = detail()
+    assert after['photo_collections'] == [{'id': other['id'], 'name': '备选', 'slot_ids': [first]}]
+    assert [photo['id'] for photo in after['photos']] == [photo['id'] for photo in photos]
+    assert next(photo for photo in after['previews'] if photo['id'] == preview['id'])['current_version'] == preview['current_version']
+
+
+def test_album_collection_rejects_foreign_slots_and_collection_ids(client_app):
+    client, _ = client_app
+    project = create_project(client)
+    other = create_project(client, upload=False)
+    slot_id = ready_preview(client, project['id'])['id']
+    project_url = f"/api/projects/{project['id']}"
+    other_url = f"/api/projects/{other['id']}"
+    collections_url = f'{project_url}/photo-collections'
+
+    for name, slot_ids in [(' ', [slot_id]), ('空收藏', []), ('部分失效', [slot_id, 'missing'])]:
+        response = client.post(collections_url, json={'name': name, 'slot_ids': slot_ids})
+        assert response.status_code == 422, response.text
+    assert client.get(project_url).json()['photo_collections'] == []
+    response = client.post(f'{other_url}/photo-collections', json={'name': '其他项目', 'slot_ids': [slot_id]})
+    assert response.status_code == 422, response.text
+    assert client.get(other_url).json()['photo_collections'] == []
+
+    collection = client.post(collections_url, json={'name': '入册', 'slot_ids': [slot_id]}).json()
+    foreign_url = f"{other_url}/photo-collections/{collection['id']}"
+    assert client.patch(f'{foreign_url}/members', json={'action': 'remove', 'slot_ids': [slot_id]}).status_code == 404
+    assert client.patch(foreign_url, json={'name': '改名'}).status_code == 404
+    assert client.delete(foreign_url).status_code == 404
+    assert client.get(project_url).json()['photo_collections'] == [collection]
+
+
 def test_regenerate_same_copies_current_version_context_after_photo_replacement(app_factory):
     generator = ScriptedGenerator()
     with app_factory(generator=generator, concurrency=1) as (client, app):
@@ -562,7 +629,7 @@ def test_zip_export_applies_one_grade_to_all_selected_photos(app_factory):
                 original.save(path, 'PNG')
                 stored_files[path] = path.read_bytes()
         url = f"/api/projects/{project['id']}/export"
-        data = {'slot_ids': [preview['id'] for preview in previews], 'grade': 'cool'}
+        data = {'slot_ids': [preview['id'] for preview in previews], 'grade': 'city_reference'}
         response = client.post(url, json=data)
         assert response.status_code == 200
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
@@ -570,7 +637,7 @@ def test_zip_export_applies_one_grade_to_all_selected_photos(app_factory):
             for name, original in zip(archive.namelist(), originals):
                 with Image.open(io.BytesIO(archive.read(name))) as exported:
                     assert exported.format == 'PNG' and exported.size == original.size
-                    assert exported.tobytes() == grade_image(original, 'cool').tobytes() != original.tobytes()
+                    assert exported.tobytes() == grade_image(original, 'city_reference').tobytes() != original.tobytes()
         assert all(path.read_bytes() == content for path, content in stored_files.items())
         assert client.post(url, json={**data, 'grade': 'invalid'}).status_code == 422
 

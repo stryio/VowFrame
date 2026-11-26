@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, assetUrl, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type GradeId, type ProofOptions, type RetouchSettings, type Role, type Slot, type SlotAction } from "../api";
+import { api, assetUrl, defaultGradeName, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type GradeId, type ProofOptions, type RetouchSettings, type Role, type Slot, type SlotAction } from "../api";
 import { AttemptNotice } from "../components/AttemptNotice";
 import { CompareView } from "../components/CompareView";
 import { ZoomableImage } from "../components/ZoomableImage";
 import { FaceScore, faceScoreText, useFaceScoreDisplay } from "../components/FaceScore";
-import { EmptyState, useToast } from "../components/feedback";
+import { EmptyState, useConfirm, useToast } from "../components/feedback";
+import { PhotoCollectionDialog, type PhotoCollectionRequest } from "../components/PhotoCollectionDialog";
 import { ProofExportDialog, ZipExportDialog } from "../components/ProofExportDialog";
 import { useCurrentProject } from "../components/Layout";
 import {
@@ -19,7 +20,8 @@ import {
 } from "../components/slotActions";
 
 const MAX_COMPARE = 4;
-const GRADE_LABEL = "调色（喜嫁丝绒）";
+// V7.270: the default grade belongs to the photo's style (api.defaultGradeName); a mixed selection says so.
+const GRADE_LABEL_MIXED = "调色（按各风格默认）";
 
 const ALL = "all";
 /** 2026-11-16: the finished samples, shown in the album too so every proof number can be picked here. */
@@ -31,6 +33,7 @@ const isIdle = (slot: Slot) => !isGenerating(slot) && slot.latest_task?.status !
 export function AlbumPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const { confirm, dialog: collectionConfirm } = useConfirm();
   const { project, refresh } = useCurrentProject();
   const [params, setParams] = useSearchParams();
   const [viewingId, setViewingId] = useState<string | null>(null);
@@ -46,13 +49,17 @@ export function AlbumPage() {
   const [pickedNumbers, setPickedNumbers] = useState("");
   const [sourceCompare, setSourceCompare] = useState<Slot | null>(null);
   const [comparing, setComparing] = useState(false);
+  const [collectionRequest, setCollectionRequest] = useState<PhotoCollectionRequest | null>(null);
+  const [savingCollection, setSavingCollection] = useState(false);
   const actions = useSlotActions(refresh);
   const faceSwap = useFaceSwapStatus();
 
-  const photos = project?.photos ?? [];
+  const photos = project?.photos;
   const previews = project?.previews;
   const samples = useMemo(() => (previews ?? []).filter((p) => p.current_version), [previews]);
   const sets = project?.photo_sets ?? [];
+  const collections = project?.photo_collections ?? [];
+  const activeCollection = collections.find((collection) => collection.id === params.get("collection"));
   const requested = params.get("style") ?? ALL;
   const active =
     requested === ALL ||
@@ -61,10 +68,14 @@ export function AlbumPage() {
       ? requested
       : ALL;
   const visible = useMemo(() => {
+    const everything = [...samples, ...(photos ?? [])];
+    if (activeCollection) {
+      const members = new Set(activeCollection.slot_ids);
+      return everything.filter((photo) => members.has(photo.id));
+    }
     if (active === SAMPLES) return samples;
-    const everything = [...samples, ...photos];
     return active === ALL ? everything : everything.filter((p) => p.style_id === active);
-  }, [samples, photos, active]);
+  }, [samples, photos, active, activeCollection]);
 
   // Drop selections that disappeared (deleted) or are filtered out.
   useEffect(() => {
@@ -75,10 +86,14 @@ export function AlbumPage() {
     });
   }, [visible]);
 
-  if (!project) return <div className="page muted">加载中…</div>;
+  if (!project || !photos) return <div className="page muted">加载中…</div>;
 
+  const hasAlbum = sets.length > 0 || samples.length > 0 || collections.length > 0;
+  const showStyle = Boolean(activeCollection) || active === ALL || active === SAMPLES;
   const total = photos.length;
-  const done = photos.filter((p) => p.current_version).length;
+  const completedPhotos = photos.filter((p) => p.current_version);
+  const done = completedPhotos.length;
+  const completedIds = new Set([...samples, ...completedPhotos].map((p) => p.id));
   const viewable = visible.filter((p) => p.current_version);
   const chosen = visible.filter((p) => selected.has(p.id));
   const chosenIdle = chosen.filter((p) => p.current_version && isIdle(p));
@@ -86,6 +101,7 @@ export function AlbumPage() {
   const swapUnavailable = faceSwap && !faceSwap.available ? (faceSwap.reason ?? "换脸修正不可用") : undefined;
 
   const selectTab = (style: string) => setParams(style === ALL ? {} : { style }, { replace: true });
+  const selectCollection = (id: string) => setParams({ collection: id }, { replace: true });
 
   /** Changing the pose or shot size and deleting are for album photos only; samples are skipped with a note. */
   const photosOnly = (slots: Slot[], what: string) => {
@@ -105,6 +121,62 @@ export function AlbumPage() {
   const exitSelecting = () => {
     setSelecting(false);
     setSelected(new Set());
+  };
+
+  const changeCollection = async (save: () => Promise<void>) => {
+    setSavingCollection(true);
+    try {
+      await save();
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setSavingCollection(false);
+    }
+  };
+
+  const submitCollection = (name: string, collectionId: string) => {
+    if (!collectionRequest) return;
+    const request = collectionRequest;
+    return changeCollection(async () => {
+      if (request.type === "rename") {
+        await api.renamePhotoCollection(project.id, request.collection.id, name);
+        await refresh();
+      } else {
+        const targetId = collectionId || (await api.createPhotoCollection(project.id, name, request.slotIds)).id;
+        if (collectionId) await api.patchPhotoCollectionMembers(project.id, collectionId, "add", request.slotIds);
+        await refresh();
+        exitSelecting();
+        selectCollection(targetId);
+        toast.info(`已将 ${request.slotIds.length} 张照片加入收藏夹`);
+      }
+      setCollectionRequest(null);
+    });
+  };
+
+  const removeCollectionMembers = () => {
+    if (!activeCollection) return;
+    return changeCollection(async () => {
+      await api.patchPhotoCollectionMembers(project.id, activeCollection.id, "remove", chosen.map((photo) => photo.id));
+      await refresh();
+      exitSelecting();
+      toast.info(`已从「${activeCollection.name}」移出 ${chosen.length} 张，原照片仍在相册`);
+    });
+  };
+
+  const deleteCollection = async () => {
+    if (!activeCollection) return;
+    if (!(await confirm({
+      title: `删除收藏夹「${activeCollection.name}」？`,
+      message: "只删除这项收藏，原照片和其他收藏夹不受影响。",
+      confirmText: "删除收藏夹",
+      danger: true,
+    }))) return;
+    return changeCollection(async () => {
+      await api.deletePhotoCollection(project.id, activeCollection.id);
+      await refresh();
+      exitSelecting();
+      selectTab(ALL);
+    });
   };
 
   const retry = async (slot: Slot) => {
@@ -307,7 +379,7 @@ export function AlbumPage() {
         title: "整张重绘得更干净清晰，按 4K 输出；洗一次，按模型计费。建议在修脸、修手之后最后再洗",
       },
       {
-        label: GRADE_LABEL,
+        label: `调色（${defaultGradeName(slot.style_id)}）`,
         onSelect: () => actions.grade([slot]),
         disabled: !idle,
         title: "只改颜色和影调；本地处理、不产生费用，原图保留",
@@ -348,7 +420,7 @@ export function AlbumPage() {
             {samples.length > 0 && ` · 样片 ${samples.length} 张`}
           </p>
         </div>
-        {(sets.length > 0 || samples.length > 0) && (
+        {hasAlbum && (
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn" onClick={() => (selecting ? exitSelecting() : setSelecting(true))}>
               {selecting ? "退出多选" : "多选"}
@@ -371,7 +443,7 @@ export function AlbumPage() {
         )}
       </div>
 
-      {sets.length === 0 && samples.length === 0 ? (
+      {!hasAlbum ? (
         <EmptyState
           icon="▦"
           title="相册还没有照片"
@@ -385,18 +457,18 @@ export function AlbumPage() {
       ) : (
         <>
           <div className="tabs">
-            <button className={`tab ${active === ALL ? "active" : ""}`} onClick={() => selectTab(ALL)}>
+            <button className={`tab ${!activeCollection && active === ALL ? "active" : ""}`} onClick={() => selectTab(ALL)}>
               全部 <span className="tab-count">{total + samples.length}</span>
             </button>
             {samples.length > 0 && (
-              <button className={`tab ${active === SAMPLES ? "active" : ""}`} onClick={() => selectTab(SAMPLES)}>
+              <button className={`tab ${!activeCollection && active === SAMPLES ? "active" : ""}`} onClick={() => selectTab(SAMPLES)}>
                 样片 <span className="tab-count">{samples.length}</span>
               </button>
             )}
             {sets.map((s) => (
               <button
                 key={s.style_id}
-                className={`tab ${active === s.style_id ? "active" : ""}`}
+                className={`tab ${!activeCollection && active === s.style_id ? "active" : ""}`}
                 onClick={() => selectTab(s.style_id)}
               >
                 {s.style_name}{" "}
@@ -405,15 +477,46 @@ export function AlbumPage() {
                 </span>
               </button>
             ))}
+            {collections.map((collection) => {
+              const count = collection.slot_ids.length;
+              const completed = collection.slot_ids.filter((id) => completedIds.has(id)).length;
+              return (
+                <button
+                  key={collection.id}
+                  className={`tab collection-tab ${activeCollection?.id === collection.id ? "active" : ""}`}
+                  aria-pressed={activeCollection?.id === collection.id}
+                  title={collection.name}
+                  onClick={() => selectCollection(collection.id)}
+                >
+                  <span className="collection-tab-name">{collection.name}</span>
+                  <span className="tab-count">{completed < count ? `${completed}/${count}` : count}</span>
+                </button>
+              );
+            })}
+            {activeCollection && (
+              <SlotMenu
+                label="管理收藏夹"
+                disabled={savingCollection}
+                items={[
+                  { label: "重命名…", onSelect: () => setCollectionRequest({ type: "rename", collection: activeCollection }) },
+                  { label: "删除收藏夹…", onSelect: deleteCollection, danger: true },
+                ]}
+              />
+            )}
           </div>
 
+          {activeCollection && visible.length === 0 && (
+            <EmptyState title="收藏夹还没有照片" action={
+              <button className="btn" onClick={() => selectTab(ALL)}>返回全部</button>
+            } />
+          )}
           <div className="album-grid">
             {visible.map((slot, index) => (
               <PhotoCard
                 key={slot.id}
                 slot={slot}
                 number={index + 1}
-                showStyle={active === ALL || active === SAMPLES}
+                showStyle={showStyle}
                 selecting={selecting}
                 selected={selected.has(slot.id)}
                 retrying={retrying === slot.id}
@@ -461,6 +564,15 @@ export function AlbumPage() {
               按编号选
             </button>
           </form>
+          <button className="btn btn-sm" disabled={chosen.length === 0 || savingCollection}
+            onClick={() => setCollectionRequest({ type: "add", slotIds: chosen.map((photo) => photo.id) })}>
+            加入收藏夹
+          </button>
+          {activeCollection && (
+            <button className="btn btn-sm" disabled={chosen.length === 0 || savingCollection} onClick={removeCollectionMembers}>
+              移出收藏夹
+            </button>
+          )}
           <span className="selection-spacer" />
           <SlotMenu
             label="重新生成"
@@ -495,7 +607,7 @@ export function AlbumPage() {
                 },
               },
               {
-                label: GRADE_LABEL,
+                label: GRADE_LABEL_MIXED,
                 title: "只改颜色和影调；本地处理、不产生费用，原图保留",
                 onSelect: async () => {
                   if (await actions.grade(idleSelection())) exitSelecting();
@@ -545,6 +657,11 @@ export function AlbumPage() {
         </div>
       )}
 
+      {collectionRequest && (
+        <PhotoCollectionDialog request={collectionRequest} collections={collections} saving={savingCollection}
+          onCancel={() => setCollectionRequest(null)} onSubmit={submitCollection} />
+      )}
+      {collectionConfirm}
       {viewingId && (
         <PhotoViewer
           photos={viewable}
@@ -582,7 +699,7 @@ export function AlbumPage() {
             scores: slot.current_version!.face_scores,
             lvfaceScores: slot.current_version!.lvface_scores,
             title: `${String(visible.indexOf(slot) + 1).padStart(2, "0")} ${slot.pose_name ?? slot.style_name}`,
-            subtitle: [slot.shot_size ? SHOT_LABEL[slot.shot_size] : null, active === ALL || active === SAMPLES ? slot.style_name : null]
+            subtitle: [slot.shot_size ? SHOT_LABEL[slot.shot_size] : null, showStyle ? slot.style_name : null]
               .filter(Boolean)
               .join(" · "),
             actions: [

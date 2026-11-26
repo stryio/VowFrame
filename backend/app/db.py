@@ -99,6 +99,17 @@ CREATE TABLE IF NOT EXISTS photo_slots (
     -- V7.115: and the outfit it is shot in; a project has one sample per style, room and outfit (NULL: none).
     outfit_id TEXT
 );
+CREATE TABLE IF NOT EXISTS photo_collections (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, created_at TEXT NOT NULL,
+    UNIQUE(project_id, name)
+);
+CREATE TABLE IF NOT EXISTS photo_collection_slots (
+    collection_id TEXT NOT NULL REFERENCES photo_collections(id) ON DELETE CASCADE,
+    slot_id TEXT NOT NULL REFERENCES photo_slots(id) ON DELETE CASCADE,
+    PRIMARY KEY(collection_id, slot_id)
+);
+CREATE INDEX IF NOT EXISTS photo_collection_by_slot ON photo_collection_slots(slot_id);
 CREATE TABLE IF NOT EXISTS generation_tasks (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     batch_id TEXT NOT NULL REFERENCES generation_batches(id) ON DELETE CASCADE,
@@ -130,6 +141,17 @@ CREATE TABLE IF NOT EXISTS photo_versions (
     version_number INTEGER NOT NULL CHECK(version_number>0), created_at TEXT NOT NULL,
     UNIQUE(photo_slot_id,version_number)
 );
+CREATE TABLE IF NOT EXISTS photo_inspections (
+    id TEXT PRIMARY KEY,
+    photo_slot_id TEXT NOT NULL REFERENCES photo_slots(id) ON DELETE CASCADE,
+    source_version_id TEXT NOT NULL,
+    model TEXT NOT NULL, provider TEXT NOT NULL,
+    report TEXT NOT NULL CHECK(json_valid(report)),
+    plan TEXT NOT NULL CHECK(json_valid(plan)),
+    likeness TEXT NOT NULL CHECK(json_valid(likeness)),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS inspection_slot ON photo_inspections(photo_slot_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -206,6 +228,10 @@ CREATE TABLE IF NOT EXISTS project_outfits (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, style_id TEXT NOT NULL, outfit_id TEXT NOT NULL,
     PRIMARY KEY (project_id, style_id)
 );
+CREATE TABLE IF NOT EXISTS project_props (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, style_id TEXT NOT NULL, prop_id TEXT NOT NULL,
+    PRIMARY KEY (project_id, style_id, prop_id)
+);
 CREATE TABLE IF NOT EXISTS moment_drafts (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     preview_slot_id TEXT NOT NULL REFERENCES photo_slots(id), style_id TEXT NOT NULL REFERENCES style_presets(id),
@@ -233,7 +259,7 @@ CREATE TABLE IF NOT EXISTS style_arts (
     status TEXT NOT NULL CHECK(status IN ('running','ready','failed','interrupted')),
     model TEXT NOT NULL, product_path TEXT, scene_path TEXT, image_path TEXT,
     error_code TEXT, error_message TEXT, created_at TEXT NOT NULL, finished_at TEXT, discarded_at TEXT,
-    room_id TEXT, area INTEGER, scene_version INTEGER, aspect_ratio TEXT
+    room_id TEXT, area INTEGER, scene_version INTEGER, aspect_ratio TEXT, props TEXT NOT NULL DEFAULT '', station TEXT
 );
 CREATE INDEX IF NOT EXISTS style_art_key ON style_arts(style_id,outfit_id,art_version,created_at);
 -- V7.38: the picture of a room area other than the main one, made from the main picture when a shot first needs it
@@ -272,12 +298,18 @@ IMAGE_RESOLUTIONS = ('2K', '4K')
 
 
 class Database:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, read_only: bool = False):
         self.path = path
+        self.read_only = read_only
 
     @contextmanager
     def connect(self, *, write: bool = False):
-        connection = sqlite3.connect(self.path, timeout=10)
+        if self.read_only:
+            if write:
+                raise ValueError('Cannot open a write transaction on a read-only database')
+            connection = sqlite3.connect(self.path.resolve().as_uri() + '?mode=ro', uri=True, timeout=10)
+        else:
+            connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute('PRAGMA foreign_keys=ON')
         connection.execute('PRAGMA busy_timeout=10000')
@@ -295,6 +327,8 @@ class Database:
                    portrait_ratio: str = DEFAULT_PORTRAIT_RATIO):
         from .prompts import STYLES
 
+        if self.read_only:
+            raise ValueError('Cannot initialize a read-only database')
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path)
         try:
@@ -316,10 +350,13 @@ class Database:
             add_column('style_arts', 'area INTEGER')
             add_column('style_arts', 'scene_version INTEGER')
             add_column('style_arts', 'aspect_ratio TEXT')  # V7.49: the scene's shape
+            add_column('style_arts', "props TEXT NOT NULL DEFAULT ''")  # V7.214: selected props distinguish combined arts
+            add_column('style_arts', 'station TEXT')  # V7.227; unused since V7.256 (the room says whether its art is placed), kept so old rows load
             add_column('generation_batches', 'style_id TEXT REFERENCES style_presets(id)')
             add_column('generation_batches', 'paused_at TEXT')
             add_column('looks', 'style_id TEXT')
             add_column('looks', 'hair_prompt TEXT')
+            add_column('looks', 'provider TEXT')
             add_column('looks', 'makeup_asset_id TEXT REFERENCES image_assets(id)')
             add_column('looks', 'makeup_face_score REAL')
             add_column('looks', 'lvface_face_score REAL')
@@ -386,6 +423,7 @@ class Database:
             # stays in that person's photo history and can be switched back to (user: 之前和现在的版本都能用，能切换).
             add_column('image_assets', 'person TEXT CHECK(person IS NULL OR person IN (\'a\',\'b\'))')
             add_column('image_assets', 'facing TEXT')
+            add_column('image_assets', 'prep_warnings TEXT')
             self._backfill_photo_owners(connection)
             connection.commit()  # the later table rebuilds open their own transaction
             add_column('photo_slots', 'pose_id TEXT')
@@ -888,8 +926,9 @@ class Database:
             inherited_provider, inherited_model = self.get_edit_choice('style_art')
         else:
             inherited_provider, inherited_model = self.get_image_provider(), None
-        provider = self.get_edit_provider(kind) or inherited_provider
-        model = self.get_stage_model(kind) or inherited_model
+        provider, model = self.get_edit_provider(kind), self.get_stage_model(kind)
+        provider = provider or inherited_provider
+        model = model or inherited_model
         if model is None or provider not in MODELS_BY_ID[model].providers:
             default = self.get_default_model()
             model = default if default in MODELS_BY_ID and provider in MODELS_BY_ID[default].providers \
@@ -924,9 +963,9 @@ class Database:
                 "INSERT INTO app_settings (key,value) VALUES ('director_provider',?) "
                 'ON CONFLICT(key) DO UPDATE SET value=excluded.value', (provider,))
 
-    def get_director_model(self) -> str | None:
+    def get_director_model(self, provider: str | None = None) -> str | None:
         """The director's model on its current service. Each service remembers its own, since their model names differ."""
-        provider = self.get_director_provider()
+        provider = provider or self.get_director_provider()
         with self.connect() as connection:
             row = connection.execute('SELECT value FROM app_settings WHERE key=?', (DIRECTOR_MODEL_KEYS[provider],)).fetchone()
         if row is None:

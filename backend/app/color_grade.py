@@ -26,24 +26,18 @@ class Grade(NamedTuple):
     highlight_warmth_reduction: float = 0.0
 
 
-# Chosen on 2026-11-17 from 227 colour LUTs on flower-house, 主纱, 街拍, 海岛 and 韩系 pictures (data/style-review/
-# grading/luts): Ektar pulls blown whites back (blown area 4-5% -> 0-0.5%) without brightening; Portra 160 NC is the
-# lightest touch; FP-100c Cool at 60% cleans the yellow out of the whites of light 韩系 sets without turning them blue.
+# Ektar and Portra 400 Pushed are no longer user-selectable (2026-11-25, user removed them from the menu); the 森系草坪
+# finish (garden_lawn_finish.py) still blends them in internally, so they live apart from GRADES and are never listed.
+FINISH_GRADES = (
+    Grade('ektar', 'Ektar (internal)', 'ektar_100.npy', 1.0, 'internal finishing component'),
+    Grade('portra_pushed', 'Portra 400 Pushed (internal)', 'portra400_pushed.npy', 1.0, 'internal finishing component'),
+)
 GRADES = (
-    Grade('ektar', '胶片 Ektar', 'ektar_100.npy', 1.0, '收高光、找回白纱细节，偏暖、偏胶片'),
-    Grade('portra', '柔和 Portra', 'portra_160nc.npy', 1.0, '最轻的一档，几乎不改变原图'),
-    Grade('cool', '清透冷调', 'fp100c_cool.npy', 0.6, '白纱更干净，清透，适合浅色布景'),
-    # V7.152 (user: 那就Portra 400 Pushed吧): RawTherapee 'Kodak Portra 400 1 -', the deepest blacks of the Portra 400
-    # tables; on the 森系 pictures it kept the greens dark and the people brighter than the woods.
-    Grade('portra_pushed', '深绿 Portra 400 Pushed', 'portra400_pushed.npy', 1.0, '暗部更深、绿色沉稳，适合森林和阴天'),
     # V7.163 (user: 法式复古 调色 用 Kodak Portra 400 / 160 / Gold 200 试下 … 2_Portra_160_70%_+_压暗 就用这个吧): on the two
     # 法式复古 shots, RawTherapee 'Kodak Portra 160 1 -' turned the orange walls toward the references' warm yellow (hue 72
     # -> 79, references 78) but brightened them; the shots were already brighter than the references (midtones 64-67
     # vs 52). Baked into one table: Portra 160 at 70%, then the midtones darkened (each channel ** 1.35), which keeps the
     # whitest whites and the blacks.
-    Grade('french_portra', '法式 Portra 160', 'french_portra160.npy', 1.0, '暖黄偏橄榄、压暗中间调，适合法式室内'),
-    Grade('french_reference', '法式复古参考色', 'french_portra160.npy', 1.0, '基于法式 Portra 160，稍收白纱黄调，保留象牙白',
-          highlight_warmth_reduction=0.16),
     Grade('french_soft', '法式复古轻调', 'french_portra160.npy', 0.20, '淡淡胶片感，略收白纱的黄调，保留窗光和自然肤色',
           highlight_warmth_reduction=0.22),
     # V7.166 (user pasted a street recipe: Portra 400 at 30-50%, highlights -25, shadows +10, sat -10, yellow -15,
@@ -51,7 +45,6 @@ GRADES = (
     # references have far deeper shadows (28% vs 16%), so the shadows are pressed down instead of lifted and the blacks
     # stay; contrast +12. Portra 400 2 at 40%, then highlights -25, shadows deeper, contrast +12, saturation -10 (yellow
     # -15, green -20 more), R x1.02 B x0.975, baked into one table. No grain (a table cannot hold noise).
-    Grade('city_portra', '街拍 Portra 400', 'city_portra400.npy', 1.0, '收高光、压深阴影、黄绿更克制，适合晴天街拍'),
     Grade('city_reference', '街拍参考色', 'city_reference.npy', 0.75, '白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次'),
     Grade('city_soft', '街拍 Portra 轻调', 'city_portra400.npy', 0.4, '统一街拍色感，轻微压住高光和黄绿，不做浓重暖调'),
     # V7.172 (user pasted a 喜嫁 recipe: Kodak 2383 at 25-40%, contrast +10, highlights -25, shadows +10, warm, red sat
@@ -73,10 +66,22 @@ GRADES = (
     # saturation 0.08-0.55, value above 0.45: faces, cheeks, blush) now loses 40% saturation: 16.7, clean, not grey;
     # 55% reached 14.7 but looked pale. Lips and red sets are too saturated to be touched.
     Grade('xijia_portra', '喜嫁 Portra 160', 'xijia_portra160.npy', 1.0, '红色鲜明不刺眼、肤色红润，适合喜嫁'),
+    # V7.267 (2026-11-25, user: 森系胶片 … 我需要优化到这种程度 … 继续): the shots' greens stay at saturation 0.30 whatever
+    # the style art gives (data/style-review/forest-art-test-v7264); 参考照/森系 cypress lawns are 0.37. Built by
+    # scripts/build_forest_green_lut.py: greens (Lab hue 95-190) x2.2 chroma, mid greens +8 L*, the near-black wall,
+    # skin, whites and neutrals untouched. On the 12 shots of 11-25: green saturation 0.245 -> 0.377, skin a/b unchanged.
+    Grade('forest_green', '森系鲜绿', 'forest_green.npy', 1.0, '只把草和树叶的绿调鲜，树墙保持墨黑，肤色和白纱不变，适合森系胶片'),
+    # V7.270 (2026-11-25, user: 调色，默认都是喜嫁啊): the same table with a gentler gain (x1.45 chroma, no lift) for 森系草坪.
+    Grade('lawn_green', '森系草坪鲜绿', 'lawn_green.npy', 1.0, '只把草的绿调鲜一点、不提亮，树、肤色和白纱不变，适合森系草坪'),
+    # V7.276 (user: 做一个"韩系清透"调色): 参考照/韩系清新 lit area 74% vs the shots' 61%, brightest 5% L* 93 vs 90, whites
+    # not yellow. Built by scripts/build_korean_clear_lut.py: light-to-bright tones lifted, near-white faintly warm,
+    # skin, saturated colours, black and pure white untouched.
+    Grade('korean_clear', '韩系清透', 'korean_clear.npy', 1.0, '把背景和白纱提亮、更通透，白保持微暖，肤色不变，适合韩系清新'),
 )
-GRADE_BY_ID = {grade.id: grade for grade in GRADES}
+GRADE_BY_ID = {grade.id: grade for grade in GRADES + FINISH_GRADES}
 DEFAULT_GRADE = 'xijia_velvet'
-DEFAULT_GRADE_BY_STYLE = {'city_story': 'city_soft', 'french_couture': 'french_soft'}
+DEFAULT_GRADE_BY_STYLE = {'city_story': 'city_soft', 'french_couture': 'french_soft', 'forest_film': 'forest_green',
+                         'garden_lawn': 'lawn_green', 'korean_fresh': 'korean_clear'}
 
 
 def _cube(grade: Grade) -> np.ndarray:

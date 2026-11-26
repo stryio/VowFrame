@@ -45,6 +45,35 @@ def look_image(app, look_id):
         return conn.execute('SELECT image_asset_id FROM looks WHERE id=?', (look_id,)).fetchone()[0]
 
 
+def test_look_can_be_made_again_with_its_hair_prompt(client_app):
+    client, app = client_app
+    project = create_project(client)
+    look_id = make_looks(client, project['id'], 'a', [{'hairstyle_id': 'low_bun'}], style_id='city_story')[0]
+
+    prompt_response = client.get(f'/api/looks/{look_id}/again-prompt')
+    assert prompt_response.status_code == 200, prompt_response.text
+    assert prompt_response.json()['prompt']
+
+    body = {'client_request_id': 'look-again-request', 'prompt': prompt_response.json()['prompt'],
+            'model': 'gpt-image-2', 'provider': 'pptoken'}
+    response = client.post(f'/api/looks/{look_id}/again', json=body)
+    assert response.status_code == 201, response.text
+    repeated = response.json()
+    assert repeated['id'] != look_id
+    assert repeated['status'] in ('waiting', 'running', 'ready')
+    wait_until(lambda: app.state.stylist.providers, lambda providers: providers[-1] == 'pptoken')
+
+    duplicate = client.post(f'/api/looks/{look_id}/again', json=body)
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()['id'] == repeated['id']
+    with app.state.db.connect() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM looks WHERE client_request_id=?',
+                            (body['client_request_id'],)).fetchone()[0] == 1
+        assert dict(conn.execute('SELECT model,provider FROM looks WHERE client_request_id=?',
+                                 (body['client_request_id'],)).fetchone()) == {
+                                     'model': 'gpt-image-2', 'provider': 'pptoken'}
+
+
 def task_row(app, task_id):
     with app.state.db.connect() as conn:
         return dict(conn.execute('SELECT * FROM generation_tasks WHERE id=?', (task_id,)).fetchone())

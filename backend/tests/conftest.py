@@ -261,5 +261,6 @@ def wait_until(callback, predicate, *, timeout=5):
     raise AssertionError(f'Timed out waiting for expected state; last value: {value}')
 
 
-def wait_batch(client, batch_id, *, status='completed'):
-    return wait_until(lambda: client.get(f'/api/batches/{batch_id}').json(), lambda batch: batch['status'] == status)
+def wait_batch(client, batch_id, *, status='completed', timeout=5):
+    return wait_until(lambda: client.get(f'/api/batches/{batch_id}').json(), lambda batch: batch['status'] == status,
+                      timeout=timeout)

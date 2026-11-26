@@ -19,6 +19,9 @@ from .db import Database
 from .director import Api88Director, MockDirector
 from .generator import ImageGenerator, MockGenerator, ProviderGenerator
 from .hand_analysis import ApiHandAnalyzer, MockHandAnalyzer
+from .library import Library
+from .library_api import router as library_router
+from .inspection import ApiInspector, MockInspector
 from .face_swap import FaceSwapper, create_face_swapper
 from .photo_prep import FacePhotoPreparer, PhotoPreparer
 from .task_manager import TaskManager
@@ -72,6 +75,7 @@ def create_app(config: Config | None = None, generator: ImageGenerator | None = 
     director = MockDirector() if config.generator == 'mock' else Api88Director(config)
     face_swapper = face_swapper or create_face_swapper(config)
     manager = TaskManager(config, db, generator, face_swapper, stylist, director=director)
+    library = Library(config, db, manager.stylist, director)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -82,6 +86,7 @@ def create_app(config: Config | None = None, generator: ImageGenerator | None = 
             director.provider = db.get_director_provider()
             director.model = db.get_director_model()
         manager.recover()
+        library.load()
         await manager.start()
         try:
             yield
@@ -92,10 +97,12 @@ def create_app(config: Config | None = None, generator: ImageGenerator | None = 
     application.state.config = config
     application.state.db = db
     application.state.task_manager = manager
+    application.state.library = library
     application.state.generator = generator
     application.state.face_swapper = face_swapper
     application.state.director = director
     application.state.hand_analyzer = MockHandAnalyzer() if config.generator == 'mock' else ApiHandAnalyzer(config)
+    application.state.inspector = MockInspector() if config.generator == 'mock' else ApiInspector(config)
     application.state.photo_preparer = photo_preparer or FacePhotoPreparer()
 
     @application.exception_handler(StarletteHTTPException)
@@ -116,6 +123,7 @@ def create_app(config: Config | None = None, generator: ImageGenerator | None = 
         return JSONResponse(status_code=500, content={'detail': {'code': 'internal_error', 'message': '服务处理失败，请稍后重试'}})
 
     application.include_router(router)
+    application.include_router(library_router)
 
     # The catch-all is registered last and explicitly excludes the API namespace.
     @application.get('/{path:path}', include_in_schema=False)

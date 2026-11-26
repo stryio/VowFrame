@@ -95,7 +95,7 @@ def load_config() -> Config:
         facefusion_dir = None
     return Config(
         data_dir=Path(os.environ.get("VOWFRAME_DATA_DIR", REPO_ROOT / "data")),
-        max_concurrency=int(os.environ.get("VOWFRAME_MAX_CONCURRENCY", "2")),
+        max_concurrency=int(os.environ.get("VOWFRAME_MAX_CONCURRENCY", "4")),
         generator=os.environ.get("VOWFRAME_GENERATOR", local.get('generator', 'mock')),
         mock_delay_seconds=float(os.environ.get("VOWFRAME_MOCK_DELAY", "2")),
         **{key: local[key] for key in ('api_key', 'base_url', 'timeout', 'aspect_ratio', 'resolution', 'pptoken_api_key',

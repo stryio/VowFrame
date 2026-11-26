@@ -174,18 +174,18 @@ def test_proof_export_options_original_watermark_and_number(app_factory, tmp_pat
         original = Image.new('RGB', (180, 220), (219, 184, 164))
         original.save(stored, 'PNG')
         source_bytes = stored.read_bytes()
-        grade_data = {'slot_ids': [slot], 'original': True, 'number': False, 'grade': 'cool'}
+        grade_data = {'slot_ids': [slot], 'original': True, 'number': False, 'grade': 'city_reference'}
         graded = client.post(url, json=grade_data)
         assert graded.status_code == 200 and graded.json()['removed'] == ['街拍故事/01.jpg']
         with Image.open(folder / '01.png') as picture:
             assert picture.size == original.size
-            assert picture.tobytes() == grade_image(original, 'cool').tobytes() != original.tobytes()
+            assert picture.tobytes() == grade_image(original, 'city_reference').tobytes() != original.tobytes()
         assert client.post(url, json=grade_data).json()['written'] == 0
 
         numbered = client.post(url, json={**grade_data, 'original': False, 'number': True})
         assert numbered.status_code == 200 and numbered.json()['removed'] == ['街拍故事/01.png']
         with Image.open(folder / '01.jpg') as picture:
-            expected = grade_image(original, 'cool').getpixel((90, 80))
+            expected = grade_image(original, 'city_reference').getpixel((90, 80))
             assert max(abs(got - want) for got, want in zip(picture.getpixel((90, 80)), expected)) <= 3
-            assert picture.crop((0, 160, 65, 220)).getextrema() != grade_image(original, 'cool').getextrema()
+            assert picture.crop((0, 160, 65, 220)).getextrema() != grade_image(original, 'city_reference').getextrema()
         assert stored.read_bytes() == source_bytes

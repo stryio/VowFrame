@@ -19,17 +19,19 @@ from PIL import Image, ImageDraw
 from .config import Config
 from .db import new_id
 from .prompts import STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, STYLE_OUTFITS, has_style_art, style_art_version
-from .rooms import room_image_version
+from .rooms import room_image_version, room_placed
 from .storage import asset_path
 
 STYLE_ART_ASSET_TYPE = 'style_art'
+PLACED_ART_ASPECT_RATIO = '3:2'
 # V7.35: outfit-on-white pictures made and checked before an outfit went live; an art of such an outfit starts from
 # this file instead of a paid edit.
 OUTFIT_IMAGE_DIR = Path(__file__).resolve().parent / 'outfit_images'
+LIBRARY_OUTFIT_IMAGES: dict[str, Path] = {}
 
 
 def outfit_product_image(outfit_id: str) -> Path | None:
-    path = OUTFIT_IMAGE_DIR / f'{outfit_id}.jpg'
+    path = LIBRARY_OUTFIT_IMAGES.get(outfit_id, OUTFIT_IMAGE_DIR / f'{outfit_id}.jpg')
     return path if path.is_file() else None
 
 
@@ -58,7 +60,14 @@ def style_art_applies(db, style_id: str, outfit: str | None) -> bool:
 
 
 _KEY = ('style_id=? AND outfit_id=? AND art_version=? AND room_id IS ? AND area IS ? AND scene_version IS ? '
-        'AND COALESCE(aspect_ratio,?)=?')
+        'AND COALESCE(aspect_ratio,?)=? AND props=?')
+
+
+def canonical_props(props=()) -> str:
+    """Stable comma-separated prop ids used by the shared art cache."""
+    if isinstance(props, str):
+        props = props.split(',') if props else ()
+    return ','.join(sorted(set(props)))
 
 
 def art_area(room: str | None, area: int | None) -> int | None:
@@ -67,35 +76,41 @@ def art_area(room: str | None, area: int | None) -> int | None:
     return 1 if room is not None else None
 
 
-def _key(style_id, outfit_id, room, area):
+def _key(style_id, outfit_id, room, area, props=()):
     """V7.38: a room area's art also belongs to the room's pictures it was made from (ROOM_IMAGE_VERSION; V7.57: per room, room_image_version). V7.49: and
     has its shape; arts from before had none and were all STYLE_ART_ASPECT_RATIO. V7.52: every new art is
-    STYLE_ART_COMBINE_ASPECT_RATIO (4:3 since V7.141), so arts of another shape are made again."""
+    STYLE_ART_COMBINE_ASPECT_RATIO (4:3 since V7.141; 3:2 for the art of a placed room, V7.256), so arts of another shape are
+    distinct. A placed room's art ignores the props (its prompt has none)."""
     area = art_area(room, area)
+    placed = room_placed(style_id, room)
     return (style_id, outfit_id, style_art_version(outfit_id), room, area, room_image_version(style_id, room) if room is not None else None,
-            STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO)
+            STYLE_ART_ASPECT_RATIO, PLACED_ART_ASPECT_RATIO if placed else STYLE_ART_COMBINE_ASPECT_RATIO,
+            '' if placed else canonical_props(props))
 
 
-def current_style_art(conn, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None):
+def current_style_art(conn, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None,
+                      props=()):
     """The art new shots use: the latest ready one of this version that was not thrown away. room and area: the
     room area it shows (V7.34); None for a style's single main-scene art."""
     return conn.execute(
         f"SELECT * FROM style_arts WHERE {_KEY} AND status='ready' AND discarded_at IS NULL "
-        'ORDER BY created_at DESC,rowid DESC LIMIT 1', _key(style_id, outfit_id, room, area)).fetchone()
+        'ORDER BY created_at DESC,rowid DESC LIMIT 1', _key(style_id, outfit_id, room, area, props)).fetchone()
 
 
-def latest_style_art(conn, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None):
+def latest_style_art(conn, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None,
+                     props=()):
     """The latest attempt of this version, whatever became of it (what the style art page shows)."""
     return conn.execute(
         f'SELECT * FROM style_arts WHERE {_KEY} AND discarded_at IS NULL ORDER BY created_at DESC,rowid DESC LIMIT 1',
-        _key(style_id, outfit_id, room, area)).fetchone()
+        _key(style_id, outfit_id, room, area, props)).fetchone()
 
 
-def failed_style_art(conn, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None):
+def failed_style_art(conn, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None,
+                     props=()):
     """The latest failed or interrupted attempt, whose finished steps the next attempt reuses."""
     return conn.execute(
         f"SELECT * FROM style_arts WHERE {_KEY} AND status IN ('failed','interrupted') AND discarded_at IS NULL "
-        'ORDER BY created_at DESC,rowid DESC LIMIT 1', _key(style_id, outfit_id, room, area)).fetchone()
+        'ORDER BY created_at DESC,rowid DESC LIMIT 1', _key(style_id, outfit_id, room, area, props)).fetchone()
 
 
 def shared_product(conn, config: Config, outfit_id: str) -> str | None:
@@ -125,16 +140,19 @@ def project_art_asset(conn, project_id: str, art, now: str) -> str:
 
 
 def ready_art_asset(conn, config: Config, project_id: str, style_id: str, outfit_id: str, now: str,
-                    room: str | None = None, area: int | None = None) -> str | None:
+                    room: str | None = None, area: int | None = None, props=()) -> str | None:
     """The project's asset of the style's ready art when there is one; None leaves the art to the task."""
-    art = current_style_art(conn, style_id, outfit_id, room, area)
+    art = current_style_art(conn, style_id, outfit_id, room, area, props)
     if art is None or not art_files_present(config, art):
         return None
     return project_art_asset(conn, project_id, art, now)
 
 
-def style_art_snapshot(style_id: str, outfit_id: str, room: str | None = None, area: int | None = None) -> dict:
+def style_art_snapshot(style_id: str, outfit_id: str, room: str | None = None, area: int | None = None,
+                       props=()) -> dict:
     snapshot = {'style': style_id, 'outfit': outfit_id, 'version': style_art_version(outfit_id)}
+    if prop_ids := canonical_props(props):
+        snapshot['props'] = prop_ids
     if room is not None:
         snapshot.update(room=room, area=art_area(room, area))
     return snapshot

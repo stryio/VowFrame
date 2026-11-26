@@ -44,8 +44,8 @@ def test_project_create_list_patch_role_delete(client_app):
     assert datetime.fromisoformat(project['created_at']).utcoffset().total_seconds() == 0
     assert project['name'] == '婚纱照 001'
     assert project['stage'] == 'upload'
-    assert project['person_a'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'role': 'bride'}
-    assert project['person_b'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'role': 'groom'}
+    assert project['person_a'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'photo_warnings': [], 'role': 'bride'}
+    assert project['person_b'] == {'asset_id': None, 'left_asset_id': None, 'right_asset_id': None, 'left_full_asset_id': None, 'right_full_asset_id': None, 'photo_history': {'front': [], 'left': [], 'right': [], 'left_full': [], 'right_full': []}, 'photo_warnings': [], 'role': 'groom'}
     second = client.post('/api/projects', json={'name': '第二个项目'}).json()
     assert second['name'] == '第二个项目'
     conflict = client.patch(f"/api/projects/{project['id']}", json={'name': second['name']})
@@ -173,7 +173,8 @@ def test_previews_complete_and_regenerate_same_slot(client_app):
     assert tasks == sorted(tasks, key=lambda task: task['created_at'], reverse=True)
     assert all(t['prompt'].split('\n\n')[1].startswith('图片角色：') for t in tasks)
     assert all(t['pose_id'] is None and t['auto_retry_count'] == 0 for t in tasks)
-    assert all(set(t) == {'id', 'project_id', 'batch_id', 'target_slot_id', 'status', 'style_id', 'pose_id', 'moment_title', 'moment_shot_size', 'prompt', 'error_code', 'error_message', 'auto_retry_count', 'retry_of_task_id', 'regenerate_mode', 'source_version_id', 'model', 'created_at', 'started_at', 'finished_at'} for t in tasks)
+    assert all(set(t) == {'id', 'project_id', 'batch_id', 'target_slot_id', 'status', 'style_id', 'pose_id', 'moment_title', 'moment_shot_size', 'prompt', 'error_code', 'error_message', 'auto_retry_count', 'retry_of_task_id', 'regenerate_mode', 'source_version_id', 'model', 'face_fix_inputs', 'created_at', 'started_at', 'finished_at'} for t in tasks)
+    assert all(t['face_fix_inputs'] == [] for t in tasks)
     with app.state.db.connect() as conn:
         assert conn.execute('SELECT COUNT(*) FROM photo_versions').fetchone()[0] == all_styles + 1
         assert not list(app.state.config.temp_dir.iterdir())

@@ -247,7 +247,12 @@ class Api88Generator(ImageGenerator):
                 image_field = 'image' if edit is not None and len(references) == 1 else 'image[]'
                 files = [(image_field, reference) for reference in references]
                 if edit is not None:
-                    data.update(size='auto', quality='medium', output_format='png')
+                    station_art = (model_id == 'gpt-image-2.6-sunburst' and aspect_ratio == '3:2'
+                                   and resolution == '2K' and len(references) == 2)
+                    if station_art:
+                        data.update(quality=quality or OPENAI_QUALITY, output_format='png')
+                    else:
+                        data.update(size='auto', quality='medium', output_format='png')
                     if edit.kind != 'reference':
                         files.append((edit.kind, (edit.kind + '.png', annotation, 'image/png')))
                 try:

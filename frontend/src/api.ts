@@ -66,6 +66,8 @@ export interface Person {
   role: Role;
   /** Every photo uploaded per facing, oldest first: replacing a photo keeps the old one to switch back to. */
   photo_history: Partial<Record<Facing, string[]>>;
+  /** V7.208: upload-time reminders about the current front photo (wide-open mouth, phone selfie); empty when fine. */
+  photo_warnings: string[];
 }
 
 /** Similarity to each person's uploaded front photo from one face-recognition model. */
@@ -188,6 +190,8 @@ export interface Look {
   unusable_reason: string | null;
   face_score: number | null;
   lvface_face_score: number | null;
+  /** Scoring of this picture is still queued; ready and not queued with no score means it could not be scored. */
+  face_score_pending: boolean;
   created_at: string;
   /** V7.5: the bride's made-up photo before the hair edit, and its likeness; null for one-edit looks. */
   makeup_asset_id: string | null;
@@ -223,6 +227,8 @@ export interface SideLook {
   /** V7.45: likeness to that side photo; null until scored or when no face was found. */
   face_score: number | null;
   lvface_face_score: number | null;
+  /** Scoring of this picture is still queued; ready and not queued with no score means it could not be scored. */
+  face_score_pending: boolean;
 }
 
 /** The bride's makeup for one style, hair unchanged (V7.8); new bride looks of the style use the selected one. */
@@ -259,7 +265,16 @@ export interface Makeup {
   unusable_reason: string | null;
   face_score: number | null;
   lvface_face_score: number | null;
+  /** Scoring of this picture is still queued; ready and not queued with no score means it could not be scored. */
+  face_score_pending: boolean;
   created_at: string;
+}
+
+/** The text a makeup or look candidate was edited with; translated_to: the language it is translated into before
+ * sending (Settings 造型提示词语言), null when it is sent as written. */
+export interface AgainPrompt {
+  prompt: string;
+  translated_to: "zh" | "en" | null;
 }
 
 export interface LookItem {
@@ -273,7 +288,9 @@ export interface LookOptions {
   makeup_colors: { id: string; name: string; text: string }[];
   styles: Record<string, { primary: string; alternates: string[]; needs_updo: boolean }>;
   /** The fixed outfits (V7.17), and which of them each style offers, the default first. */
-  outfits: { id: string; name: string; bride: string; groom: string; headwear: string }[];
+  outfits: { id: string; name: string; bride: string; groom: string; headwear: string;
+    /** V7.208: the picker picture; library outfits are served by the backend. */
+    image_url: string }[];
   style_outfits: Record<string, string[]>;
   /** V7.61: the bride's jewelry to choose from on a look, and the one each style suggests first. */
   jewelry: { id: string; name: string; text: string }[];
@@ -333,6 +350,12 @@ export interface PhotoSet {
   batch_ids: string[];
 }
 
+export interface PhotoCollection {
+  id: string;
+  name: string;
+  slot_ids: string[];
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -364,6 +387,7 @@ export interface ProjectDetail extends ProjectSummary {
   previews: Slot[];
   photo_sets: PhotoSet[];
   photos: Slot[];
+  photo_collections: PhotoCollection[];
   /** Front look candidates of both people (V5.0), oldest first. */
   looks: Look[];
   /** V7.24: the side looks new shots of these front looks use; deleting one makes the next shot edit a new one. */
@@ -431,23 +455,28 @@ export type SlotAction = RegenerateMode | "change_pose" | "change_shot";
 /** "grade" (V7.146) is a local film-look colour grade: no model, no charge. */
 export type VersionMode = SlotAction | "face_swap" | "face_fix" | "hand_fix" | "wash" | "grade" | "regional_edit" | "makeup";
 /** V7.146: the grade presets; a single-photo grade uses the style's recommended preset when none is given. */
-export type GradeId = "ektar" | "portra" | "cool" | "portra_pushed"
-  | "french_portra" | "french_reference" | "french_soft"
-  | "city_portra" | "city_reference" | "city_soft" | "xijia_velvet" | "xijia_portra";
+export type GradeId = "french_soft"
+  | "city_reference" | "city_soft" | "xijia_velvet" | "xijia_portra" | "forest_green" | "lawn_green" | "korean_clear";
 export const GRADE_OPTIONS: { id: GradeId; name: string; note: string }[] = [
-  { id: "ektar", name: "胶片 Ektar", note: "收高光、找回白纱细节，偏暖、偏胶片" },
-  { id: "portra", name: "柔和 Portra", note: "最轻的一档，几乎不改变原图" },
-  { id: "cool", name: "清透冷调", note: "白纱更干净，清透，适合浅色布景" },
-  { id: "portra_pushed", name: "深绿 Portra 400 Pushed", note: "暗部更深、绿色沉稳，适合森林和阴天" },
-  { id: "french_portra", name: "法式 Portra 160", note: "暖黄偏橄榄、压暗中间调，适合法式室内" },
-  { id: "french_reference", name: "法式复古参考色", note: "基于法式 Portra 160，稍收白纱黄调，保留象牙白" },
   { id: "french_soft", name: "法式复古轻调", note: "淡淡胶片感，略收白纱的黄调，保留窗光和自然肤色" },
-  { id: "city_portra", name: "街拍 Portra 400", note: "收高光、压深阴影、黄绿更克制，适合晴天街拍" },
   { id: "city_reference", name: "街拍参考色", note: "白纱去黄，收敛砖墙与绿植的颜色，保留自然肤色和阴影层次" },
   { id: "city_soft", name: "街拍 Portra 轻调", note: "统一街拍色感，轻微压住高光和黄绿，不做浓重暖调" },
   { id: "xijia_velvet", name: "喜嫁丝绒", note: "红色更沉、像丝绒，不刺眼，暗部扎实，适合喜嫁" },
   { id: "xijia_portra", name: "喜嫁 Portra 160", note: "红色鲜明不刺眼、肤色红润，适合喜嫁" },
+  { id: "forest_green", name: "森系鲜绿", note: "只把草和树叶的绿调鲜，树墙保持墨黑，肤色和白纱不变，适合森系胶片" },
+  { id: "lawn_green", name: "森系草坪鲜绿", note: "只把草的绿调鲜一点、不提亮，树、肤色和白纱不变，适合森系草坪" },
+  { id: "korean_clear", name: "韩系清透", note: "把背景和白纱提亮、更通透，白保持微暖，肤色不变，适合韩系清新" },
 ];
+/** V7.270: what a single-photo grade uses when none is chosen; keep equal to backend color_grade.DEFAULT_GRADE_BY_STYLE
+ * (xijia_velvet for every other style, the backend's DEFAULT_GRADE). */
+const DEFAULT_GRADE_BY_STYLE: Record<string, GradeId> = {
+  city_story: "city_soft", french_couture: "french_soft", forest_film: "forest_green", garden_lawn: "lawn_green",
+  korean_fresh: "korean_clear",
+};
+export function defaultGradeName(styleId: string | null): string {
+  const id = (styleId && DEFAULT_GRADE_BY_STYLE[styleId]) || "xijia_velvet";
+  return GRADE_OPTIONS.find((option) => option.id === id)?.name ?? "";
+}
 /** What follows each generated picture with faces; "split" fixes the bride by AI, then swaps the groom locally. */
 export type AutoFaceFix = "split" | "ai" | "facefusion" | "off";
 /** V7.29: what one person gets after a picture is generated. */
@@ -699,6 +728,44 @@ export interface Health {
   face_swap: FaceSwapStatus;
 }
 
+/** V7.208: a proposed outfit or scene; only an approved one joins the catalogue. */
+export type LibraryKind = "outfit" | "room";
+export type LibraryStatus = "draft" | "approved" | "rejected";
+export interface LibraryArea { name: string; text: string; light: string; play: string }
+export interface LibraryItem {
+  id: string;
+  kind: LibraryKind;
+  status: LibraryStatus;
+  name: string;
+  /** outfit: the styles it is offered in; room: exactly one style. */
+  style_ids: string[];
+  request: string;
+  /** For the studio only: why this design fits the request. */
+  note: string;
+  outfit: { bride: string; groom: string; headwear: string } | null;
+  room: { mode: "scene" | "studio"; layout: string; area: LibraryArea | null; extra_boxes: number[][] } | null;
+  image_url: string | null;
+  /** The cleaned reference that is sent to the image model (people blurred in scene mode). */
+  reference_url: string | null;
+  job: { kind: "text" | "layout" | "image" | "area" | null; status: "idle" | "running" | "failed"; error: string | null };
+  reject_reason: string | null;
+  source_brief_id: string | null;
+  history: { at: string; action: string; note: string | null }[];
+  created_at: string;
+  updated_at: string;
+}
+export interface LibraryImageOptions {
+  outfit: { provider: string; model: string };
+  room: { provider: string; model: string };
+}
+export interface LibraryPatch {
+  name?: string;
+  style_ids?: string[];
+  note?: string;
+  outfit?: { bride: string; groom: string; headwear: string };
+  room?: { layout?: string; area?: LibraryArea };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -756,7 +823,7 @@ export const api = {
   updateSettings: (patch: Partial<Settings>) => request<Settings>("/settings", json("PATCH", patch)),
   styleArts: () => request<StyleArt[]>("/style-arts"),
   /** Make a room area's picture again from the room's main picture: one paid edit (V7.38). */
-  /** The arts a set from this sample uses (V7.35): one per area of its room, in its outfit. */
+  /** The arts a set can use in the sample's room and outfit. */
   slotStyleArts: (slotId: string) => request<StyleArt[]>(`/slots/${slotId}/style-arts`),
   /** Make a style's art (again) with the default model; costs StyleArt.cost paid edits (V7.33–V7.35). */
   generateStyleArt: (styleId: string, options: { room?: { id: string; area: number }; outfit?: string } = {}) => {
@@ -830,6 +897,32 @@ export const api = {
       }),
     ),
   lookOptions: () => request<LookOptions>("/look-options"),
+  /** V7.208 outfit & scene library. */
+  library: (kind?: LibraryKind) => request<LibraryItem[]>(kind ? `/library?kind=${kind}` : "/library"),
+  libraryItem: (id: string) => request<LibraryItem>(`/library/${id}`),
+  libraryImageOptions: () => request<LibraryImageOptions>("/library/image-options"),
+  /** Text model only: the AI writes the outfit's three sentences. */
+  createLibraryOutfit: (input: { style_ids: string[]; request: string; source_brief_id?: string | null }) =>
+    request<LibraryItem>("/library/outfits", json("POST", input)),
+  /** Uploads one reference; in scene mode the people are blurred locally before anything is sent. */
+  createLibraryRoom: (input: { style_id: string; request: string; mode: "scene" | "studio"; reference: File; source_brief_id?: string | null }) => {
+    const form = new FormData();
+    form.append("style_id", input.style_id);
+    form.append("request", input.request);
+    form.append("mode", input.mode);
+    form.append("reference", input.reference);
+    if (input.source_brief_id) form.append("source_brief_id", input.source_brief_id);
+    return request<LibraryItem>("/library/rooms", { method: "POST", body: form });
+  },
+  setLibraryBoxes: (id: string, boxes: number[][]) => request<LibraryItem>(`/library/${id}/reference-boxes`, json("POST", { boxes })),
+  rewriteLibraryItem: (id: string, feedback: string) => request<LibraryItem>(`/library/${id}/write`, json("POST", { feedback })),
+  updateLibraryItem: (id: string, patch: LibraryPatch) => request<LibraryItem>(`/library/${id}`, json("PATCH", patch)),
+  /** One paid image. */
+  generateLibraryImage: (id: string) => request<LibraryItem>(`/library/${id}/image`, json("POST")),
+  writeLibraryArea: (id: string) => request<LibraryItem>(`/library/${id}/area`, json("POST")),
+  approveLibraryItem: (id: string, styleIds: string[]) => request<LibraryItem>(`/library/${id}/approve`, json("POST", { style_ids: styleIds })),
+  rejectLibraryItem: (id: string, reason: string) => request<LibraryItem>(`/library/${id}/reject`, json("POST", { reason })),
+  reopenLibraryItem: (id: string) => request<LibraryItem>(`/library/${id}/reopen`, json("POST")),
   /** V7.206: the creative director's shooting plans of a project, newest first. */
   briefs: (projectId: string) => request<Brief[]>(`/projects/${projectId}/briefs`),
   /** Write a plan from the customer's chat (text and pictures); with previousBriefId, revise that plan. Text model only. */
@@ -856,6 +949,11 @@ export const api = {
   skipHair: (projectId: string, person: "a" | "b", styleId: string | null) =>
     request<Look>(`/projects/${projectId}/looks/skip`, json("POST", { person, style_id: styleId })),
   retryLook: (lookId: string) => request<Look>(`/looks/${lookId}/retry`, { method: "POST" }),
+  /** 再来一张: the hair edit text this look was made with, to edit before making one more like it. */
+  lookAgainPrompt: (lookId: string) => request<AgainPrompt>(`/looks/${lookId}/again-prompt`),
+  /** One more look on the same makeup picture, hairstyle and jewelry, with the edited prompt; one paid edit. */
+  lookAgain: (lookId: string, prompt: string, model?: string, provider?: ImageProviderId) =>
+    request<Look>(`/looks/${lookId}/again`, json("POST", { client_request_id: crypto.randomUUID(), prompt, model, provider })),
   selectLook: (lookId: string) => request<Look>(`/looks/${lookId}/select`, { method: "POST" }),
   unselectLook: (lookId: string) => request<Look>(`/looks/${lookId}/unselect`, { method: "POST" }),
   deleteLook: (lookId: string) => request<void>(`/looks/${lookId}`, { method: "DELETE" }),
@@ -873,6 +971,11 @@ export const api = {
   skipMakeup: (projectId: string, person: "a" | "b", styleId: string | null) =>
     request<Makeup>(`/projects/${projectId}/makeups/skip`, json("POST", { person, style_id: styleId })),
   retryMakeup: (makeupId: string) => request<Makeup>(`/makeups/${makeupId}/retry`, { method: "POST" }),
+  /** 再来一张: the makeup (retouch) text this candidate was made with. */
+  makeupAgainPrompt: (makeupId: string) => request<AgainPrompt>(`/makeups/${makeupId}/again-prompt`),
+  /** One more candidate of the same photo, style and colour family, with the edited prompt; one paid edit. */
+  makeupAgain: (makeupId: string, prompt: string, model?: string) =>
+    request<Makeup>(`/makeups/${makeupId}/again`, json("POST", { client_request_id: crypto.randomUUID(), prompt, model })),
   selectMakeup: (makeupId: string) => request<Makeup>(`/makeups/${makeupId}/select`, { method: "POST" }),
   deleteMakeup: (makeupId: string) => request<void>(`/makeups/${makeupId}`, { method: "DELETE" }),
   /** Use a ready makeup of another style for this style too, with its hairstyle photos; no new edit (V7.21). */
@@ -959,6 +1062,14 @@ export const api = {
   restoreVersion: (slotId: string, versionId: string) =>
     request<Slot>(`/slots/${slotId}/restore`, json("POST", { version_id: versionId })),
   deleteSlot: (slotId: string) => request<void>(`/slots/${slotId}`, { method: "DELETE" }),
+  createPhotoCollection: (projectId: string, name: string, slotIds: string[]) =>
+    request<PhotoCollection>(`/projects/${projectId}/photo-collections`, json("POST", { name, slot_ids: slotIds })),
+  renamePhotoCollection: (projectId: string, collectionId: string, name: string) =>
+    request<void>(`/projects/${projectId}/photo-collections/${collectionId}`, json("PATCH", { name })),
+  deletePhotoCollection: (projectId: string, collectionId: string) =>
+    request<void>(`/projects/${projectId}/photo-collections/${collectionId}`, { method: "DELETE" }),
+  patchPhotoCollectionMembers: (projectId: string, collectionId: string, action: "add" | "remove", slotIds: string[]) =>
+    request<void>(`/projects/${projectId}/photo-collections/${collectionId}/members`, json("PATCH", { action, slot_ids: slotIds })),
   /** Writes the picked samples and photos as numbered proof pictures into the proof folder, which then holds exactly
    * them (2026-11-16; picked since 2026-11-17). */
   exportProofs: (projectId: string, slotIds: string[], options: ProofOptions) =>

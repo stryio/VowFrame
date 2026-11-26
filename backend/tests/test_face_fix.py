@@ -779,8 +779,7 @@ def test_the_wash_prompt_matches_the_docs():
     blocks = re.findall(r'```text\n(.*?)\n```', section, re.S)
     # The current text first, then V7.79's (kept for the record) and V7.26's (still used by older tasks).
     assert len(blocks) == 3 and blocks[0] == WASH_REPAIR_PROMPT and blocks[2] == WASH_PROMPT
-    assert '每只手五根手指' in blocks[0] and '不粘连、不多指或缺指' in blocks[0]
-    assert '保持原有手部位置、动作、遮挡关系及手中物品不变' in blocks[0]
+    assert '手' not in blocks[0]
     assert blocks[1].startswith('以这张婚纱照为唯一主体参考') and '{风格的视觉语言}' in blocks[1]
 
 

@@ -37,7 +37,10 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
     return () => window.clearInterval(timer);
   }, [running, load]);
 
-  const label = (art: StyleArt) => (art.room_id ? `${art.style_name} · ${art.room_name}` : art.style_name);
+  const label = (art: StyleArt) =>
+    [!slotId && art.style_name, art.room_name ?? (slotId ? art.style_name : null)]
+      .filter(Boolean)
+      .join(" · ");
 
   const regenerate = async (art: StyleArt) => {
     const again = Boolean(art.in_use_id);
@@ -99,11 +102,7 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
               )}
             </div>
             <div className="style-art-meta">
-              {slotId ? (
-                <span className="field-label">{art.room_name ?? art.style_name}</span>
-              ) : (
-                <span className="field-label">{art.room_id ? `${art.style_name} · ${art.room_name}` : art.style_name}</span>
-              )}
+              <span className="field-label">{label(art)}</span>
               {!slotId && <span className="field-hint">{art.outfit_name}</span>}
               {art.status && (
                 <span className={`field-hint ${art.status === "failed" || art.status === "interrupted" ? "text-danger" : ""}`}>

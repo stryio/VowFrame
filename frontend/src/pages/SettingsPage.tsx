@@ -40,7 +40,7 @@ const STAGES: { kind: StageKind; label: string; hint: string }[] = [
   { kind: "makeup", label: "妆容模型", hint: "新娘每个风格的妆容和新郎的修脸照都用它。" },
   { kind: "look", label: "造型模型", hint: "发型造型，以及拍摄时按需生成的侧面造型都用它。" },
   { kind: "style_art", label: "服饰场景素材模型", hint: "缺少服饰图或场景图时，用这个模型生成素材。" },
-  { kind: "style_art_combine", label: "服饰场景合成模型", hint: "用于把服饰图放进场景图。选好后，可在拍摄方案里重新生成服饰场景参考图。" },
+  { kind: "style_art_combine", label: "服饰场景合成模型", hint: "用于生成服饰场景参考图。韩系清新站位合成默认使用 PPTOKEN 的 GPT Image 2.6 Sunburst，可在这里指定服务和模型。" },
   { kind: "face", label: "AI 修脸模型", hint: "生成后的自动 AI 修脸和照片菜单里的「AI 修脸」都用它。" },
   { kind: "face_fix", label: "修手模型", hint: "照片菜单里单独的「修手」用它。" },
   { kind: "wash", label: "洗图模型", hint: "照片菜单里的「洗图（4K）」用它，按 4K 输出；火山方舟 Seedream 最高 2K，不能用来洗图。" },

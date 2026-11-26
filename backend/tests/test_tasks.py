@@ -189,7 +189,7 @@ def test_held_tasks_can_be_cancelled_individually_and_by_batch(app_factory):
         assert client.post(f"/api/tasks/{held_task['id']}/cancel").status_code == 409
 
 
-def test_rate_limit_backs_off_globally_and_retains_waiting_state(app_factory):
+def test_rate_limit_backs_off_its_own_model_and_retains_waiting_state(app_factory):
     generator = ScriptedGenerator([GeneratorError('rate_limited', retry_after=.25)])
     with app_factory(generator=generator, concurrency=1) as (client, app):
         project = create_project(client)
@@ -455,3 +455,23 @@ def test_config_validation_and_unsupported_provider(tmp_path):
         Config(tmp_path, 1, 'mock', -1)
     with pytest.raises(ValueError):
         create_app(Config(tmp_path, 1, 'unknown', 0))
+
+
+def test_each_model_has_its_own_concurrency_limit(app_factory):
+    """A model whose places are all taken makes another model wait for nothing."""
+    blocker = BlockingGenerator()
+    with app_factory(generator=ScriptedGenerator(), concurrency=1) as (client, app):
+        project = create_project(client)
+        # Looks are edited by the same model, so they would queue behind a full model too: make them first.
+        ensure_looks(client, project['id'], ['forest_film', 'seaside_sunset', 'city_story'])
+        app.state.task_manager.generator = blocker
+        first = preview_batch(client, project['id'], request_id='model-a', style_ids=['forest_film', 'seaside_sunset'],
+                              model='gpt-image-2')
+        assert blocker.started.wait(2)
+        # One place per model: the second shot of the first model waits, the other model starts at once.
+        second = preview_batch(client, project['id'], request_id='model-b', style_ids=['city_story'], model='gpt-image-2.6')
+        wait_until(lambda: blocker.models, lambda models: 'gpt-image-2.6' in models)
+        assert blocker.models.count('gpt-image-2') == 1
+        blocker.release.set()
+        wait_batch(client, first['id'])
+        wait_batch(client, second['id'])

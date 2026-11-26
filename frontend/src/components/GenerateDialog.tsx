@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, SHOT_LABEL, SHOT_SIZES, type FaceFixTarget, type Model, type ShotSize, type StoredShotSize } from "../api";
+import { api, SHOT_LABEL, SHOT_SIZES, type FaceFixTarget, type ImageProvider, type ImageProviderId, type Model, type ShotSize, type StoredShotSize } from "../api";
 
 interface GenerateRequest {
   title: string;
@@ -8,11 +8,12 @@ interface GenerateRequest {
   taskCount: number | { options: number[]; defaultCount: number };
   confirmText?: string;
   initialPrompt?: string;
+  chooseProvider?: boolean;
   /** Ask for a target shot size; `current` (if any) cannot be chosen. */
   shotChoice?: { current: StoredShotSize | null };
   /** An edit with its own service and model in Settings (hand fix "face_fix", AI face fix "face", wash "wash"):
    * list that service's models and preselect that model instead of the default model. */
-  stage?: "face_fix" | "face" | "wash" | "makeup" | "preview" | "photo";
+  stage?: "face_fix" | "face" | "wash" | "makeup" | "look" | "preview" | "photo";
 }
 
 const STAGE_SETTING = {
@@ -20,6 +21,7 @@ const STAGE_SETTING = {
   face: "「AI 修脸模型」",
   wash: "「洗图模型」",
   makeup: "「化妆模型」",
+  look: "「造型模型」",
   preview: "「样片模型」",
   photo: "「成片模型」",
 } as const;
@@ -32,6 +34,7 @@ const FACE_FIX_OPTIONS: { value: FaceFixTarget; label: string }[] = [
 
 export interface GenerateChoice {
   model: string;
+  provider?: ImageProviderId;
   count: number;
   prompt?: string;
   shot?: ShotSize;
@@ -87,29 +90,38 @@ function GenerateDialog({
   const [faceTarget, setFaceTarget] = useState<FaceFixTarget>("both");
   const [models, setModels] = useState<Model[] | null>(null);
   const [model, setModel] = useState("");
-  const [service, setService] = useState<string | null>(null);
+  const [providers, setProviders] = useState<ImageProvider[]>([]);
+  const [provider, setProvider] = useState<ImageProviderId | "">("");
+  const [preferredModel, setPreferredModel] = useState("");
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     api
       .settings()
-      .then(async (settings) => {
-        // V7.27: a face fix, hand fix or wash (2026-11-18: a preview or photo) goes to its own service when Settings
-        // picks one; list that service's models.
+      .then((settings) => {
         const stage = request.stage;
-        const provider = (stage && settings[`${stage}_provider`]) || settings.image_provider;
-        const list = await api.models(provider);
-        const preferred = (stage && settings[`${stage}_model`]) || settings.default_model;
-        setModels(list);
-        setModel(list.some((m) => m.id === preferred) ? preferred : (list[0]?.id ?? ""));
-        if (stage) {
-          setService(settings.image_providers.find((item) => item.id === provider)?.name ?? provider);
-        }
+        setProviders(settings.image_providers);
+        setProvider((stage && settings[`${stage}_provider`]) || settings.image_provider);
+        setPreferredModel((stage && settings[`${stage}_model`]) || settings.default_model);
       })
       .catch(() => setFailed(true));
   }, []);
 
+  useEffect(() => {
+    if (!provider) return;
+    let active = true;
+    setModels(null);
+    setFailed(false);
+    api.models(provider).then((list) => {
+      if (!active) return;
+      setModels(list);
+      setModel(list.some((item) => item.id === preferredModel) ? preferredModel : (list[0]?.id ?? ""));
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [provider, preferredModel]);
+
   const selected = models?.find((m) => m.id === model);
+  const service = providers.find((item) => item.id === provider)?.name ?? provider;
 
   return (
     <div className="backdrop" onClick={onCancel}>
@@ -125,7 +137,7 @@ function GenerateDialog({
             <span className="field-label">生成提示词</span>
             <textarea
               className="input textarea"
-              rows={8}
+              rows={14}
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
               required
@@ -192,6 +204,14 @@ function GenerateDialog({
         )}
 
         <label className="field">
+          {request.chooseProvider && (
+            <>
+              <span className="field-label">图像接口</span>
+              <select className="input" value={provider} onChange={(event) => setProvider(event.target.value as ImageProviderId)}>
+                {providers.map((item) => <option key={item.id} value={item.id} disabled={!item.available}>{item.name}</option>)}
+              </select>
+            </>
+          )}
           <span className="field-label">本次使用的模型{service ? `（${service}）` : ""}</span>
           {failed ? (
             <span className="error-text">无法读取模型列表，请确认后端已启动</span>
@@ -226,6 +246,7 @@ function GenerateDialog({
             onClick={() =>
               onConfirm({
                 model,
+                provider: request.chooseProvider ? provider as ImageProviderId : undefined,
                 count,
                 prompt: showPrompt ? prompt : undefined,
                 shot,

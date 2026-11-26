@@ -586,3 +586,42 @@ def test_the_bride_may_pick_an_alternate_colour_family_and_her_shots_keep_the_lo
                                  outfit='french_lace_offshoulder', makeup_style=shot_makeup_style(look))
     assert '新娘保持原有妆容的色彩、浓度与质感' in shot
     assert '新娘妆色：' not in shot and '新娘妆面：' not in shot
+
+
+class MisreadingScorer(ScriptedFaceSwapper):
+    """The scorer files a short-haired bride's face under 'groom', so her own role comes back empty."""
+
+    def score_models(self, items):
+        self.scored.extend(items)
+        return {'arcface': [{'bride': None, 'groom': 0.65} for _ in items],
+                'lvface': [{'bride': None, 'groom': 0.42} for _ in items]}
+
+
+def test_a_bride_the_scorer_takes_for_a_man_still_gets_her_score(app_factory):
+    # Both references of the score are her own upload, so the number is the same whichever role holds it.
+    with app_factory(generator=ScriptedGenerator(), face_swapper=MisreadingScorer()) as (client, _app):
+        project = create_project(client)
+        [made] = make_makeups(client, project['id'], 1)
+        state = wait_until(lambda: makeup_state(client, project['id'])[made], lambda item: item['face_score'] is not None)
+        assert (state['face_score'], state['lvface_face_score']) == (0.65, 0.42)
+
+
+def test_single_person_score_never_guesses_between_two_faces():
+    from app.face_swap import single_person_score
+    assert single_person_score({'bride': 0.7, 'groom': 0.4}, 'bride') == 0.7
+    assert single_person_score({'bride': None, 'groom': 0.4}, 'bride') == 0.4
+    assert single_person_score({'bride': None, 'groom': None}, 'bride') is None
+    assert single_person_score(None, 'bride') is None
+
+
+def test_a_restart_scores_a_picture_that_only_misses_the_lvface_score(app_factory, tmp_path):
+    data_dir = tmp_path / 'lv-missing'
+    with app_factory(generator=ScriptedGenerator(), face_swapper=ScriptedFaceSwapper(), data_dir=data_dir) as (client, app):
+        project = create_project(client)
+        [made] = make_makeups(client, project['id'], 1)
+        wait_until(lambda: makeup_state(client, project['id'])[made], lambda item: item['lvface_face_score'] is not None)
+        with app.state.db.connect(write=True) as conn:
+            conn.execute('UPDATE makeups SET lvface_face_score=NULL WHERE id=?', (made,))
+    with app_factory(generator=ScriptedGenerator(), face_swapper=ScriptedFaceSwapper(), data_dir=data_dir) as (client, _app):
+        state = wait_until(lambda: makeup_state(client, project['id'])[made], lambda item: item['lvface_face_score'] is not None)
+        assert state['lvface_face_score'] == 0.46 and state['face_score'] == 0.55

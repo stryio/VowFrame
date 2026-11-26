@@ -21,44 +21,30 @@ def test_every_grade_has_its_table_and_only_changes_colours():
         graded = grade_image(picture, grade.id)
         assert graded.size == picture.size and graded.mode == 'RGB'
         assert grade_image(picture, grade.id).tobytes() == graded.tobytes()  # the same picture every time
-    # A grade only moves colours toward a look; it never turns the picture into something else.
-    ektar = np.asarray(grade_image(picture, 'ektar')).astype(int)
-    assert np.abs(ektar - np.asarray(picture).astype(int)).mean() < 40
+        # A grade only moves colours toward a look; it never turns the picture into something else.
+        graded_pixels = np.asarray(graded).astype(int)
+        assert np.abs(graded_pixels - np.asarray(picture).astype(int)).mean() < 40
 
 
 def test_optional_grade_settings_are_preserved():
-    assert GRADE_BY_ID['cool'].strength == 0.6
     city = GRADE_BY_ID['city_reference']
     assert (city.file, city.strength, city.highlight_warmth_reduction) == ('city_reference.npy', 0.75, 0.0)
     city_soft = GRADE_BY_ID['city_soft']
     assert (city_soft.file, city_soft.strength) == ('city_portra400.npy', 0.4)
 
 
-def test_french_reference_grade_keeps_the_portra_base_with_a_small_highlight_adjustment():
-    picture = Image.new('RGB', (4, 1))
-    picture.putdata([(246, 237, 223), (217, 174, 142), (125, 98, 81), (183, 108, 77)])
-    base_grade, reference_grade = GRADE_BY_ID['french_portra'], GRADE_BY_ID['french_reference']
-    assert (base_grade.file, base_grade.strength) == (reference_grade.file, reference_grade.strength)
-    base = np.asarray(grade_image(picture, base_grade.id), dtype=int)
-    reference = np.asarray(grade_image(picture, reference_grade.id), dtype=int)
-    np.testing.assert_array_equal(reference[:, 1:], base[:, 1:])
-    base_white, reference_white = base[0, 0], reference[0, 0]
-    assert 0 < reference_white[0] - reference_white[2] < base_white[0] - base_white[2]
-    assert np.abs(reference_white - base_white).max() <= 3
-
-
 @pytest.mark.parametrize(('style_id', 'expected_grade'), [
     ('city_story', 'city_soft'),
     ('chinese_celebration', 'xijia_velvet'),
-    ('forest_film', 'xijia_velvet'),
+    ('forest_film', 'forest_green'),
     ('french_couture', 'french_soft'),
 ])
 def test_a_default_grade_is_a_new_version_made_without_any_model(app_factory, style_id, expected_grade):
     generator = ScriptedGenerator()
     with app_factory(generator=generator, concurrency=1) as (client, app):
         assert [option['id'] for option in client.get('/api/grades').json()] == [
-            'ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'french_reference', 'french_soft',
-            'city_portra', 'city_reference', 'city_soft', 'xijia_velvet', 'xijia_portra',
+            'french_soft', 'city_reference', 'city_soft', 'xijia_velvet', 'xijia_portra',
+            'forest_green', 'lawn_green', 'korean_clear',
         ]
         project = create_project(client)
         wait_batch(client, preview_batch(client, project['id'], style_ids=[style_id])['id'])
@@ -87,7 +73,7 @@ def test_a_second_grade_starts_again_from_the_picture_before_the_grades(app_fact
         wait_batch(client, preview_batch(client, project['id'], style_ids=['french_couture'])['id'])
         slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
         ungraded = slot['current_version']['id']
-        for request_id, grade in (('first', 'xijia_velvet'), ('second', None), ('third', 'cool')):
+        for request_id, grade in (('first', 'xijia_velvet'), ('second', None), ('third', 'city_reference')):
             response = client.post(f"/api/slots/{slot['id']}/grade", json={'client_request_id': request_id, 'grade': grade})
             wait_batch(client, response.json()['id'])
             current = client.get(f"/api/projects/{project['id']}").json()['previews'][0]['current_version']
@@ -95,4 +81,11 @@ def test_a_second_grade_starts_again_from_the_picture_before_the_grades(app_fact
         with app.state.db.connect() as conn:
             grades = [json.loads(row[0])['grade'] for row in conn.execute(
                 "SELECT model_config_snapshot FROM generation_tasks WHERE regenerate_mode='grade' ORDER BY created_at")]
-        assert grades == ['xijia_velvet', 'french_soft', 'cool']
+        assert grades == ['xijia_velvet', 'french_soft', 'city_reference']
+
+
+def test_every_grade_is_accepted_by_the_api_schema():
+    # V7.275: forest_green and lawn_green were in GRADES but not in GradeId, so picking them returned 422.
+    import typing
+    from app.schemas import GradeId
+    assert {grade.id for grade in GRADES} == set(typing.get_args(GradeId))

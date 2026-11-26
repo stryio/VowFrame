@@ -87,7 +87,7 @@ SQLite 的 `app_settings` 键值表中，并会影响之后新建的拍组任务
 | 环境变量 | 默认值 |
 | --- | --- |
 | `VOWFRAME_DATA_DIR` | 仓库的 `data/` 目录 |
-| `VOWFRAME_MAX_CONCURRENCY` | `2` |
+| `VOWFRAME_MAX_CONCURRENCY` | `4`（每个「接口 + 模型」各自的同时请求数，不是全局总数） |
 | `VOWFRAME_GENERATOR` | 覆盖本地文件中的 `generator`；文件缺失时为 `mock` |
 | `VOWFRAME_MOCK_DELAY` | `2` 秒 |
 | `VOWFRAME_LOCAL_CONFIG` | 仓库的 `backend/config.local.json`；可指定其他配置文件路径 |
@@ -152,6 +152,16 @@ AI 修脸在本地用 ONNX Runtime 运行 `jonathandinu/face-parsing`（SegForme
 ```bash
 python backend/scripts/export_face_parser.py /path/to/model.safetensors
 ```
+
+上传正面照和合照时，本地 ONNX Runtime 用 CPU 运行 FaceFusion 的 2DFAN4，测量眼睛和嘴的开合。权重放在
+`data/models/2dfan4.onnx`，`data/` 不随 Git 分发。在项目根目录从已安装的 FaceFusion 复制：
+
+```bash
+mkdir -p data/models
+cp /path/to/facefusion/.assets/models/2dfan4.onnx data/models/
+```
+
+第一次校验正面脸时加载模型。缺少权重或运行库时，上传接口返回 503 并提示安装。
 
 选片斜水印使用随仓库提供的 `app/assets/proof_foreground_u2netp.onnx` 在本地识别前景，再在背景空处放置水印。
 权重来自 [U-2-Net](https://github.com/xuebinqin/U-2-Net) 的轻量模型，由 [rembg](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx) 提供 ONNX 文件，Apache 2.0 许可随模型附带。

@@ -19,7 +19,7 @@ import {
 import { AttemptNotice } from "../components/AttemptNotice";
 import { CompareView } from "../components/CompareView";
 import { MAKEUP_PRESETS, MakeupAdjustments, makeupPresetLabel, retouchSummary } from "../components/MakeupAdjustments";
-import { FaceScore, faceRoleScoreText, faceScoreText, useFaceScoreDisplay } from "../components/FaceScore";
+import { FaceScore, SCORE_MISSING_HINT, faceRoleScoreText, faceScoreLabel, faceScoreText, useFaceScoreDisplay } from "../components/FaceScore";
 import { EmptyState, Lightbox, useToast } from "../components/feedback";
 import { useGenerateDialog } from "../components/GenerateDialog";
 import { useCurrentProject } from "../components/Layout";
@@ -491,6 +491,13 @@ function PersonUpload({
         }}
       />
 
+      {person.asset_id && (person.photo_warnings ?? []).length > 0 && (
+        <div className="notice photo-warnings">
+          {person.photo_warnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+        </div>
+      )}
       {person.asset_id && (
         <div className="upload-card-actions">
           <button className="btn btn-sm" onClick={() => inputRef.current?.click()}>
@@ -753,6 +760,51 @@ function LooksStep({ project, onBack, onNext }: { project: ProjectDetail; onBack
   );
 }
 
+/**
+ * 再来一张: one more candidate made exactly like an existing one (same photo, makeup picture, style, colour,
+ * hairstyle, jewelry), with its prompt editable in the paid-edit dialog first. The original stays as it is.
+ */
+function useAgainDialog(act: (operation: () => Promise<unknown>) => Promise<void>) {
+  const { ask, dialog } = useGenerateDialog();
+  const toast = useToast();
+  const [loading, setLoading] = useState<string | null>(null);
+  const again = async (kind: "makeup" | "look", id: string, label: string) => {
+    setLoading(id);
+    let original;
+    try {
+      original = await (kind === "makeup" ? api.makeupAgainPrompt(id) : api.lookAgainPrompt(id));
+    } catch (err) {
+      toast.error(err);
+      return;
+    } finally {
+      setLoading(null);
+    }
+    const translated = original.translated_to
+      ? `设置里的「造型提示词语言」是${original.translated_to === "en" ? "英文" : "中文"}，发送前会先翻译成${original.translated_to === "en" ? "英文" : "中文"}。`
+      : "按下面的文字原样发送。";
+    const choice = await ask({
+      title: `再来一张 · ${label}`,
+      message: (
+        <>
+          {kind === "makeup"
+            ? "用同一张上传照片、同样的风格和设置再修一张，提示词可以先改。"
+            : "在同一张妆容图上、用同样的发型和首饰再做一张，提示词可以先改。"}
+          {" "}原来这张保留不变，新的一张作为新候选出现。{translated}
+        </>
+      ),
+      taskCount: 1,
+      initialPrompt: original.prompt,
+      stage: kind,
+      chooseProvider: kind === "look",
+      confirmText: "再来一张",
+    });
+    if (!choice?.prompt) return;
+    const prompt = choice.prompt;
+    await act(() => (kind === "makeup" ? api.makeupAgain(id, prompt, choice.model) : api.lookAgain(id, prompt, choice.model, choice.provider)));
+  };
+  return { again, loading, dialog };
+}
+
 /** One person's look candidates: the groom's (shared by every style) or the bride's for one style. */
 function PersonLooks({
   project,
@@ -828,6 +880,8 @@ function PersonLooks({
       toast.error(err);
     }
   };
+
+  const { again, loading: againLoading, dialog: againDialog } = useAgainDialog(act);
 
   const generate = async (list: LookItem[]) => {
     setSubmitting(true);
@@ -974,10 +1028,10 @@ function PersonLooks({
                   {look.regional_edited && <span className="muted">局部编辑</span>}
                   {look.hair_skipped && !look.regional_edited && <span className="muted">跳过了发型，就是选用的那张{noun}</span>}
                   {look.makeup_skipped && <span className="muted">{role === "bride" ? "没有化妆，是本人照片里的妆" : "没有修脸，是本人照片"}</span>}
-                  {(look.face_score !== null || look.lvface_face_score !== null) && (
-                    <span className="muted">
-                      发型后 {faceRoleScoreText(look.face_score, look.lvface_face_score, faceScoreModel)}
-                      {(look.makeup_face_score !== null || look.lvface_makeup_face_score !== null) &&
+                  {look.status === "ready" && (
+                    <span className="muted" title={faceRoleScoreText(look.face_score, look.lvface_face_score, faceScoreModel) ? undefined : SCORE_MISSING_HINT}>
+                      发型后 {faceScoreLabel(look, look.face_score, look.lvface_face_score, faceScoreModel)}
+                      {faceRoleScoreText(look.makeup_face_score, look.lvface_makeup_face_score, faceScoreModel) &&
                         `（${role === "bride" ? "化妆" : "修脸"}后 ${faceRoleScoreText(look.makeup_face_score, look.lvface_makeup_face_score, faceScoreModel)}）`}
                     </span>
                   )}
@@ -1009,9 +1063,9 @@ function PersonLooks({
                                   </div>
                                 )}
                                 <span className="muted">{sideBusy ? (side.status === "running" ? "正在生成" : "排队中") : facing}</span>
-                                {(side.face_score !== null || side.lvface_face_score !== null) && (
-                                  <span className="muted" title="与上传的这张侧脸照比较">
-                                    相似度 {faceRoleScoreText(side.face_score, side.lvface_face_score, faceScoreModel)}
+                                {side.status === "ready" && (
+                                  <span className="muted" title={faceRoleScoreText(side.face_score, side.lvface_face_score, faceScoreModel) ? "与上传的这张侧脸照比较" : SCORE_MISSING_HINT}>
+                                    相似度 {faceScoreLabel(side, side.face_score, side.lvface_face_score, faceScoreModel)}
                                   </span>
                                 )}
                                 {!sideBusy && side.asset_id && (
@@ -1051,14 +1105,14 @@ function PersonLooks({
                     {look.usable && look.asset_id && (
                       <button className="btn btn-ghost btn-sm" onClick={() => editLook(look)}>局部编辑…</button>
                     )}
-                    {look.status === "ready" && !look.hair_skipped && (
+                    {look.status === "ready" && look.usable && !look.hair_skipped && !look.regional_edited && (
                       <button
                         className="btn btn-ghost btn-sm"
-                        onClick={() => generate([{ hairstyle_id: look.hairstyle_id, jewelry_id: look.jewelry_id }])}
-                        disabled={submitting || needsMakeup || !hairstyles.some((item) => item.id === look.hairstyle_id)}
-                        title={`同样的发型，在当前选用的${noun}上再修一张（1 次修图）`}
+                        onClick={() => again("look", look.id, lookLabel(look))}
+                        disabled={againLoading === look.id}
+                        title={`在这张用的${noun}上、同样的发型和首饰再做一张，弹窗里可以先改提示词（1 次修图）`}
                       >
-                        再来一张
+                        再来一张…
                       </button>
                     )}
                     {!busy && (
@@ -1097,14 +1151,15 @@ function PersonLooks({
               key: "look",
               assetId: viewing.asset_id,
               title: lookLabel(viewing),
-              subtitle: faceRoleScoreText(viewing.face_score, viewing.lvface_face_score, faceScoreModel)
-                ? `与上传照片比较：${faceRoleScoreText(viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : "",
+              subtitle: faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)
+                ? `与上传照片比较：${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : "",
               actions: viewing.usable ? [{ label: "局部编辑…", onSelect: () => editLook(viewing) }] : [],
             },
           ]}
         />
       )}
       {editing && <RegionalEditDialog candidate={editing} onClose={() => setEditing(null)} onChanged={refresh} />}
+      {againDialog}
     </div>
   );
 }
@@ -1144,6 +1199,7 @@ function MakeupPicker({
     setViewingId(null);
     onRegionalEdit({ kind: "makeups", id: makeup.id, assetId: makeup.asset_id });
   };
+  const { again, loading: againLoading, dialog: againDialog } = useAgainDialog(act);
   const noun = role === "bride" ? "妆容" : "修脸照";
   const styleId = style?.id ?? null;
   // V7.162: the bride's colour family for new candidates: the style's recommended one unless she picks an alternate.
@@ -1216,6 +1272,7 @@ function MakeupPicker({
 
   return (
     <div className="makeup-picker">
+      {againDialog}
       <h4 className="look-step-title">
         {role === "bride" ? "第一步：化妆（头发不动），挑一张最好的" : "第一步：修脸（头发不动，所有风格共用），挑一张最好的"}
       </h4>
@@ -1323,8 +1380,8 @@ function MakeupPicker({
                   {style && makeup.makeup_style_id !== style.id && (
                     <span className="muted">复用自「{makeup.makeup_style_name}」的妆</span>
                   )}
-                  {(makeup.face_score !== null || makeup.lvface_face_score !== null) &&
-                    <span className="muted">相似度 {faceRoleScoreText(makeup.face_score, makeup.lvface_face_score, faceScoreModel)}</span>}
+                  {makeup.status === "ready" &&
+                    <span className="muted" title={faceRoleScoreText(makeup.face_score, makeup.lvface_face_score, faceScoreModel) ? undefined : SCORE_MISSING_HINT}>相似度 {faceScoreLabel(makeup, makeup.face_score, makeup.lvface_face_score, faceScoreModel)}</span>}
                   {makeup.unusable_reason && <span className="error-text">{makeup.unusable_reason}</span>}
                   <div className="look-actions">
                     {makeup.status === "ready" && makeup.usable && !makeup.selected && (
@@ -1334,6 +1391,16 @@ function MakeupPicker({
                     )}
                     {makeup.usable && makeup.asset_id && (
                       <button className="btn btn-ghost btn-sm" onClick={() => editMakeup(makeup)}>局部编辑…</button>
+                    )}
+                    {makeup.status === "ready" && makeup.usable && !makeup.skipped && !makeup.regional_edited && (
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => again("makeup", makeup.id, label(makeup))}
+                        disabled={againLoading === makeup.id}
+                        title={`用同一张照片、同样的风格和妆色再修一张，弹窗里可以先改提示词（1 次修图）`}
+                      >
+                        再来一张…
+                      </button>
                     )}
                     {!busy && (
                       <button className="btn btn-ghost btn-sm" onClick={() => act(() => api.deleteMakeup(makeup.id))}>
@@ -1376,8 +1443,8 @@ function MakeupPicker({
                     {makeup.makeup_color_name && <span className="muted">{makeup.makeup_color_name}</span>}
                     <span className="muted">{makeup.regional_edited ? "局部编辑" : makeup.skipped ? `跳过了${step}，是上传的照片` : retouchSummary(makeup.retouch_settings)}</span>
                     {makeup.remove_glasses && <span className="muted">已摘眼镜</span>}
-                    {(makeup.face_score !== null || makeup.lvface_face_score !== null) &&
-                      <span className="muted">相似度 {faceRoleScoreText(makeup.face_score, makeup.lvface_face_score, faceScoreModel)}</span>}
+                    {makeup.status === "ready" &&
+                      <span className="muted" title={faceRoleScoreText(makeup.face_score, makeup.lvface_face_score, faceScoreModel) ? undefined : SCORE_MISSING_HINT}>相似度 {faceScoreLabel(makeup, makeup.face_score, makeup.lvface_face_score, faceScoreModel)}</span>}
                     <span className="muted">{hair > 0 ? `带 ${hair} 张发型图` : "还没有发型图"}</span>
                     <div className="look-actions">
                       <button className="btn btn-sm btn-primary" disabled={reusing !== null} onClick={() => reuse(makeup)}>
@@ -1406,7 +1473,7 @@ function MakeupPicker({
               key: "makeup",
               assetId: viewing.asset_id,
               title: label(viewing),
-              subtitle: viewing.regional_edited ? "局部编辑" : viewing.skipped ? `跳过了${step}，没有修图` : `${makeupPresetLabel(viewing.role, viewing.makeup_level)} · ${retouchSummary(viewing.retouch_settings)}${viewing.remove_glasses ? " · 已摘眼镜" : ""}${faceRoleScoreText(viewing.face_score, viewing.lvface_face_score, faceScoreModel) ? ` · ${faceRoleScoreText(viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : ""}`,
+              subtitle: viewing.regional_edited ? "局部编辑" : viewing.skipped ? `跳过了${step}，没有修图` : `${makeupPresetLabel(viewing.role, viewing.makeup_level)} · ${retouchSummary(viewing.retouch_settings)}${viewing.remove_glasses ? " · 已摘眼镜" : ""}${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel) ? ` · ${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : ""}`,
               actions: viewing.usable && viewing.style_id === styleId
                 ? [{ label: "局部编辑…", onSelect: () => editMakeup(viewing) }] : [],
             },
@@ -1553,6 +1620,10 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
     const outfitId = project.style_outfits[styleId] ?? null;
     return style.rooms.length === 0 ? [{ styleId, roomId: null, outfitId }] : roomsOf(style).map((roomId) => ({ styleId, roomId, outfitId }));
   });
+  // While styles are picked for new samples, the cards below show only those styles' samples, so a long list stays
+  // easy to scan; with nothing picked, every sample shows.
+  const shownPreviews =
+    chosenStyles.length > 0 ? project.previews.filter((slot) => chosenStyles.includes(slot.style_id)) : project.previews;
   const toggleRoom = (style: Style, roomId: string) => {
     const current = roomsOf(style);
     const next = current.includes(roomId) ? current.filter((id) => id !== roomId) : [...current, roomId];
@@ -1712,7 +1783,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
                     <div className="room-options">
                       {outfitIds.map((id) => {
                         const outfit = lookOptions.data!.outfits.find((item) => item.id === id);
-                        const src = `/examples/outfits/${id}.webp`;
+                        const src = outfit?.image_url ?? `/examples/outfits/${id}.webp`;
                         return (
                           <div className="room-option-wrap" key={id}>
                             <button
@@ -1803,8 +1874,15 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
           }
         />
       ) : (
+        <>
+        {shownPreviews.length < project.previews.length && (
+          <p className="muted preview-filter-note">
+            只显示所选风格的样片（{shownPreviews.length} / {project.previews.length} 张）
+            <button className="btn btn-ghost btn-sm" onClick={() => setChosen([])}>显示全部</button>
+          </p>
+        )}
         <div className="preview-grid">
-          {project.previews.map((slot) => {
+          {shownPreviews.map((slot) => {
             const style = styles.data!.find((item) => item.id === slot.style_id);
             if (!style) return null;
             return (
@@ -1845,6 +1923,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
             );
           })}
         </div>
+        </>
       )}
 
       {viewing?.current_version && (

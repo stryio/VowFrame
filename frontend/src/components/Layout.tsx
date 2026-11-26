@@ -101,6 +101,9 @@ export function Layout() {
           </nav>
           <div className="nav-spacer" />
           <nav className="nav">
+            <NavLink to="/library" className="nav-link">
+              ❖ 服装与场景库
+            </NavLink>
             <NavLink to="/settings" className="nav-link">
               ⚙ 设置
             </NavLink>

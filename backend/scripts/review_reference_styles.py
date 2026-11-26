@@ -51,7 +51,7 @@ def plan_context(style_id: str, count: int, with_preview: bool) -> dict:
         'with_preview': with_preview,
         'scene_count': director_scene_count(style_id, single_variant=with_preview),
         'scene_text': director_scene_text(style_id, single_variant=with_preview, outfit=STYLE_OUTFITS[style_id][0]),
-        'shot_requirement': _shot_requirement(count, atmospheric=style['atmospheric']),
+        'shot_requirement': _shot_requirement(count),
     }
 
 

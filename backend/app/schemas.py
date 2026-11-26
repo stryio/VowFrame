@@ -10,8 +10,9 @@ Role = Literal['bride', 'groom']
 FaceFixTarget = Literal['bride', 'groom', 'both']
 TaskStatus = Literal['waiting', 'held', 'running', 'completed', 'failed', 'cancelled', 'interrupted']
 GradeId = Literal[
-    'ektar', 'portra', 'cool', 'portra_pushed', 'french_portra', 'french_reference', 'french_soft',
-    'city_portra', 'city_reference', 'city_soft', 'xijia_velvet', 'xijia_portra',
+    'french_soft',
+    'city_reference', 'city_soft', 'xijia_velvet', 'xijia_portra', 'forest_green', 'lawn_green',
+    'korean_clear',
 ]
 # Shots written from now on; stored works may also carry the retired V3.4–V3.11 ladder.
 ShotSize = Literal['wide', 'full', 'three_quarter', 'half', 'close']
@@ -173,6 +174,27 @@ class MakeupCreate(InputModel):
     count: int = Field(ge=1, le=4)
     # V7.162: the bride's colour family, one of the style's (recommended first); None for the recommended one.
     makeup_color: str | None = None
+
+
+class CandidateAgain(InputModel):
+    client_request_id: str = Field(min_length=1)
+    prompt: str
+    model: str | None = None
+    provider: Literal['88api', 'pptoken', 'ark'] | None = None
+
+    @field_validator('prompt', mode='before')
+    @classmethod
+    def strip_prompt(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+        return value
+
+    @field_validator('prompt')
+    @classmethod
+    def validate_prompt_length(cls, value):
+        if len(value) > 20000:
+            raise ValueError('提示词不能超过 20000 个字符')
+        return value
 
 
 class StepSkip(InputModel):
@@ -427,6 +449,7 @@ class Person(BaseModel):
     role: Role
     # Every photo uploaded for each facing ('front', 'left', ...), oldest first; replacing one keeps the old one.
     photo_history: dict[str, list[str]] = {}
+    photo_warnings: list[str] = []
 
 
 class FaceScores(BaseModel):
@@ -537,6 +560,8 @@ class Look(BaseModel):
     # Likeness to the uploaded photo (FaceFusion's ArcFace cosine similarity); null until measured.
     face_score: float | None
     lvface_face_score: float | None = None
+    # Scoring of this picture is still queued; a ready picture that is not pending and has no score was not scored.
+    face_score_pending: bool = False
     created_at: str
     # V7.5: the bride's made-up photo before the hair edit, and its likeness; null for one-edit looks.
     makeup_asset_id: str | None
@@ -588,6 +613,8 @@ class Makeup(BaseModel):
     # Likeness to the uploaded photo, as Look.face_score.
     face_score: float | None
     lvface_face_score: float | None = None
+    # Scoring of this picture is still queued; a ready picture that is not pending and has no score was not scored.
+    face_score_pending: bool = False
     created_at: str
     # V7.126: the step was skipped: this is the uploaded photo itself, with no edit.
     skipped: bool = False
@@ -624,6 +651,7 @@ class OutfitOption(BaseModel):
     bride: str
     groom: str
     headwear: str
+    image_url: str
 
 
 class JewelryOption(BaseModel):
@@ -648,6 +676,10 @@ class OutfitChoice(InputModel):
     outfit_id: str
 
 
+class PropChoice(InputModel):
+    prop_ids: list[str]
+
+
 class PhotoChoice(InputModel):
     """An earlier uploaded photo of a person and angle to use again."""
     asset_id: str
@@ -659,6 +691,30 @@ class PhotoSet(BaseModel):
     slot_count: int
     completed_count: int
     batch_ids: list[str]
+
+
+class PhotoCollectionName(InputModel):
+    name: str = Field(min_length=1, max_length=60)
+
+    @field_validator('name', mode='before')
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class PhotoCollectionCreate(PhotoCollectionName):
+    slot_ids: list[str] = Field(min_length=1)
+
+
+class PhotoCollectionMembers(InputModel):
+    slot_ids: list[str] = Field(min_length=1)
+    action: Literal['add', 'remove']
+
+
+class PhotoCollection(BaseModel):
+    id: str
+    name: str
+    slot_ids: list[str]
 
 
 class ProjectSummary(BaseModel):
@@ -689,6 +745,7 @@ class ProjectDetail(ProjectSummary):
     previews: list[Slot]
     photo_sets: list[PhotoSet]
     photos: list[Slot]
+    photo_collections: list[PhotoCollection]
     # Front look candidates of both people (V5.0), oldest first.
     looks: list[Look]
     # V7.24: the side looks new shots of these front looks use (one per look and angle, from the current side
@@ -725,6 +782,7 @@ class SideLook(BaseModel):
     # V7.45: likeness to that side photo; null until scored, or when no face was found or scoring is off.
     face_score: float | None = None
     lvface_face_score: float | None = None
+    face_score_pending: bool = False
 
 
 class Batch(BaseModel):

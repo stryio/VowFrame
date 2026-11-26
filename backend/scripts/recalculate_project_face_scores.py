@@ -12,7 +12,7 @@ sys.path.insert(0, str(BACKEND))
 
 from app.config import load_config  # noqa: E402
 from app.db import Database  # noqa: E402
-from app.face_swap import FaceFusionSwapper, ScoreItem  # noqa: E402
+from app.face_swap import FaceFusionSwapper, ScoreItem, single_person_score  # noqa: E402
 from app.styling import uploaded_asset_id  # noqa: E402
 
 CHUNK_SIZE = 20
@@ -87,8 +87,8 @@ def write_scores(conn, record, arcface, lvface):
                      (json.dumps(arcface), json.dumps(lvface) if lvface is not None else None, row_id))
         return
     role = role_values[0]
-    arcface_score = arcface.get(role) if arcface else None
-    lvface_score = lvface.get(role) if lvface else None
+    arcface_score = single_person_score(arcface, role)
+    lvface_score = single_person_score(lvface, role)
     if table == 'makeups':
         conn.execute('UPDATE makeups SET face_score=?,lvface_face_score=? WHERE id=?',
                      (arcface_score, lvface_score, row_id))

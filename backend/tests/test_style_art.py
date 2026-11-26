@@ -1,18 +1,100 @@
 """The style art (V7.33): one shared picture per live style of its outfit, worn by no one, in its main scene."""
 
+import io
 import json
+from math import floor
+from pathlib import Path
+from unittest.mock import Mock
 
+import httpx
+import numpy as np
 import pytest
+from PIL import Image, ImageDraw
 
 from app.generator import GeneratorError, OutcomeKind
+from app.api88 import OPENAI_SIZES, Api88Generator
 from app.prompts import (HAT_RULE, OUTFIT_BY_ID, STYLE_ART_COMBINE_PROMPT, STYLE_ART_TEXT, STYLE_BY_ID, STYLE_OUTFITS,
                          compose_moment_prompt, compose_preview_prompt, has_style_art, outfit_text, scene_from_prompt,
                          style_art_product_prompt, style_art_scene_prompt, style_art_version, uses_style_art)
+from app.rooms import get_room
 from conftest import (ScriptedGenerator, create_director_photo_batch, create_project, preview_batch, wait_batch,
                       wait_until)
 
 STYLE = 'city_story'
 OUTFIT = STYLE_OUTFITS[STYLE][0]
+
+
+def test_station_fusion_request_keeps_2k_size_and_the_selected_quality(tmp_path):
+    import base64
+    import json
+
+    import httpx
+    from app.config import Config
+
+    received = []
+    answer = io.BytesIO()
+    Image.new('RGB', (2400, 1600)).save(answer, 'PNG')
+
+    def handler(request):
+        received.append((request.url.path, request.content))
+        payload = {'data': [{'b64_json': base64.b64encode(answer.getvalue()).decode()}]}
+        return httpx.Response(200, json=payload)
+
+    config = Config(tmp_path / 'data', 1, '88api', 0, api_key='secret-key',
+                    base_url='https://images.example')
+    generator = Api88Generator(config, transport=httpx.MockTransport(handler))
+    images = []
+    for index in range(2):
+        path = tmp_path / f'image-{index}.png'
+        Image.new('RGB', (48, 32)).save(path)
+        images.append(path)
+    generator.generate_image(images, 'station fusion', 'gpt-image-2.6-sunburst', '3:2',
+                              resolution='2K', quality='high')
+    assert received[0][0] == '/v1/images/edits'
+    body = received[0][1].decode(errors='replace')
+    assert f'name="size"\r\n\r\n{OPENAI_SIZES["3:2"]["2K"]}' in body
+    assert 'name="quality"\r\n\r\nhigh' in body
+
+
+def test_old_style_art_rows_load_after_the_station_column_went_unused(tmp_path):
+    from app.db import Database
+    from app.style_art import current_style_art
+
+    db = Database(tmp_path / 'legacy.sqlite3')
+    db.initialize()
+    with db.connect(write=True) as conn:
+        conn.execute('ALTER TABLE style_arts DROP COLUMN station')
+        conn.execute("INSERT INTO style_arts (id,style_id,outfit_id,art_version,status,model,created_at,aspect_ratio) "
+                     "VALUES ('old',?,?,?,'ready','gpt-image-2','2026-11-23','4:3')",
+                     (STYLE, OUTFIT, style_art_version(OUTFIT)))
+    db.initialize()
+    db.initialize()
+    with db.connect() as conn:
+        row = current_style_art(conn, STYLE, OUTFIT)
+        assert row['id'] == 'old' and row['station'] is None
+
+
+def test_placed_art_sends_the_room_and_the_outfit_to_seedream_with_the_placement_in_words(app_factory):
+    from app.prompts import placed_art_combine_prompt
+    from app.rooms import default_room, main_image
+
+    style_id = 'korean_fresh'
+    staging = get_room(style_id, default_room(style_id)).areas[0].staging
+    with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=[style_id])['id'], timeout=30)
+        stylist = app.state.stylist
+        [index] = [i for i, (_, prompt, _) in enumerate(stylist.calls) if prompt == placed_art_combine_prompt(staging, STYLE_OUTFITS[style_id][0])]
+        scene, product = stylist.calls[index][0]
+        with Image.open(scene) as picture, Image.open(main_image(style_id, default_room(style_id))) as room_picture:
+            assert picture.size == room_picture.size
+        assert product.is_file()
+        assert (stylist.providers[index], stylist.models[index]) == ('ark', 'doubao-seedream-5-5-261028')
+        assert stylist.aspect_ratios[index] == '3:2' and stylist.resolutions[index] == '2K'
+        assert staging in stylist.calls[index][1]
+        with app.state.db.connect() as conn:
+            art = conn.execute('SELECT * FROM style_arts').fetchone()
+        assert art['aspect_ratio'] == '3:2' and art['model'] == 'doubao-seedream-5-5-261028'
 
 
 @pytest.fixture(autouse=True)
@@ -304,8 +386,13 @@ def test_flower_house_arts_place_the_outfits_against_the_set():
     flower = style_art_combine_prompt('flower_house')
     assert '并排站在画面中央' not in flower and '靠前的花枝可以挡住一部分裙摆' in flower
     forest = style_art_combine_prompt('forest_film')
-    assert forest.startswith(STYLE_ART_COMBINE_PROMPT + '\n场景布局参考：')
-    assert '草围在裙摆边' in forest and '场景站位要求' not in forest
+    # V7.268: the 森系胶片 exposure sentence goes in before 没有文字 (STYLE_ART_COMBINE_EXPOSURE).
+    from app.prompts import STYLE_ART_COMBINE_EXPOSURE
+    forest_tail = STYLE_ART_COMBINE_EXPOSURE['forest_film'][1]
+    assert forest.startswith(STYLE_ART_COMBINE_PROMPT.replace('没有文字、水印和标记。', forest_tail + '没有文字、水印和标记。')
+                             + '\n场景布局参考：')
+    assert forest_tail in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
+    assert '近乎墨黑的深绿色柏树' in forest and '场景站位要求' not in forest
     docs = (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
     assert STYLE_ART_COMBINE_PROMPT in docs and flower.splitlines()[-1] in docs
 
@@ -331,3 +418,25 @@ def test_french_couture_arts_keep_the_scene_exposure():
     assert '最重要的要求是明暗' not in style_art_combine_prompt('forest_film')
     assert french.splitlines()[-1] in (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
     assert all(room_image_version('french_couture', room.id) >= 4 for room in STYLE_ROOMS['french_couture'] if not room.retired)
+
+
+def test_the_combine_prompts_say_the_headpiece_is_hers_and_stays_when_the_outfit_has_one():
+    from app.prompts import OUTFIT_HEADPIECES, placed_art_combine_prompt, style_art_combine_prompt
+
+    with_piece = 'korean_fresh_satin_column'
+    without_piece = next(outfit for outfit in STYLE_OUTFITS['korean_fresh'] if outfit not in OUTFIT_HEADPIECES)
+    placement = get_room('korean_fresh', 'wall_curtain').areas[0].staging
+    station = placed_art_combine_prompt(placement, with_piece)
+    assert OUTFIT_HEADPIECES[with_piece] in station and 'do not remove, hide or replace it' in station
+    assert 'headpiece' not in placed_art_combine_prompt(placement, without_piece)
+    assert 'is not part of the outfit' not in station
+    legacy = style_art_combine_prompt('korean_fresh', outfit_id=with_piece)
+    assert OUTFIT_HEADPIECES[with_piece] in legacy and '不省略、不隐藏' in legacy
+    assert style_art_combine_prompt('korean_fresh', outfit_id=without_piece) == style_art_combine_prompt('korean_fresh')
+
+
+def test_every_outfit_with_a_headpiece_names_it_in_the_shot_prompt():
+    from app.prompts import OUTFIT_HEADPIECES, headpiece_sentence
+
+    for outfit_id, piece in OUTFIT_HEADPIECES.items():
+        assert piece in headpiece_sentence(outfit_id, '第三张') and '每张照片都戴着' in headpiece_sentence(outfit_id, '第三张')

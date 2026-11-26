@@ -47,10 +47,12 @@
 ### Person
 
 ```json
-{ "asset_id": "…" | null, "left_asset_id": "…" | null, "right_asset_id": "…" | null, "left_full_asset_id": "…" | null, "right_full_asset_id": "…" | null, "role": "bride" }
+{ "asset_id": "…" | null, "left_asset_id": "…" | null, "right_asset_id": "…" | null, "left_full_asset_id": "…" | null, "right_full_asset_id": "…" | null, "role": "bride", "photo_warnings": [] }
 ```
 
 `left_asset_id` / `right_asset_id` 是可选的侧面参考照；方向均按图片所见（`left` = 脸朝画面左侧）。V7.48 起它们是半侧脸（约 45°），`left_full_asset_id` / `right_full_asset_id` 是正侧面（约 90°）；每个方向最多两张。AI 导演设计面部清晰的镜头时，每个人只能用有照片的角度（docs/prompts.md 第 7.2 节）。
+
+`photo_warnings` 是 `asset_id` 当前指向的正面照的提示文字列表。没有正面照、旧照片没有校验记录或没有提示时，返回 `[]`。合照拆出的两张参考照各自保存提示，切换历史正面照时也会切换对应的提示。
 
 ### VersionRef
 
@@ -161,6 +163,7 @@ ProjectSummary 加上：
   "previews": [Slot],
   "photo_sets": [PhotoSet],
   "photos": [Slot],
+  "photo_collections": [PhotoCollection],
   "looks": [Look],
   "style_looks": {"korean_minimal": {"bride": "…" | null, "groom": "…" | null}, …},
   "style_outfits": {"korean_minimal": "satin_a_line", …},
@@ -297,6 +300,7 @@ interface RetouchSettings {
 - `previews`：按内置风格顺序排列，只包含已创建的样片位置。
 - `photo_sets`：按该风格第一次拍组的时间正序。
 - `photos`：全部 `kind = "photo"` 的作品位置，按创建时间正序（同一批次内按动作分配顺序）。
+- `photo_collections`：按创建顺序排列的项目收藏夹，结构为 `{id, name, slot_ids}`。收藏的是作品位置，同一张照片可属于多个收藏夹，切换照片版本不会影响收藏。
 
 ### Batch
 
@@ -627,6 +631,10 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 | GET | `/api/slots/{id}/versions` | — | `VersionDetail[]`，按 `version_number` 倒序 |
 | POST | `/api/slots/{id}/restore` | `{"version_id": string}` | `Slot` |
 | DELETE | `/api/slots/{id}` | — | 204；删除样片时同时删除直接基于该样片拍出的相册照片及全部历史版本；删除单张相册照片时只删除该照片及历史版本；涉及正在运行的任务时 409 `slot_busy` |
+| POST | `/api/projects/{id}/photo-collections` | `{name, slot_ids}` | `PhotoCollection`（201）；同时创建和加入所选作品，支持相册照片及已完成样片 |
+| PATCH | `/api/projects/{id}/photo-collections/{collection_id}` | `{name}` | 204；重命名。名称去掉首尾空白后须为 1–60 字，同项目重名返回 409 `collection_name_taken` |
+| PATCH | `/api/projects/{id}/photo-collections/{collection_id}/members` | `{action: "add" \| "remove", slot_ids}` | 204；重复加入不会重复计数，移出不删除原照片。加入不存在或不属本项目的作品返回 422 `invalid_slots` |
+| DELETE | `/api/projects/{id}/photo-collections/{collection_id}` | — | 204；只删除收藏夹及成员关系，保留原照片和其他收藏夹 |
 | POST | `/api/projects/{id}/export` | `{slot_ids?: string[], grade?: GradeId}` | `application/zip`（附件下载），按风格分目录，缺省为全部有版本的相册照片。`slot_ids` 可包含样片（2026-11-16）。选择调色时输出原尺寸 PNG |
 | POST | `/api/projects/{id}/proofs` | `{slot_ids, original?, watermark?, number?, grade?}` | `{folder, count, written, removed}`。把勾选的已完成样片和照片默认缩小到长边 1600 像素，左下角印选片编号，存放到 `proof_dir/项目名/风格名/01.jpg` 等路径。选片状态记在 `photo_slots.proof_shown`。编号在照片第一次被导出时按相册顺序分配，在整个项目里唯一且永不复用（`photo_slots.proof_number`）。未设置文件夹 409 `proof_dir_missing`，没有勾选 422 `no_photos`，不属于项目或未完成 422 `invalid_slots`。可选 `original`（默认 false，true 为原尺寸）。原尺寸、无编号、无水印时保留原文件，选择调色时生成 PNG。启用编号或水印的原尺寸照片存为质量 95 的 JPEG。`number` 默认 true，左下角印编号，文件名始终带编号。`watermark` 默认 false。启用后在识别出的背景空处斜印 `proof_watermark`，每张最多三处，空间不足时少放或跳过。未设置文字时 409 `proof_watermark_missing`。`PATCH /api/settings` 可设置 `proof_watermark`（最多 30 字，空串清除） |
 
@@ -639,12 +647,14 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 
 **上传照片的预处理**（`backend/app/photo_prep.py`）：生图模型会把参考图缩到约 1024 像素再看，手机全身照里的脸只剩百余像素，长相还原差；所以上传时先用 YuNet 人脸检测（OpenCV，模型在 `backend/app/assets/`，MIT 许可）检查，再裁到头肩。
 
-- 拒绝（422 `unusable_photo`，`message` 为原因）：没有检测到人脸；有另一张面积不小于主脸 25% 的脸（照片里不止一个人）；主脸的短边小于 120 像素（太小或太模糊）。远处路人的小脸不算。
+- 拒绝（422 `unusable_photo`，`message` 为原因）：没有检测到人脸、有另一张面积不小于主脸 25% 的脸（照片里不止一个人）、主脸的短边小于 120 像素，或人脸过于模糊。远处路人的小脸不算。所有角度均测量脸框清晰度，合照逐人测量。
 - 上传正面照时，根据两眼和鼻尖的位置粗略估计左右转头的程度。单人照的正面栏和合照会提示明显侧脸换图。创建妆容或修脸候选时也会检查旧照片，生成提示词统一要求平视正脸。检测到侧脸需要转正时，跳过化妆或修脸返回 422 `front_photo_required`，提示使用更正面的照片或生成候选。
-- 裁剪：以主脸为中心，宽 3 个脸宽，脸上方 0.7 个脸高、下方 1.3 个脸高，超出照片的部分不补边；长边超过 2048 像素时缩小。按 EXIF 方向转正，透明图保存为 PNG，其余为 JPEG。
+- 单人正面照或合照里的人闭眼或眯眼过重时返回 422 `unusable_photo`。单人提示为「照片里眼睛闭着或眯得太厉害，请换一张眼睛自然睁开、看向镜头的照片」，合照提示为「合照里有人眼睛闭着或眯得太厉害，请换一张两人眼睛自然睁开、看向镜头的合照，或分别上传单人照」。缺少正面校验所需的模型或运行库时，返回 503 `photo_prep_model_unavailable`。
+- 正面照和合照里张嘴较大，或原始文件 EXIF 的镜头名包含 `front`，或 35 mm 等效焦距小于 28 mm 且脸宽超过图宽的 35% 时，上传仍成功，对应人物的 `photo_warnings` 会包含提示。无 EXIF 时不会根据构图推断自拍。
+- 按 EXIF 方向转正后，各角度的眼线倾斜超过 3°、不超过 30° 时，围绕脸框中心旋正，再按新的脸框裁剪。以主脸为中心，宽 3 个脸宽，脸上方 0.7 个脸高、下方 1.3 个脸高。旋转时尽量把裁剪框缩进原图的有效区域，仍需补边时复制边缘像素。长边超过 2048 像素时缩小，透明图保存为 PNG，其余为 JPEG。
 - 不做 AI 放大或人脸修复（会改变长相），也不抠图换背景。
 - 原样的上传另存为 `asset_type = 'upload'`；裁好的照片是 `asset_type = 'original'`，`source_asset_id` 指向原样的上传。项目引用、生图和换脸都用裁好的照片。在此以前上传的照片没有裁剪，保持原样。
-- 合照（V7.126，`/images/pair`）：取面积最大的两张脸，按脸的中心从左到右排；每人按上面的规则裁头肩，但裁剪框不越过另一个人的脸框（左边的人右边界最多到右边那张脸的左边缘，反之亦然），所以每张只有一个人的脸，可能比单人照窄。拒绝：不到两张脸；有第三张面积不小于两张里较小那张 25% 的脸（不止两个人）；任一张脸短边小于 120 像素；两张脸左右重叠、裁剪框装不下自己的整张脸。原样的合照存一份 `upload`，两张裁好的照片都指向它。
+- 合照（V7.126，`/images/pair`）取面积最大的两张脸，按原图脸的中心从左到右排。每人分别旋转、裁头肩，跟踪另一人的脸框以限制裁剪范围。不到两张脸、有第三张脸面积达到两张里较小那张的 25%、任一张脸短边小于 120 像素，或两人的脸太近导致无法单独裁出整脸时，拒绝上传。原样的合照存一份 `upload`，两张裁好的照片都指向它，警告存在各自的 `original` 记录上。
 
 ### 规则补充
 
@@ -768,6 +778,14 @@ Seedream 暂不支持：它的本地参考图每次只能传 1 张，而每个�
 ## 区域图（V7.38，V7.50 起取消）
 
 - V7.50 起房间只有主图（区域 1）一张图：`GET /api/styles` 里房间区域的 `image_url` 只有区域 1 有，其他为 null；`GET /api/styles/{style_id}/rooms/{room_id}/areas/{n}/image` 只接受 `n = 1`，其他 404 `asset_not_found`。
+
+## 可选道具（V7.214）
+
+- `GET /api/styles/{style_id}/props` 返回该风格可选的道具目录，每项包含 `id`、`name`、`look`、`styles`、`suited_outfits` 和选择器示意图 `image_url`。示意图位于前端静态目录，不会作为生图参考图发送。
+- `GET /api/projects/{project_id}/styles/{style_id}/props` 返回 `{ "prop_ids": [], "art": StyleArt }`，其中 `art` 是该项目当前服饰和道具选择对应的服饰场景图状态。
+- `PUT /api/projects/{project_id}/styles/{style_id}/props` 接收 `{ "prop_ids": ["prop_bamboo_xi_fan"] }`，返回同样结构。最多选择 2 样；数量超限、重复 ID 或选择不适用于该风格的 ID 时返回 422 `invalid_props`。
+- `POST /api/style-arts/{style_id}/generate` 可重复传入查询参数 `props=prop_bamboo_xi_fan&props=prop_xi_cards`，生成或重做该道具集合的图；不传时仍使用空集合。校验规则与项目道具选择相同。
+- 道具集合按 ID 排序参与服饰场景图缓存。同一项目取消全部道具后使用空集合对应的旧缓存图；首次需要某个集合的图时按需生成。项目删除时选择记录级联删除。
 - 生成区域图的接口已删除。服饰场景参考图每个房间一张（`area` 为 1），`POST /api/style-arts/{style_id}/generate` 的 `area` 可以不传（传了也按 1）。
 
 
@@ -823,6 +841,31 @@ PPTOKEN 接受 `mask`，但九宫格样例未正确遵循区域，因此界面�
 整图初筛的 `uncertain` 候选也可点击「圈选并放大分析」，客户端用候选坐标生成 `crop` 标记后，再发一次带 `annotation` 的局部分析请求。
 这一步明确计一次额外文字模型请求，不自动循环或修图。不能因为遮挡部分归属未知而放弃修复已经可见的缺陷。
 
+### 修图师巡检
+
+| 方法 | 路径 | 请求 | 成功响应 |
+| --- | --- | --- | --- |
+| POST | `/api/slots/{slot_id}/inspect` | JSON `{"source_version_id": string}`，必填，1～128 字符 | 201 `InspectionRecord` |
+| GET | `/api/slots/{slot_id}/inspections` | 无 | 200 `InspectionRecord[]`，最新在前，包含该位置的历史版本记录 |
+
+POST 使用设置中的 AI 导演服务和支持图片输入的模型，发送一张方向校正后、长边最多 1600 像素的 JPEG。模拟模式返回固定的手部修复示例。
+接口将报告和建议绑定到来源版本，供工作室审核。巡检前和保存时都会核对当前版本，版本已改变返回 409 `source_changed`，此时模型请求可能已经计费。
+缺少模型或服务密钥返回 409 `inspection_unavailable`。图片打不开或尺寸超限返回 422 `invalid_image`。
+模型请求失败、输出验证失败或本地人脸检测失败分别返回 502 `inspection_failed`、`inspection_invalid_output`、`inspection_face_detection_failed`。
+
+每条记录包含 `id`、`source_version_id`、`created_at` 及以下内容。
+
+- `report` 包含 `summary`、最多六项 `findings`、`tone`（`ok` / `off`）和 `composition`（`ok` / `failed`）。每项发现沿用手部诊断的字段与归一化坐标，另有 `category`（`hand`、`extra`、`accessory`、`hair`、`clothing`、`background`、`text`）和本地检测生成的 `touches_face`。
+- `likeness` 按 `bride` 和 `groom` 返回已有的 ArcFace 相似度 `photo_versions.face_scores`。每人独立对比同项目其他成片当前版本的分数，至少三项才计算中位数。每项包含 `score`、`comparison_count`、`median` 和 `flagged`。低于中位数超过 0.05 时标记。
+- `plan` 按下表排序。每步包含 `kind`、中文 `reason`、`executable` 和 `default_selected`。其余字段按步骤使用。
+
+| 步骤 | 专用字段 | 选择规则 |
+| --- | --- | --- |
+| `face_fix` | `person`、`method` | 低相似度时建议修脸。方式沿用该人物的自动修脸设置。`off` 时留给用户手动选择。FaceFusion 现有逻辑按实际脸部朝向选正脸 1C 或侧脸 1B |
+| `regional_edit` | `finding_index`、`prompt`、`bbox` | 局部标记供 `crop` 编辑使用。`repair` 默认勾选。`reconstruct` 需手动勾选。`uncertain` 或与人脸重叠的步骤均不可执行 |
+| `grade` | `grade_id` | 色调异常时建议预设，目前为 `city_story → city_soft` 和 `french_couture → french_soft`。步骤默认不勾选，其他风格需手动选预设 |
+| `suggest_regenerate` | — | 只在构图失败时提供重新生成建议，`executable` 为 `false` |
+
 ### 提交局部编辑
 
 `POST /api/slots/{slot_id}/regional-edit`，请求为 `multipart/form-data`：
@@ -866,3 +909,46 @@ PPTOKEN 接受 `mask`，但九宫格样例未正确遵循区域，因此界面�
 沿用候选的排队、状态查询和重试接口，不覆盖原图、不参与自动选用。手动选用后才用于新造型或新拍摄，已有作品不变。
 
 **跳过化妆或发型（V7.126）**：客户发来的已经化好妆、做好发型的照片，可以跳过任一步或两步。跳过的一步就是它前一步的照片原样使用：不修图、不付费、立即可用、算作用户选用。跳过的候选不参与「自动选用最像的」——它和上传照几乎完全一样，按分数一定排第一，会把用户真正生成的候选挤掉；删掉选用的跳过候选时，自动从剩下的正常候选里选。`Makeup.skipped`、`Look.makeup_skipped` / `Look.hair_skipped` 标出跳过了哪一步；造型、它的侧面造型和后来在跳过的妆容上做的发型都继承 `makeup_skipped`。影响：跳过化妆后，发型这一步在上传照（背景、衣服原样）上改头发；侧面造型保持侧脸照里本人的妆（`KEEP_OWN_MAKEUP`），只按发型修；样片和成片不写风格的妆色和妆面，改写「照造型照里新娘已有的妆容」（docs/prompts.md 第 8.5.4 节）。
+
+## 服饰与场景素材库（V7.208）
+
+素材库在所有项目间共享。草稿可以改写、编辑、出图和审核。驳回时保留条目及理由以供后续设计参考，重新打开后可继续编辑。批准后，服饰即时加入所选风格的内置服饰和短主纱之间，场景追加到所选风格的场景末尾。项目选择器、拍摄方案校验和服饰场景图均使用更新后的目录。
+
+`LibraryItem` 包含以下字段。
+
+| 字段 | 类型或含义 |
+| --- | --- |
+| `id`, `kind`, `status` | `lib_` 开头的编号，`outfit\|room`，`draft\|approved\|rejected` |
+| `name`, `style_ids`, `request`, `note` | 名称、风格编号数组、设计需求、工作室备注。场景只能有一个风格。 |
+| `outfit` | `{bride, groom, headwear} \| null` |
+| `room` | `{mode, layout, area, extra_boxes} \| null`。模式为 `scene` 或 `studio`，拍摄区域为 `{name, text, light, play} \| null`。 |
+| `image_url`, `reference_url` | 图片地址或 `null`，带随文件修改时间变化的 `?v=`。 |
+| `job` | `{kind, status, error}`。类型为 `text\|layout\|image\|area\|null`，状态为 `idle\|running\|failed`，错误为字符串或 `null`。 |
+| `reject_reason`, `source_brief_id` | 驳回理由和来源拍摄方案编号，均可为 `null`。 |
+| `history` | 审核及编辑记录 `[{at, action, note}]`。 |
+| `created_at`, `updated_at` | ISO 8601 UTC 时间。 |
+
+以下路径均以 `/api/library` 开头。
+
+| 请求 | 输入与返回 |
+| --- | --- |
+| `GET /api/library` | 可用 `kind`、`status` 筛选，返回按最近更新排序的 `LibraryItem[]`。 |
+| `GET /{id}` | 返回 `LibraryItem`，也用于轮询出图任务。 |
+| `GET /image-options` | 返回 `{outfit: {provider, model}, room: {provider, model}}`。服饰沿用服饰场景图的设置。场景为 88API 的 `gemini-nano-banana-2.1`。 |
+| `POST /outfits` | JSON `{style_ids, request, source_brief_id?}`。AI 导演同步写草稿，返回 201 和条目。 |
+| `POST /rooms` | multipart `style_id`、`mode`、`reference`，以及可选的 `request` 和 `source_brief_id`。`request` 默认为空字符串，去除首尾空白后最多 2000 字符。参考图支持 JPEG、PNG、WebP，最大 50 MB。AI 导演根据处理后的参考图同步写布局，返回 201 和条目。 |
+| `POST /{id}/reference-boxes` | JSON `{boxes: [[x0, y0, x1, y1], ...]}`。用相对预览图的 0–1 坐标替换手动画框并重新处理参考图，传空数组清空手动框。影棚模式接受空数组。 |
+| `POST /{id}/write` | 可传 JSON `{feedback?}`。同步改写服饰或场景布局。 |
+| `PATCH /{id}` | 部分更新 `{name?, style_ids?, note?, outfit?, room?}`。支持只提交 `outfit` 内待修改字段，场景可更新 `room.layout` 和 `room.area`。 |
+| `POST /{id}/image` | 返回 202 和 `job.status=running` 的条目。后台提交一次 2K 请求，每次生成一张。服饰图保存为 1600×1200 JPEG，场景请求为 3:2。生成成功后可读取新版图片。场景换图后需要重新填写拍摄区域。 |
+| `POST /{id}/area` | 场景专用。AI 导演根据已生成的图片同步写拍摄区域。 |
+| `POST /{id}/approve` | JSON `{style_ids}`。须已有图片，场景还须填写拍摄区域。风格须在用，场景所选风格须支持场景。批准返回 200 和条目。 |
+| `POST /{id}/reject` | JSON `{reason}`，长度 1–300 字，返回已驳回条目。 |
+| `POST /{id}/reopen` | 将已驳回的条目改回草稿，返回条目。 |
+| `GET /{id}/image`、`GET /{id}/reference` | 下载 JPEG。 |
+
+审核、编辑、改写和出图要求草稿状态，否则返回 409 `library_not_draft`。任务运行期间，PATCH、改写、生成拍摄区域和更新参考框均返回 409 `library_job_running`。服务重启时，尚在运行的任务记为失败。图片任务失败后可手动重新发起。文字和看图任务校验失败时会给模型一次修正机会，最终失败返回 502 `library_invalid`，模型服务失败返回 502 `library_write_failed`。
+
+`GET /api/look-options` 的 `outfits` 各项提供 `image_url`。内置服饰使用 `/examples/outfits/<id>.webp`，素材库服饰使用 `/api/library/<id>/image`。场景主图沿用 `GET /api/styles/{style_id}/rooms/{room_id}/areas/1/image`。
+
+条目和生成图保存在 `backend/app/library/`。场景原始上传保存在数据目录。普通场景预览写入条目目录的 `reference.jpg`。本地 YOLOX-tiny ONNX 只检测人物，人物框四边各外扩其宽度或高度的 8%，再与现有人脸框及手动框逐框做强像素化。YOLOX-tiny 首次使用时可下载到 `data/models/yolox_tiny.onnx`，校验文件大小及 SHA-256 后启用。人物检测模型不可用时返回 409 `library_person_model_unavailable`，布局请求也会中止。影棚模式的预览同样保存在数据目录，出图请求使用未模糊的原始上传。两个模式都通过同一参考图接口提供预览。

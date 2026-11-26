@@ -79,6 +79,21 @@ def face_scores(value) -> dict | None:
     return result
 
 
+def single_person_score(scores: dict | None, role: str) -> float | None:
+    """The score of a picture that holds one person, compared with that person's own upload.
+
+    Both references of such a score item are the same upload, so the number does not depend on which role the
+    scorer's gender guess filed the face under. A short-haired bride judged male leaves her own role empty and the
+    other filled; reading only her role left her score empty for good.
+    """
+    if not scores:
+        return None
+    if scores.get(role) is not None:
+        return scores[role]
+    filled = [value for value in scores.values() if value is not None]
+    return filled[0] if len(filled) == 1 else None
+
+
 def face_swap_reference_ids(project) -> list[str | None]:
     """Face-swap task references: [bride front, groom front, bride left, bride right, groom left, groom right].
 

@@ -23,17 +23,18 @@ from .face_fix import (MAX_FACE_CANDIDATES, MIN_EDIT_FACE_SIDE, face_candidate_i
 from .face_parse import FaceParseError, FaceParser
 from .generator import GeneratorError, ImageGenerator, OutcomeKind
 from .face_swap import (FaceSources, FaceSwapError, FaceSwapper, ScoreItem, create_face_swapper,
-                        face_swap_applied_snapshot, face_swap_snapshot, FACE_SWAP_WEIGHT)
+                        face_swap_applied_snapshot, face_swap_snapshot, single_person_score, FACE_SWAP_WEIGHT)
 from .api88 import size_problem
-from .models import DEFAULT_MODEL
+from .models import DEFAULT_MODEL, get_model, provider_for
 from .photo_prep import detect_photo_faces
 from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, style_art_combine_prompt,
                       style_art_version,
                       STYLING_ASPECT_RATIO, compose_look_prompt, is_faceless_shot, style_art_product_prompt,
-                      style_art_scene_prompt, style_art_spatial_brief)
+                      style_art_scene_prompt, style_art_spatial_brief, placed_art_combine_prompt)
 from .storage import asset_path, jpeg_copy, save_image, save_room_area_image, save_style_art_image
-from .rooms import main_image, room_image_version
-from .style_art import (art_area, art_files_present, art_pending, current_style_art, failed_style_art, marked_style_art_scene, outfit_product_image,
+from .rooms import get_room, main_image, room_image_version, room_placed
+from .style_art import (PLACED_ART_ASPECT_RATIO, art_area, art_files_present, art_pending, canonical_props,
+                        current_style_art, failed_style_art, marked_style_art_scene, outfit_product_image,
                         project_art_asset, shared_product)
 from .styling import (side_by_side, auto_select, auto_select_makeup, backfill_shared_looks, find_side_look, side_look_key,
                       makeup_style_of, sync_makeup_looks, task_face_swap_reference_ids, uploaded_asset_id)
@@ -44,6 +45,8 @@ from .regional_edit import (MARKUP_MODELS, RegionalEdit, annotated_reference, cr
 logger = logging.getLogger(__name__)
 # Pictures per face-scoring run.
 SCORE_CHUNK = 20
+# V7.256: the art of a placed room (rooms.RoomArea.placed) is always put together by Seedream 5.5 (Ark), whatever combine model the settings choose.
+PLACED_ART_CHOICE = ('ark', 'doubao-seedream-5-5-261028')
 # How much less alike (ArcFace cosine similarity) an AI face fix may make a person before the original is kept (V7.5):
 # small differences are measurement noise, not a worse face.
 FACE_FIX_TOLERANCE = 0.02
@@ -78,8 +81,10 @@ class TaskManager:
         self._score_queue: list[str] = []
         self._dispatcher: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._backoff_until = 0.0
-        self._rate_limit_count = 0
+        # V7.272+: every (service, model) pair has its own number of running requests and its own rate-limit pause.
+        self._job_lanes: dict[asyncio.Task, tuple[str, str]] = {}
+        self._backoff: dict[tuple[str, str], float] = {}
+        self._rate_limit_counts: dict[tuple[str, str], int] = {}
 
     def recover(self):
         with self.db.connect(write=True) as conn:
@@ -125,12 +130,14 @@ class TaskManager:
                     "WHERE (version.face_scores IS NULL OR version.face_scores_basis IS NULL OR version.face_scores_basis<>'upload') "
                     'AND (task.moment_shot_size IS NULL OR task.moment_shot_size<>?) '
                     'ORDER BY version.created_at DESC', (DETAIL_SHOT,))]
+                # A missing score of either model counts: the UI shows the chosen model's score only, so a picture
+                # with only the other one looked unscored and was never queued again.
                 self._look_score_queue = [row['id'] for row in conn.execute(
-                    "SELECT id FROM looks WHERE status='ready' AND face_score IS NULL "
+                    "SELECT id FROM looks WHERE status='ready' AND (face_score IS NULL OR lvface_face_score IS NULL) "
                     'AND discarded_at IS NULL ORDER BY created_at DESC')]
                 self._makeup_score_queue = [row['id'] for row in conn.execute(
-                    "SELECT id FROM makeups WHERE status='ready' AND face_score IS NULL AND discarded_at IS NULL "
-                    'ORDER BY created_at DESC')]
+                    "SELECT id FROM makeups WHERE status='ready' AND (face_score IS NULL OR lvface_face_score IS NULL) "
+                    'AND discarded_at IS NULL ORDER BY created_at DESC')]
                 for table, ids in (('photo_versions', self._score_queue), ('looks', self._look_score_queue),
                                    ('makeups', self._makeup_score_queue)):
                     conn.executemany(f'UPDATE {table} SET face_score_pending=1 WHERE id=?', [(item_id,) for item_id in ids])
@@ -166,70 +173,111 @@ class TaskManager:
         if self._jobs or self._face_jobs:
             await asyncio.gather(*self._jobs, *self._face_jobs)
 
-    def _claim_candidate(self, table: str):
-        """The oldest waiting look or makeup candidate (table 'looks' or 'makeups'), now marked running."""
+    def _claim_candidate(self, table: str, blocked=frozenset()):
+        """The oldest waiting look or makeup candidate (table 'looks' or 'makeups') whose service and model have room,
+        now marked running."""
         with self.db.connect(write=True) as conn:
-            row = conn.execute(f"SELECT * FROM {table} WHERE status='waiting' ORDER BY created_at,rowid LIMIT 1").fetchone()
-            if row is None:
-                return None
-            changed = conn.execute(f"UPDATE {table} SET status='running' WHERE id=? AND status='waiting'", (row['id'],)).rowcount
-            return dict(row) if changed else None
+            for waiting in conn.execute(f"SELECT * FROM {table} WHERE status='waiting' ORDER BY created_at,rowid").fetchall():
+                row = dict(waiting)
+                if self._lane_key(table, row) in blocked:
+                    continue
+                changed = conn.execute(f"UPDATE {table} SET status='running' WHERE id=? AND status='waiting'", (row['id'],)).rowcount
+                if changed:
+                    return row
+            return None
 
-    def _claim(self, lane: str = 'generation'):
+    def _claim(self, lane: str = 'generation', blocked=frozenset()):
+        """The oldest waiting task of a lane whose service and model have room, now marked running."""
         with self.db.connect(write=True) as conn:
             if lane == 'face_swap':
                 condition = "regenerate_mode='face_swap'"
             else:
                 condition = "(regenerate_mode IS NULL OR regenerate_mode<>'face_swap')"
-            task = conn.execute(
+            waiting = conn.execute(
                 f"SELECT * FROM generation_tasks WHERE status='waiting' AND {condition} "
                 'AND batch_id IN (SELECT id FROM generation_batches WHERE paused_at IS NULL) '
-                'ORDER BY created_at,rowid LIMIT 1'
-            ).fetchone()
-            if task is None:
-                return None
-            started = utc_now()
-            changed = conn.execute(
-                "UPDATE generation_tasks SET status='running', started_at=?, finished_at=NULL "
-                "WHERE id=? AND status='waiting'", (started, task['id']),
-            ).rowcount
-            if not changed:
-                return None
-            return dict(task)
+                'ORDER BY created_at,rowid'
+            ).fetchall()
+            for row in waiting:
+                task = dict(row)
+                if lane != 'face_swap' and self._lane_key('generation_tasks', task) in blocked:
+                    continue
+                started = utc_now()
+                changed = conn.execute(
+                    "UPDATE generation_tasks SET status='running', started_at=?, finished_at=NULL "
+                    "WHERE id=? AND status='waiting'", (started, task['id']),
+                ).rowcount
+                if changed:
+                    return task
+            return None
+
+    def _lane_key(self, table: str, row: dict) -> tuple[str, str]:
+        """(service, model) a waiting row is sent to. Each pair has its own request limit (max_concurrency).
+
+        A task that runs several steps (a side look, then the style art, then the shot) is counted by the model of its
+        own step, the one it was made with."""
+        if table in ('looks', 'makeups'):
+            service, default_model = self.db.get_edit_choice('look' if table == 'looks' else 'makeup')
+            return row.get('provider') or service, row.get('model') or default_model
+        if row.get('regenerate_mode') == 'grade':
+            return 'local', 'grade'  # a colour grade by lookup table calls no service
+        snapshot = self._snapshot(row)
+        model = snapshot.get('model') or self.db.get_default_model() or DEFAULT_MODEL
+        known = get_model(model)
+        service = snapshot.get('provider') or (provider_for(known, self.db.get_image_provider()) if known else self.db.get_image_provider())
+        return service, model
+
+    def _blocked_lanes(self) -> set[tuple[str, str]]:
+        """Pairs that take no new request now: all their places are taken, or the service asked us to wait."""
+        now = time.monotonic()
+        counts: dict[tuple[str, str], int] = {}
+        for lane in self._job_lanes.values():
+            counts[lane] = counts.get(lane, 0) + 1
+        blocked = {lane for lane, count in counts.items() if count >= self.config.max_concurrency}
+        return blocked | {lane for lane, until in self._backoff.items() if until > now}
+
+    def _back_off(self, lane: tuple[str, str], retry_after: float | None):
+        """A rate limit pauses only the (service, model) pair that was limited."""
+        count = self._rate_limit_counts[lane] = self._rate_limit_counts.get(lane, 0) + 1
+        delay = retry_after
+        if delay is None or not math.isfinite(delay) or delay < 0:
+            delay = min(60.0, 2.0 ** min(count, 6))
+        self._backoff[lane] = max(self._backoff.get(lane, 0.0), time.monotonic() + max(0.05, delay))
+
+    def _spawn(self, coroutine, name: str, jobs: set, lane: tuple[str, str] | None = None):
+        job = asyncio.create_task(coroutine, name=name)
+        jobs.add(job)
+        if lane is not None:
+            self._job_lanes[job] = lane
+        job.add_done_callback(lambda completed: self._job_done(completed, jobs))
 
     async def _dispatch(self):
         while not self._stopping:
             self._wake.clear()
-            delay = self._backoff_until - time.monotonic()
+            now = time.monotonic()
+            delay = max((until - now for until in self._backoff.values()), default=0.0)
             try:
-                while delay <= 0 and len(self._jobs) < self.config.max_concurrency and not self._stopping:
+                while not self._stopping:
+                    blocked = self._blocked_lanes()
                     # Candidates go first: the user is waiting on them before anything else can be shot; makeups
                     # before looks, since a bride's hair candidates are made on her selected makeup (V7.8).
-                    makeup = self._claim_candidate('makeups')
+                    makeup = self._claim_candidate('makeups', blocked)
                     if makeup is not None:
-                        job = asyncio.create_task(self._execute_makeup(makeup), name=f"makeup-{makeup['id']}")
-                        self._jobs.add(job)
-                        job.add_done_callback(lambda completed: self._job_done(completed, self._jobs))
+                        self._spawn(self._execute_makeup(makeup), f"makeup-{makeup['id']}", self._jobs, self._lane_key('makeups', makeup))
                         continue
-                    look = self._claim_candidate('looks')
+                    look = self._claim_candidate('looks', blocked)
                     if look is not None:
-                        job = asyncio.create_task(self._execute_look(look), name=f"look-{look['id']}")
-                        self._jobs.add(job)
-                        job.add_done_callback(lambda completed: self._job_done(completed, self._jobs))
+                        self._spawn(self._execute_look(look), f"look-{look['id']}", self._jobs, self._lane_key('looks', look))
                         continue
-                    task = self._claim('generation')
+                    task = self._claim('generation', blocked)
                     if task is None:
                         break
-                    job = asyncio.create_task(self._execute(task), name=f"generate-{task['id']}")
-                    self._jobs.add(job)
-                    job.add_done_callback(lambda completed: self._job_done(completed, self._jobs))
+                    self._spawn(self._execute(task), f"generate-{task['id']}", self._jobs, self._lane_key('generation_tasks', task))
                 while len(self._face_jobs) < 1 and not self._stopping:
                     task = self._claim('face_swap')
                     if task is None:
                         break
-                    job = asyncio.create_task(self._execute_face_swap(task), name=f"face-swap-{task['id']}")
-                    self._face_jobs.add(job)
-                    job.add_done_callback(lambda completed: self._job_done(completed, self._face_jobs))
+                    self._spawn(self._execute_face_swap(task), f"face-swap-{task['id']}", self._face_jobs)
                 if not self._face_jobs and self._makeup_score_queue and not self._stopping:
                     chunk, self._makeup_score_queue = self._makeup_score_queue[:SCORE_CHUNK], self._makeup_score_queue[SCORE_CHUNK:]
                     job = asyncio.create_task(self._execute_makeup_scoring(chunk), name='makeup-score')
@@ -257,6 +305,7 @@ class TaskManager:
 
     def _job_done(self, job: asyncio.Task, jobs: set[asyncio.Task]):
         jobs.discard(job)
+        self._job_lanes.pop(job, None)
         if not job.cancelled() and job.exception() is not None:
             logger.error('Task persistence failed', exc_info=job.exception())
         self._wake.set()
@@ -386,7 +435,7 @@ class TaskManager:
             asset_id = new_id()
             relative_path = await asyncio.to_thread(save_image, self.config, task['project_id'], asset_id, content)
             self._commit_result(task, asset_id, relative_path, size_warning=size_warning)
-            self._rate_limit_count = 0
+            self._rate_limit_counts.pop(self._lane_key('generation_tasks', task), None)
         except TaskStopped:
             logger.info('Result discarded for stopped task %s', task['id'])
         except OSError:
@@ -512,8 +561,11 @@ class TaskManager:
         wanted = snapshot['style_art']
         art = await self.ensure_style_art(wanted['style'], wanted['outfit'],
                                           room=wanted.get('room'), area=wanted.get('area'),
+                                          props=wanted.get('props', ''), requested_at=task['created_at'],
                                           prompt_language=snapshot.get('style_art_prompt_language',
                                                                        snapshot.get('photo_prompt_language', 'zh')))
+        # V7.238 (user: 只按画幅裁 能不不裁；不裁): the fused art goes to the shot whole (3:2), not cut to the
+        # shot's aspect ratio.
         with self.db.connect(write=True) as conn:
             asset_id = project_art_asset(conn, task['project_id'], art, utc_now())
             result = [*references, asset_id]
@@ -521,37 +573,44 @@ class TaskManager:
         return result
 
     async def ensure_style_art(self, style_id: str, outfit_id: str, *, room: str | None = None,
-                               area: int | None = None, fresh: bool = False, prompt_language: str) -> dict:
+                               area: int | None = None, props=(), fresh: bool = False,
+                               prompt_language: str, requested_at: str | None = None) -> dict:
         """Combine the outfit picture and empty scene, generating missing inputs if needed.
 
         Waiting shots share one result, and retries reuse inputs saved before the failure.
         A room uses its main picture and shares the outfit picture with other rooms even on a fresh combine.
         """
         area = art_area(room, area)  # V7.50: one art per room, of its main picture
+        placed = room_placed(style_id, room)  # V7.256: Seedream puts the outfits where the room's staging says
+        props = '' if placed else canonical_props(props)
         what = f'{style_id} {room}' if room is not None else style_id
-        lock = self._styling_locks.setdefault(('style_art', style_id, outfit_id, room, area), asyncio.Lock())
+        lock = self._styling_locks.setdefault(('style_art', style_id, outfit_id, room, area, props), asyncio.Lock())
+        requested_at = requested_at or utc_now()
         async with lock:
             with self.db.connect(write=True) as conn:
-                art = None if fresh else current_style_art(conn, style_id, outfit_id, room, area)
+                art = None if fresh else current_style_art(conn, style_id, outfit_id, room, area, props)
                 if art is not None and art_files_present(self.config, art):
                     return dict(art)
                 if art is not None:
                     logger.warning('Style art files missing, making it again style_id=%s art_id=%s', style_id, art['id'])
                     conn.execute('UPDATE style_arts SET discarded_at=? WHERE id=?', (utc_now(), art['id']))
                 # Steps a failed attempt finished are reused, unless the user asked for a new art.
-                earlier = None if fresh else failed_style_art(conn, style_id, outfit_id, room, area)
+                earlier = None if fresh else failed_style_art(conn, style_id, outfit_id, room, area, props)
+                if placed and earlier and earlier['finished_at'] and earlier['finished_at'] >= requested_at:
+                    # Shots already queued for a failed combine share that failure. Explicit retries have a new timestamp.
+                    raise GeneratorError(OutcomeKind.REJECTED, earlier['error_message'], error_code=earlier['error_code'])
                 art_id = new_id()
                 kept = {column: earlier[column] if earlier and earlier[column] and asset_path(self.config, earlier[column]).is_file() else None
                         for column in ('product_path', 'scene_path')}
                 if room is not None:
                     kept['product_path'] = shared_product(conn, self.config, outfit_id)
                 source_choice = self.db.get_edit_choice('style_art')
-                combine_choice = self.db.get_edit_choice('style_art_combine')
-                aspect = STYLE_ART_COMBINE_ASPECT_RATIO
+                combine_choice = PLACED_ART_CHOICE if placed else self.db.get_edit_choice('style_art_combine')
+                aspect = PLACED_ART_ASPECT_RATIO if placed else STYLE_ART_COMBINE_ASPECT_RATIO
                 conn.execute("INSERT INTO style_arts (id,style_id,outfit_id,art_version,status,model,product_path,scene_path,created_at,"
-                             "room_id,area,scene_version,aspect_ratio) VALUES (?,?,?,?,'running',?,?,?,?,?,?,?,?)",
+                             "room_id,area,scene_version,aspect_ratio,props) VALUES (?,?,?,?,'running',?,?,?,?,?,?,?,?,?)",
                              (art_id, style_id, outfit_id, style_art_version(outfit_id), combine_choice[1], kept['product_path'], kept['scene_path'], utc_now(),
-                              room, area, room_image_version(style_id, room) if room is not None else None, aspect))
+                              room, area, room_image_version(style_id, room) if room is not None else None, aspect, props))
             try:
                 paths = {}
                 if room is not None and not kept['scene_path']:
@@ -581,30 +640,17 @@ class TaskManager:
                     paths['scene_path'] = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'scene', content)
                     with self.db.connect(write=True) as conn:
                         conn.execute('UPDATE style_arts SET scene_path=? WHERE id=?', (paths['scene_path'], art_id))
-                inputs = []
-                for column, name, scale in (('product_path', 'product_ref', None), ('scene_path', 'scene_ref', 0.6)):
-                    content = await asyncio.to_thread(asset_path(self.config, paths[column]).read_bytes)
-                    copy = await asyncio.to_thread(jpeg_copy, content, scale=scale)
-                    inputs.append(asset_path(self.config, await asyncio.to_thread(save_style_art_image, self.config, art_id, name, copy)))
-                try:
-                    if self.director is None:
-                        raise DirectorFailed('请先配置 AI 导演的文字服务')
-                    points = await asyncio.to_thread(self.director.plan_style_art, inputs[1], inputs[0],
-                                                     style_art_spatial_brief(style_id, room))
-                except DirectorFailed as error:
-                    raise GeneratorError(OutcomeKind.REJECTED, f'服饰场景选位失败。{error.reason}',
-                                         error_code='style_art_placement_failed') from error
-                marked = await asyncio.to_thread(marked_style_art_scene, inputs[1], points)
-                marked_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'placement_ref', marked)
-                inputs.append(asset_path(self.config, marked_path))
-                # V7.52: the art has one shape, whatever the scene's (V7.49 gave it the scene's, 16:9 for a room); 4:3 since V7.141.
-                combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1], room=room)
-                combined = await self._style_art_request(inputs, combine_prompt, combine_choice, f'{what} combine',
-                                                         aspect, prompt_language=prompt_language)
+                if placed:
+                    combined = await self._combine_placed_art(art_id, outfit_id, paths, what, style_id, room)
+                else:
+                    combined = await self._combine_legacy_art(art_id, style_id, room, outfit_id, props, paths, combine_choice,
+                                                              what, aspect, prompt_language)
                 image_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'art',
                                                      await asyncio.to_thread(jpeg_copy, combined))
             except GeneratorError as error:
                 self._style_art_failed(art_id, error.error_code, error.message)
+                if placed and error.kind in (OutcomeKind.NOT_SENT, OutcomeKind.RATE_LIMITED):
+                    raise GeneratorError(OutcomeKind.REJECTED, error.message, error_code=error.error_code) from error
                 raise
             except BaseException:
                 self._style_art_failed(art_id, 'generation_failed', '服饰场景图生成失败，请稍后重试')
@@ -614,8 +660,44 @@ class TaskManager:
                              (image_path, utc_now(), art_id))
                 if fresh:
                     conn.execute('UPDATE style_arts SET discarded_at=? WHERE style_id=? AND outfit_id=? AND room_id IS ? AND area IS ? '
-                                 'AND id<>? AND discarded_at IS NULL', (utc_now(), style_id, outfit_id, room, area, art_id))
+                                 'AND props=? AND id<>? AND discarded_at IS NULL',
+                                 (utc_now(), style_id, outfit_id, room, area, props, art_id))
                 return dict(conn.execute('SELECT * FROM style_arts WHERE id=?', (art_id,)).fetchone())
+
+    async def _combine_legacy_art(self, art_id, style_id, room, outfit_id, props, paths, combine_choice, what, aspect,
+                                  prompt_language):
+        scene_scale = 0.6
+        inputs = []
+        for column, name, scale in (('product_path', 'product_ref', None), ('scene_path', 'scene_ref', scene_scale)):
+            content = await asyncio.to_thread(asset_path(self.config, paths[column]).read_bytes)
+            copy = await asyncio.to_thread(jpeg_copy, content, scale=scale)
+            inputs.append(asset_path(self.config, await asyncio.to_thread(save_style_art_image, self.config, art_id, name, copy)))
+        try:
+            if self.director is None:
+                raise DirectorFailed('请先配置 AI 导演的文字服务')
+            points = await asyncio.to_thread(self.director.plan_style_art, inputs[1], inputs[0],
+                                             style_art_spatial_brief(style_id, room))
+        except DirectorFailed as error:
+            raise GeneratorError(OutcomeKind.REJECTED, f'服饰场景选位失败。{error.reason}',
+                                 error_code='style_art_placement_failed') from error
+        marked = await asyncio.to_thread(marked_style_art_scene, inputs[1], points)
+        marked_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'placement_ref', marked)
+        inputs.append(asset_path(self.config, marked_path))
+        # V7.52: the art has one shape, whatever the scene's (V7.49 gave it the scene's, 16:9 for a room); 4:3 since V7.141.
+        combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1], room=room, props=props, outfit_id=outfit_id)
+        return await self._style_art_request(inputs, combine_prompt, combine_choice, f'{what} combine',
+                                             aspect, prompt_language=prompt_language)
+
+    async def _combine_placed_art(self, art_id: str, outfit_id: str, paths: dict, what: str, style_id: str, room: str) -> bytes:
+        """V7.256 (2026-11-25, user: 合成场景服饰图用 Seedream5.5，提示词写清楚放置的位置): the room's picture and the outfit
+        picture go to Seedream 5.5 as they are; the room's staging says where the outfits stand."""
+        product = asset_path(self.config, paths['product_path'])
+        scene = asset_path(self.config, paths['scene_path'])
+        staging = get_room(style_id, room).areas[0].staging
+        return await self._style_art_request(
+            [scene, product], placed_art_combine_prompt(staging, outfit_id), PLACED_ART_CHOICE, f'{what} placed',
+            PLACED_ART_ASPECT_RATIO, prompt_language='default', resolution='2K',
+        )
 
     async def _outfit_picture(self, outfit_id: str, choice: tuple[str, str], what: str, prompt_language: str) -> bytes:
         checked = outfit_product_image(outfit_id)
@@ -625,12 +707,15 @@ class TaskManager:
                                              prompt_language=prompt_language)
 
     async def _style_art_request(self, images: list, prompt: str, choice: tuple[str, str], what: str,
-                                 aspect_ratio: str = STYLE_ART_ASPECT_RATIO, *, prompt_language: str) -> bytes:
+                                 aspect_ratio: str = STYLE_ART_ASPECT_RATIO, *, prompt_language: str,
+                                 resolution: str | None = None, quality: str | None = None) -> bytes:
         prompt = await self._localized_edit_prompt(prompt, prompt_language, '服饰场景图')
         provider, model = choice
         started = time.monotonic()
         logger.info('Style art request started model=%s %s aspect=%s provider=%s', model, what, aspect_ratio, provider)
-        content = await asyncio.to_thread(self.stylist.generate_image, images, prompt, model, aspect_ratio, provider=provider)
+        options = {'resolution': resolution, 'quality': quality} if resolution else {}
+        content = await asyncio.to_thread(self.stylist.generate_image, images, prompt, model, aspect_ratio,
+                                          provider=provider, **options)
         logger.info('Style art request succeeded model=%s %s elapsed_seconds=%.3f', model, what, time.monotonic() - started)
         return content
 
@@ -639,14 +724,15 @@ class TaskManager:
             conn.execute("UPDATE style_arts SET status='failed',error_code=?,error_message=?,finished_at=? WHERE id=?",
                          (code, message, utc_now(), art_id))
 
-    def request_style_art(self, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None):
+    def request_style_art(self, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None,
+                          props=()):
         """Make the style's art (of a room area, V7.34) again in the background (the user asked for it); a failure
         stays on its row."""
         prompt_language = self.db.get_prompt_language('style_art_prompt_language')
 
         async def run():
             try:
-                await self.ensure_style_art(style_id, outfit_id, room=room, area=area, fresh=True,
+                await self.ensure_style_art(style_id, outfit_id, room=room, area=area, props=props, fresh=True,
                                             prompt_language=prompt_language)
             except Exception:
                 logger.warning('Style art failed style_id=%s', style_id, exc_info=True)
@@ -669,7 +755,7 @@ class TaskManager:
                                                    source_language='en' if step == 'hair' else 'zh')
         started = time.monotonic()
         logger.info('Look request started model=%s look_id=%s step=%s', model, look['id'], step)
-        provider = self.db.get_edit_provider(kind)
+        provider = look.get('provider') or self.db.get_edit_provider(kind)
         content = await asyncio.to_thread(self.stylist.generate_image, images, prompt, model, STYLING_ASPECT_RATIO,
                                           **({'provider': provider} if provider else {}))
         self._size_warning(content, model, STYLING_ASPECT_RATIO, f"look_id={look['id']} step={step}")
@@ -757,7 +843,7 @@ class TaskManager:
                     auto_select(conn, project, ready)
                     sync_makeup_looks(conn, project, ready)
                     self._queue_face_score(conn, 'looks', look['id'])
-            self._rate_limit_count = 0
+            self._rate_limit_counts.pop(self._lane_key('looks', look), None)
         except OSError:
             logger.exception('Look storage failed for look %s', look['id'])
             self._fail_look(look, 'storage_error', f'图片保存失败，请检查存储空间及目录权限：{self.config.data_dir}')
@@ -806,7 +892,7 @@ class TaskManager:
                                  "face_score=NULL,finished_at=? WHERE id=? AND status='running'", (asset_id, model, now, look['id']))
                     conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, look['project_id']))
                     self._queue_face_score(conn, 'looks', look['id'])
-                self._rate_limit_count = 0
+                self._rate_limit_counts.pop(self._lane_key('looks', look), None)
             except Exception:
                 logger.exception('Side look persistence failed for look %s', look['id'])
                 self._fail_look(look, 'save_failed', '侧面造型保存失败，请检查本地数据后重试')
@@ -827,11 +913,7 @@ class TaskManager:
         """A refused or lost edit of a look or makeup candidate: queued again after a rate limit, else failed."""
         logger.warning('Generator outcome %s for %s %s', error.kind, table, row['id'])
         if error.kind == OutcomeKind.RATE_LIMITED:
-            self._rate_limit_count += 1
-            delay = error.retry_after
-            if delay is None or not math.isfinite(delay) or delay < 0:
-                delay = min(60.0, 2.0 ** min(self._rate_limit_count, 6))
-            self._backoff_until = max(self._backoff_until, time.monotonic() + max(0.05, delay))
+            self._back_off(self._lane_key(table, row), error.retry_after)
             with self.db.connect(write=True) as conn:
                 conn.execute(f"UPDATE {table} SET status='waiting' WHERE id=? AND status='running'", (row['id'],))
             return
@@ -871,7 +953,7 @@ class TaskManager:
                 if ready is not None:
                     auto_select_makeup(conn, project, ready)
                     self._queue_face_score(conn, 'makeups', makeup['id'])
-            self._rate_limit_count = 0
+            self._rate_limit_counts.pop(self._lane_key('makeups', makeup), None)
         except GeneratorError as error:
             self._candidate_edit_failed('makeups', makeup, error)
         except OSError:
@@ -899,19 +981,25 @@ class TaskManager:
             scores = await self._score_with_models(items)
             with self.db.connect(write=True) as conn:
                 for index, (makeup_id, role) in enumerate(scored):
-                    value = scores['arcface'][index]
-                    lvface_value = scores['lvface'][index]
-                    # One person per picture: the face of the other gender is not found (V7.22: the groom's too).
-                    if value is not None and value.get(role) is not None:
-                        conn.execute('UPDATE makeups SET face_score=? WHERE id=? AND face_score IS NULL', (value[role], makeup_id))
+                    # One person per picture, compared with their own upload: see single_person_score.
+                    value = single_person_score(scores['arcface'][index], role)
+                    lvface_value = single_person_score(scores['lvface'][index], role)
+                    # A look that skipped the hair step is this very picture, so it takes the score too.
+                    own_picture = 'makeup_id=? AND hair_skipped=1 AND regional_edit_snapshot IS NULL'
+                    if value is not None:
+                        conn.execute('UPDATE makeups SET face_score=? WHERE id=? AND face_score IS NULL', (value, makeup_id))
                         conn.execute('UPDATE looks SET makeup_face_score=? WHERE makeup_id=? AND makeup_face_score IS NULL',
-                                     (value[role], makeup_id))
-                    if lvface_value is not None and lvface_value.get(role) is not None:
+                                     (value, makeup_id))
+                        conn.execute(f'UPDATE looks SET face_score=? WHERE {own_picture} AND face_score IS NULL',
+                                     (value, makeup_id))
+                    if lvface_value is not None:
                         conn.execute('UPDATE makeups SET lvface_face_score=? WHERE id=? AND lvface_face_score IS NULL',
-                                     (lvface_value[role], makeup_id))
+                                     (lvface_value, makeup_id))
                         # Looks made on it before it was scored show its score too.
                         conn.execute('UPDATE looks SET lvface_makeup_face_score=? WHERE makeup_id=? '
-                                     'AND lvface_makeup_face_score IS NULL', (lvface_value[role], makeup_id))
+                                     'AND lvface_makeup_face_score IS NULL', (lvface_value, makeup_id))
+                        conn.execute(f'UPDATE looks SET lvface_face_score=? WHERE {own_picture} AND lvface_face_score IS NULL',
+                                     (lvface_value, makeup_id))
                 for makeup_id, _role in scored:
                     makeup = conn.execute('SELECT * FROM makeups WHERE id=?', (makeup_id,)).fetchone()
                     project = conn.execute('SELECT * FROM projects WHERE id=?', (makeup['project_id'],)).fetchone()
@@ -949,14 +1037,14 @@ class TaskManager:
             with self.db.connect(write=True) as conn:
                 lv_columns = {'face_score': 'lvface_face_score', 'makeup_face_score': 'lvface_makeup_face_score'}
                 for index, (look_id, role, column) in enumerate(scored):
-                    value = scores['arcface'][index]
-                    lvface_value = scores['lvface'][index]
-                    if value is not None and value.get(role) is not None:
-                        conn.execute(f'UPDATE looks SET {column}=? WHERE id=? AND {column} IS NULL', (value[role], look_id))
-                    if lvface_value is not None and lvface_value.get(role) is not None:
+                    value = single_person_score(scores['arcface'][index], role)
+                    lvface_value = single_person_score(scores['lvface'][index], role)
+                    if value is not None:
+                        conn.execute(f'UPDATE looks SET {column}=? WHERE id=? AND {column} IS NULL', (value, look_id))
+                    if lvface_value is not None:
                         lv_column = lv_columns[column]
                         conn.execute(f'UPDATE looks SET {lv_column}=? WHERE id=? AND {lv_column} IS NULL',
-                                     (lvface_value[role], look_id))
+                                     (lvface_value, look_id))
                 for look_id in dict.fromkeys(look_id for look_id, _role, _column in scored):
                     look = conn.execute('SELECT * FROM looks WHERE id=?', (look_id,)).fetchone()
                     if look is None or look['angle'] != 'front':
@@ -1143,7 +1231,7 @@ class TaskManager:
             asset_id = new_id()
             relative_path = await asyncio.to_thread(save_image, self.config, task['project_id'], asset_id, content)
             self._commit_result(task, asset_id, relative_path, size_warning=size_warning)
-            self._rate_limit_count = 0
+            self._rate_limit_counts.pop(self._lane_key('generation_tasks', task), None)
         except TaskStopped:
             logger.info('Result discarded for stopped task %s', task['id'])
         except OSError:
@@ -1638,11 +1726,7 @@ class TaskManager:
                 )
             return
         if error.kind == OutcomeKind.RATE_LIMITED:
-            self._rate_limit_count += 1
-            delay = error.retry_after
-            if delay is None or not math.isfinite(delay) or delay < 0:
-                delay = min(60.0, 2.0 ** min(self._rate_limit_count, 6))
-            self._backoff_until = max(self._backoff_until, time.monotonic() + max(0.05, delay))
+            self._back_off(self._lane_key('generation_tasks', task), error.retry_after)
             with self.db.connect(write=True) as conn:
                 conn.execute(
                     "UPDATE generation_tasks SET status='waiting',error_code=?,error_message=?,started_at=NULL "

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { api, assetUrl, type Brief, type BriefPlan, type BriefStyle, type LookOptions, type MakeupLevel, type Style } from "../api";
+import { Link } from "react-router-dom";
 import { useToast } from "./feedback";
 
 // V7.206 (2026-11-22, user: 我们需要一个整体基调，统筹化妆造型，服饰/场景，摄影师，修图师……得先知道要什么画面): the creative
@@ -361,8 +362,10 @@ function BriefView({ brief, styles, options, busy, onSave, onRevise, onConfirm, 
 
               {(item.new_design || item.new_room) && (
                 <div className="brief-proposals">
-                  {item.new_design && <Proposal title="提议新做服装" text={item.new_design} locked={locked} onDrop={() => setStyle(index, { new_design: null })} />}
-                  {item.new_room && <Proposal title="提议新做场景" text={item.new_room} locked={locked} onDrop={() => setStyle(index, { new_room: null })} />}
+                  {item.new_design && <Proposal title="提议新做服装" text={item.new_design} locked={locked} onDrop={() => setStyle(index, { new_design: null })}
+                    designUrl={libraryUrl("outfit", item.style_id, item.new_design, brief.id)} />}
+                  {item.new_room && <Proposal title="提议新做场景" text={item.new_room} locked={locked} onDrop={() => setStyle(index, { new_room: null })}
+                    designUrl={libraryUrl("room", item.style_id, item.new_room, brief.id)} />}
                 </div>
               )}
 
@@ -467,13 +470,22 @@ function TextRow({ label, hint, value, locked, onChange }: { label: string; hint
   );
 }
 
-function Proposal({ title, text, locked, onDrop }: { title: string; text: string; locked: boolean; onDrop: () => void }) {
+// V7.208: a proposal is designed and reviewed in the library; once approved it can be picked here like any other.
+const libraryUrl = (kind: "outfit" | "room", styleId: string, request: string, briefId: string) =>
+  `/library?${new URLSearchParams({ new: kind, style: styleId, request, brief: briefId })}`;
+
+function Proposal({ title, text, locked, onDrop, designUrl }: {
+  title: string; text: string; locked: boolean; onDrop: () => void; designUrl: string;
+}) {
   return (
     <div className="brief-proposal">
       <strong>{title}</strong>
       <span className="badge">待审核</span>
       <p>{text}</p>
-      {!locked && <button className="btn btn-ghost btn-sm" onClick={onDrop}>不做</button>}
+      <div className="brief-proposal-actions">
+        <Link className="btn btn-ghost btn-sm" to={designUrl}>去设计</Link>
+        {!locked && <button className="btn btn-ghost btn-sm" onClick={onDrop}>不做</button>}
+      </div>
     </div>
   );
 }

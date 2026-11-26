@@ -3,8 +3,11 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from app.director import FORBIDDEN_WORDS, SHOT_SIZES, SYSTEM_PROMPT, MockDirector, Moment, _shot_requirement, _user_prompt, validate_moment, validate_moments
-from app.prompts import RETIRED_STYLE_IDS, STYLES, director_scene_text
+from app.director import close_shot_minimum
+from app.prompts import RETIRED_STYLE_IDS, STYLE_BY_ID, STYLES, director_scene_text
 from conftest import create_project, preview_batch, wait_batch
 from app.db import Database
 
@@ -27,10 +30,10 @@ def test_director_user_prompt_lists_every_variant_matching_section_7_2():
         '景别要求：' + _shot_requirement(8) + '\n'
         '已拍过的镜头（不要重复）：海边踏浪回眸、沙滩并肩漫步\n'
         '可用的面部朝向（面部清晰的镜头只能用这些）：新娘：front（正面）、left（朝左半侧脸）、right_full（朝右正侧面）；新郎：front（正面）\n\n'
-        '请输出 JSON：{"moments": [{"title": "2～12 个汉字的标题", "scene": 所选场景的编号, "faces_clear": true | false, "shot_size": "wide | full | three_quarter | half | close", '
+        '请输出 JSON：{"moments": [{"title": "2～12 个汉字的标题", "scene": 所选场景的编号, "faces_clear": true | false, "shot_size": "full | three_quarter | half | close", '
         '"orientation": "portrait | landscape", "bride_facing": "front | left | right | left_full | right_full", '
-        '"groom_facing": "front | left | right | left_full | right_full", "text": "镜头描述，建议 280～400 字，最多 480 个字符，以句号结尾"}]}\n'
-        'scene 是数字，只有一个场景时填 1。faces_clear：两人面部清晰可见时为 true，背影、剪影、人物很小或被遮挡的氛围镜头为 false。shot_size 含义：wide 远景，full 全身，three_quarter 七分身，half 半身，close 近景。'
+        '"groom_facing": "front | left | right | left_full | right_full", "text": "完整的镜头描述，以句号结尾"}]}\n'
+        'scene 是数字，只有一个场景时填 1。faces_clear：两人面部清晰可见时为 true，背影、剪影、人物很小或被遮挡的氛围镜头为 false。shot_size 含义：full 全身，three_quarter 七分身，half 半身，close 近景。'
         'orientation 含义：portrait 竖版，landscape 横版。'
         'facing 按画面所见判断，left/right 是脸朝画面左侧/右侧的半侧脸，left_full/right_full 是正侧面；'
         'left/right 时 text 里写「新娘的脸朝画面左侧」这样的一句，left_full/right_full 时写「新娘的脸朝画面左侧，正侧面」，方向与 facing 一致。'
@@ -58,9 +61,32 @@ def test_style_direction_reaches_the_director_in_both_reference_modes():
                 assert 'scene 填 1' in text and '场景变体（' not in text
 
 
-def test_text_length_limit_is_480_characters():
-    assert validate_moment(Moment('窗边转圈', 'full', '镜' * 479 + '。', 'portrait')) == []
-    assert any('480' in problem for problem in validate_moment(Moment('窗边转圈', 'full', '镜' * 480 + '。', 'portrait')))
+def test_text_has_no_character_limit_but_must_end_with_full_stop():
+    assert validate_moment(Moment('窗边转圈', 'full', '镜' * 1000 + '。', 'portrait')) == []
+    assert any('以“。”结尾' in problem for problem in validate_moment(Moment('窗边转圈', 'full', '镜' * 1000, 'portrait')))
+
+
+def test_director_output_adds_missing_terminal_punctuation_and_allows_neutral_skin_lighting():
+    from app.director import _parse_moments
+
+    parsed = _parse_moments({'moments': [{
+        'title': '窗边肖像', 'shot_size': 'half', 'text': '柔和侧光落在皮肤上', 'orientation': 'portrait',
+        'bride_facing': 'front', 'groom_facing': 'front', 'scene': 1, 'faces_clear': True,
+    }]})[0]
+    assert parsed.text == '柔和侧光落在皮肤上。'
+    assert validate_moment(parsed) == []
+
+
+def test_director_output_replaces_any_terminal_punctuation_with_period():
+    from app.director import _parse_moments
+
+    endings = ['两人相视而笑！', '两人相视而笑？', '两人相视而笑.', '两人相视而笑!', '两人相视而笑。 \n', '两人相视而笑。。']
+    parsed = _parse_moments({'moments': [{
+        'title': '窗边肖像', 'shot_size': 'half', 'text': text, 'orientation': 'portrait',
+        'bride_facing': 'front', 'groom_facing': 'front', 'scene': 1, 'faces_clear': True,
+    } for text in endings]})
+    assert [moment.text for moment in parsed] == ['两人相视而笑。'] * len(endings)
+    assert all(validate_moment(moment) == [] for moment in parsed)
 
 
 def test_mock_director_covers_shots_and_avoids_titles():
@@ -130,13 +156,43 @@ def test_shot_requirement_matches_section_7_2():
     assert _shot_requirement(12) == re.search(r'12 张时的原文：\n\n```text\n(.*?)\n```', doc, re.S).group(1)
 
 
+@pytest.mark.parametrize(('count', 'distribution', 'minimum'), [
+    (3, '全身 2 张、七分身 1 张、半身或近景 0 张', 0),
+    (4, '全身 2 张、七分身 1 张、半身或近景 1 张', 1),
+    (5, '全身 3 张、七分身 1 张、半身或近景 1 张', 1),
+    (8, '全身 4 张、七分身 2 张、半身 1 张、近景 1 张', 2),
+    (12, '全身 6 张、七分身 3 张、半身 1 张、近景 2 张', 3),
+    (20, '全身 10 张、七分身 5 张、半身 2 张、近景 3 张', 5),
+])
+def test_korean_fresh_plans_half_full_body(count, distribution, minimum):
+    requirement = _shot_requirement(count, full_share=STYLE_BY_ID['korean_fresh']['full_share'])
+    assert f'景别分配：{distribution}（半身和近景至少 {minimum} 张）；' in requirement
+    assert close_shot_minimum(requirement) == minimum
+
+
+def test_korean_fresh_does_not_cap_the_flowers_in_front():
+    style = STYLE_BY_ID['korean_fresh']
+    assert style['foreground_flowers']
+    kwargs = dict(lens_gaze=style['lens_gaze'], full_share=style['full_share'])
+    plain = _shot_requirement(8, **kwargs)
+    tuned = _shot_requirement(8, foreground_flowers=True, **kwargs)
+    assert '前景最多 1 张' in plain and '互动 5 张' in plain
+    assert '前景最多' not in tuned and '前景的花丛是布景的一部分' in tuned
+
+
+def test_another_style_keeps_the_default_shot_size_plan():
+    requirement = _shot_requirement(8, full_share=STYLE_BY_ID['city_story'].get('full_share'))
+    assert '景别分配：全身 3 张、七分身 2 张、半身 2 张、近景 1 张（半身和近景至少 3 张）；' in requirement
+    assert close_shot_minimum(requirement) == 3
+
+
 def test_wedding_set_composition_scales_with_the_count():
-    # (standard, interaction, costume, atmosphere) per docs/prompts.md 7.2
-    for count, (standard, interaction, costume, atmosphere) in {4: (1, 3, 0, 0), 8: (2, 4, 1, 1), 12: (3, 6, 2, 1), 20: (4, 11, 3, 2)}.items():
+    # (standard, interaction, costume); V7.275 removed the back-view quota
+    for count, (standard, interaction, costume) in {4: (1, 3, 0), 8: (2, 5, 1), 12: (3, 7, 2), 20: (4, 13, 3)}.items():
         text = _shot_requirement(count)
         assert f'标准照 {standard} 张' in text and f'互动 {interaction} 张' in text
         assert (f'婚纱表现 {costume} 张' in text) == bool(costume)
-        assert (f'氛围镜头 {atmosphere} 张' in text) if atmosphere else '这组不安排氛围镜头' in text
+        assert '氛围镜头' not in text
 
 
 def test_style_scene_text_has_no_lens_frame_or_separate_face_light_terms():
@@ -599,7 +655,7 @@ def test_director_waits_longer_for_model_output_and_reports_read_timeout(tmp_pat
     assert failure.value.reason == 'AI 导演等待模型响应超时，请稍后再试'
     assert len(requests) == 1
     assert json.loads(requests[0].content)['reasoning_effort'] == 'medium'
-    assert requests[0].extensions['timeout'] == {'connect': 60, 'read': 180, 'write': 60, 'pool': 60}
+    assert requests[0].extensions['timeout'] == {'connect': 60, 'read': 600, 'write': 60, 'pool': 60}
     assert '[REDACTED]' in caplog.text and key not in caplog.text
 
 
@@ -678,7 +734,7 @@ def test_an_unbounded_style_gets_the_director_without_the_shared_limits():
     for kept in ('不描述任何五官的固有形态', '避免多人；', '挽手臂只能是新娘挽着新郎',
                  '服装由摄影团队决定', '参考服饰已有的色块、材质及其受光效果', '必须以「整体影调：」开头', '只输出 JSON'):
         assert kept in loose
-    assert '以一个主场景为主' in _shot_requirement(8) and '明显的高处俯拍最多 1 张' in _shot_requirement(8)
+    assert '以一个主场景为主' in _shot_requirement(8) and '高处俯拍' not in _shot_requirement(8)
     loose_shots = _shot_requirement(8, unbounded=True)
     assert '以一个主场景为主' not in loose_shots and '俯拍' not in loose_shots and '前景最多' not in loose_shots
     assert STYLE_BY_ID['city_story'].get('director_unbounded') is True
@@ -748,3 +804,15 @@ def test_other_writes_go_on_while_the_director_writes(app_factory):
         rewritten = client.post(f"/api/moment-drafts/{draft.json()['id']}/moments/0/rewrite", json={})
         assert rewritten.status_code == 200, rewritten.text
         assert written == [True, True]
+
+
+def test_director_never_picks_wide_unless_asked():
+    """V7.223: the director's own shots are never wide; a wide shot the user picked (or keeps) stays allowed."""
+    wide = Moment('草坡相望', 'wide', '整体影调：清新草坪，柔和天光。35mm 镜头，两人站在草坡上相望。', 'portrait', 'front', 'front', 1)
+    problems = validate_moments([wide], count=1, scene_count=1)
+    assert any('不拍远景' in problem for problem in problems)
+    assert not any('不拍远景' in problem for problem in validate_moments([wide], count=1, scene_count=1, target_shot='wide'))
+    assert validate_moment(wide) == []
+    scene = '场景：草坪。'
+    assert '"shot_size": "full | three_quarter | half | close"' in _user_prompt('森系', scene, 1, '不限。', [])
+    assert '"shot_size": "wide | full' in _user_prompt('森系', scene, 1, '不限。', [], target_shot='wide')
