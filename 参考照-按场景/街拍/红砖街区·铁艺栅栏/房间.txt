@@ -1,0 +1,2 @@
+brick_street 红砖老街
+iron_gate 铁艺栅栏

@@ -1,0 +1,5 @@
+lattice_red 红色花窗
+lattice_wall 花窗红墙 (已退役)
+modern_hall 圆窗条案 (已退役)
+rosewood_chair 红木圈椅
+vermilion_light 朱砂红墙光影 (已退役)

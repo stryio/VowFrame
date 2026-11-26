@@ -1,0 +1,3 @@
+sunlit_piano 阳光钢琴房
+tapestry_wall 油画墙裙
+shutter_room 百叶窗木屋

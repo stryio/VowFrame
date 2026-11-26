@@ -1,0 +1,2 @@
+light_gray 浅灰纯色
+pure_white 纯白

@@ -1,0 +1,3 @@
+piano_corner 钢琴角
+window_hall 木窗吊灯厅
+tall_window 高窗纱帘 (已退役)

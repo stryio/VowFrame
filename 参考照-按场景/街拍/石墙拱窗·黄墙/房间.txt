@@ -1,0 +1,2 @@
+stone_facade 石墙拱窗
+yellow_wall 黄墙小屋

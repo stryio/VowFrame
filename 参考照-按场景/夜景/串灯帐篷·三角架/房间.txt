@@ -1,0 +1,2 @@
+glamping_tent 串灯露营帐篷
+light_teepee 三角串灯架野餐

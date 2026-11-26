@@ -1,0 +1,3 @@
+rocky_coast 岩石海岸
+overcast_rocks 阴天礁石
+rock_glitter 礁石波光

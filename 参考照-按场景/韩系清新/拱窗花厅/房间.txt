@@ -1,0 +1,2 @@
+glass_arch_flowers 白色拱窗花帘
+white_arch_floral 白色拱窗花厅 (已退役)

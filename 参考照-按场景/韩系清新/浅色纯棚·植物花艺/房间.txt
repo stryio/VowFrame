@@ -1,0 +1,5 @@
+blush_plain 浅粉灰纯色 (已退役)
+bluegray_branches 冷灰绿枝 (已退役)
+gray_floor_floral 浅灰落地花艺 (已退役)
+gray_potted_plant 浅灰盆栽 (已退役)
+wildflower_gray 浅灰野花草丛

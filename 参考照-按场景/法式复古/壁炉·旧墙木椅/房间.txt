@@ -1,0 +1,2 @@
+fireplace 壁炉台
+tea_table 旧墙木椅间

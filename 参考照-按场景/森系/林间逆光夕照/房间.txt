@@ -1,0 +1,5 @@
+golden_woods 林间夕照
+forest_sunbeam 林间光束 (已退役)
+pine_forest 松杉林 (已退役)
+forest_clearing 林间空地 (已退役)
+lake_shore 湖畔林岸 (已退役)

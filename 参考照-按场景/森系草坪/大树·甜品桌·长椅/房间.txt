@@ -1,0 +1,3 @@
+big_tree 大树草坪
+dessert_table 草坪甜品桌
+forest_bench 草坡长椅

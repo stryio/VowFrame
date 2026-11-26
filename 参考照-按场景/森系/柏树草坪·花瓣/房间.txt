@@ -1,0 +1,5 @@
+cypress_lawn 阴天柏树草坪
+cake_lawn 草坪甜品桌
+petal_meadow 杨树花瓣草地
+deep_forest_lawn 深林草坪 (已退役)
+forest_chair 林边木椅 (已退役)

@@ -1,0 +1,3 @@
+satin_light 银白光束
+window_beam 斜窗光束
+water_ripple 水波光纹

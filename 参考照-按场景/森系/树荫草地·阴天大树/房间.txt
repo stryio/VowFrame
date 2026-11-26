@@ -1,0 +1,5 @@
+leafy_tree 阴天大树
+big_tree 大树下 (已退役)
+forest_lawn 林缘草坪 (已退役)
+forest_meadow 林边草甸 (已退役)
+sunny_slope 阳光草坡 (已退役)

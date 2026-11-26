@@ -1,0 +1,2 @@
+velvet_hall 红幔厅堂
+lantern_hall 红幔喜堂 (已退役)

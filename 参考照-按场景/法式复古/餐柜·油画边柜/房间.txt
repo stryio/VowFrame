@@ -1,0 +1,2 @@
+china_cabinet 古董餐柜
+painting_wall 油画边柜 (已退役)

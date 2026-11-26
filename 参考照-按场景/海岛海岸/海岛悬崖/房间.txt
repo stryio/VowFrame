@@ -1,0 +1,2 @@
+golden_cliff 海岛悬崖
+cliff_dusk 悬崖暮色
