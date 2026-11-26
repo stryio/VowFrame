@@ -1,6 +1,7 @@
 # 88API 图片生成 skill 的密钥配置
 .claude/skills/image-gen/config.json
 # 生成的图片
+output/
 outputs/
 data/
 backend/.venv/
