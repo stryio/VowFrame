@@ -1388,8 +1388,17 @@ def has_hat(outfit_id: str | None) -> bool:
 # nobody wears, and the words only said to keep it the same, so the shots draped it over one shoulder. A veil outfit now
 # says how a worn veil falls; an outfit without one says so, since with the art its words (不戴头纱) are not sent and
 # the look text (头纱清楚) drew a veil on the plain satin gown. Hats keep HAT_RULE only.
-VEIL_NEAT = ('头纱整齐对称：头纱固定在发型后方正中，左右两侧对称，纱面平顺、边缘整齐地垂落，不偏到一侧，不扭成一团或堆在一边；'
+# V7.290 (2026-11-27, user: 头纱和新娘的头方向不搭): 左右两侧对称 and 不偏到一侧 read as the picture's left and right,
+# so a turned head kept the veil where the frontal look and outfit pictures show it. The symmetry is now the bride's own,
+# and the veil turns with her head.
+VEIL_NEAT = ('头纱整齐对称：头纱固定在新娘发型后方正中，跟着她的头一起转动；左右对称是相对她自己的头，不是画面左右对称。'
+             '纱从固定点顺着重力沿背后垂落，纱面平顺、边缘整齐，不扭成一团或堆在一边；'
+             '她转头或侧脸时，头纱随之转到后脑一侧，不停留在正面参考图里的位置。'
              '镜头写了风吹、手拿或整理头纱时随动作变化，纱面仍平顺整齐。')
+# The director paragraph's shorter form of VEIL_NEAT (_director_style_paragraph).
+DIRECTOR_VEIL_NEAT = ('头纱固定在新娘发型后方正中，跟着她的头一起转动，相对她自己的头左右对称（不是画面左右对称），'
+                      '顺着重力沿背后垂落、边缘平顺；她转头或侧脸时，头纱随之转到后脑一侧，不停留在正面参考图里的位置；'
+                      '随风和手部动作自然变化。')
 NO_VEIL = '新娘不戴头纱。'
 # V7.157: a veil worn over the head (a mantilla) is not fixed behind the hair, so it has its own sentence.
 VEIL_OVER_HEAD = ('头纱罩在头顶：头纱固定在头顶正中，从头顶罩下来盖住头发，沿脸的两侧对称地垂到肩背，纱面平顺、蕾丝花边整齐，'
@@ -2629,7 +2638,7 @@ def _director_style_paragraph(style: dict, *, scene: int | None, outfit: str | N
         clothes = _clothes(style) + UPDO_STYLES.get(style['id'], '')
     veil = veil_sentence(outfit)
     if veil == VEIL_NEAT:
-        veil = '头纱固定在发型后方正中，左右对称、边缘平顺，随风和手部动作自然变化。'
+        veil = DIRECTOR_VEIL_NEAT
     headwear = (HAT_RULE + (HAT_ART_NOTE if art is not None else '')) if has_hat(outfit) else veil
     if art is not None:
         headwear += headpiece_sentence(outfit, art)
