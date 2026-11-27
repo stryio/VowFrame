@@ -14,6 +14,8 @@ interface GenerateRequest {
   /** An edit with its own service and model in Settings (hand fix "face_fix", AI face fix "face", wash "wash"):
    * list that service's models and preselect that model instead of the default model. */
   stage?: "face_fix" | "face" | "wash" | "makeup" | "look" | "preview" | "photo";
+  /** A styling candidate already identifies its single person. */
+  faceTargetChoice?: boolean;
 }
 
 const STAGE_SETTING = {
@@ -184,7 +186,7 @@ function GenerateDialog({
           </div>
         )}
 
-        {request.stage === "face" && (
+        {request.stage === "face" && request.faceTargetChoice !== false && (
           <div className="field" role="group" aria-label="修脸对象">
             <span className="field-label">修脸对象</span>
             <div className="count-options face-target-options">

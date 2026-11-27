@@ -23,7 +23,7 @@ from .aspect import PORTRAIT_RATIOS, orientation_of, ratio_for
 from .brief import Brief, BriefPatch, Plan, validate_plan
 from .db import BATCH_REFERENCE_MODES, PROMPT_LANGUAGE_DEFAULTS, STAGE_KINDS, new_id, utc_now
 from .color_grade import DEFAULT_GRADE, DEFAULT_GRADE_BY_STYLE, GRADES, grade_file
-from .face_fix import face_fix_snapshot, hand_fix_snapshot, wash_snapshot
+from .face_fix import face_fix_snapshot, hand_fix_snapshot, styling_face_fix_prompt, wash_snapshot
 from .proofs import local_folder, proof_image, remove_replaced_proof, write_if_changed
 from .face_swap import face_scores, face_swap_snapshot, FACE_SWAP_WEIGHT
 from .hand_analysis import HandAnalysisError, HandAnalysisRecord, analysis_inputs
@@ -38,7 +38,7 @@ from .prompts import HAND_FIX_PRESERVE_SOURCE, STYLING_ASPECT_RATIO
 from .prompts import pair_looks, style_makeup_colors, compose_look_prompt, OUTFIT_BY_ID, OUTFITS, STYLE_OUTFITS, DEFAULT_PREVIEW_STYLE_IDS, DETAIL_SHOT, HAIRSTYLES, HAIRSTYLE_BY_KEY, MAKEUP_COLORS, RETIRED_STYLE_IDS, POSES, POSE_BY_ID, STYLES, STYLE_BY_ID, STYLE_MAKEUP_COLORS, STYLING_VERSION, UPDO_STYLES, compose_identity_boost_moment_prompt, compose_bride_hair_prompt, JEWELRY, JEWELRY_BY_ID, STYLE_JEWELRY_SUGGESTION, compose_bride_makeup_prompt, compose_finished_makeup_prompt, compose_groom_hair_prompt, compose_groom_retouch_prompt, compose_identity_boost_prompt, compose_moment_prompt, compose_photo_prompt, compose_preview_prompt, director_scene_count, director_scene_text, has_style_art, is_faceless_shot, scene_from_prompt, shot_text_from_prompt, uses_style_art, WASH_REPAIR_PROMPT
 from .director import director_key_problem, DirectorFailed, DirectorInvalidOutput, MAX_ACTION_LENGTH, Moment, SHOT_NAMES, SHOT_SIZES, _shot_requirement, FRONT_FACES_SHOT, front_faces_facings, kept_shot_requirement, moment_dict, validate_moment, validate_moments, welcome_shot_requirement
 from .schemas import SideLook, StyleArt, Batch, BatchActionCreate, CandidateAgain, ChangePoseCreate, ChangeShotCreate, ExportCreate, ProofExportCreate, FaceFixCreate, FinishedMakeupCreate, FaceSwapCreate, GradeCreate, GradeOption, Look, LookCreate, LookOptions, Makeup, OutfitChoice, MakeupCreate, MakeupReuse, StepSkip, Model, PhotoChoice, MomentDraft, MomentDraftCreate, MomentPatch, MomentRewrite, PhotoBatchCreate, PhotoSet, PreviewCreate, ProjectCreate, ProjectDetail, ProjectPatch, ProjectSummary, RegenerateCreate, RestoreCreate, ProofExport, Settings, SettingsPatch, Slot, Style, Task, TaskStatus, VersionDetail, PropChoice
-from .schemas import FaceFixTarget, PictureEditCreate, RegeneratePrompt, StyleSource, StyleSourceVersion
+from .schemas import CandidateFaceFixCreate, FaceFixTarget, PictureEditCreate, RegeneratePrompt, StyleSource, StyleSourceVersion
 from .schemas import PhotoCollection, PhotoCollectionCreate, PhotoCollectionMembers, PhotoCollectionName
 from .photo_prep import FRONT_PHOTO_REQUIRED, FrontPose, LandmarkModelUnavailable, PhotoRejected
 from .storage import asset_path, image_format, save_image, save_style_art_image
@@ -3448,6 +3448,50 @@ def edit_style_source(style_id: str, room_id: str, outfit_id: str, kind: str, re
             asset_path(config, annotation_path).unlink(missing_ok=True)
     request.app.state.task_manager.notify()
     return {'id': version_id}
+
+
+@router.post('/styling/{table}/{candidate_id}/face-fix', response_model=Look | Makeup, status_code=201)
+def face_fix_candidate(table: Literal['looks', 'makeups'], candidate_id: str, body: CandidateFaceFixCreate,
+                       request: Request, response: Response):
+    fingerprint = hashlib.sha256(json.dumps(
+        ['face_fix', table, candidate_id, body.source_asset_id, body.model], separators=(',', ':'),
+    ).encode()).hexdigest()
+    get_candidate, problem_for, candidate_response = ((_get_look, look_problem, look_response) if table == 'looks'
+                                                        else (_get_makeup, makeup_problem, makeup_response))
+    problems = LOOK_PROBLEM_MESSAGES if table == 'looks' else MAKEUP_PROBLEM_MESSAGES
+    with request.app.state.db.connect(write=True) as conn:
+        existing = conn.execute(f'SELECT * FROM {table} WHERE client_request_id=? LIMIT 1',
+                                (body.client_request_id,)).fetchone()
+        if existing is not None:
+            snapshot = json.loads(existing['regional_edit_snapshot']) if existing['regional_edit_snapshot'] else {}
+            if snapshot.get('request_fingerprint') != fingerprint:
+                error(409, 'request_conflict', '这个请求编号已经用于其他编辑，请重新提交')
+            response.status_code = 200
+            return candidate_response(get_project(conn, existing['project_id']), existing)
+        candidate = get_candidate(conn, candidate_id)
+        project = get_project(conn, candidate['project_id'])
+        problem = problem_for(project, candidate)
+        if problem is not None:
+            error(409, 'candidate_unusable', problems[problem])
+        if candidate['image_asset_id'] != body.source_asset_id:
+            error(409, 'source_changed', '候选照片已改变，请刷新后重新修脸')
+        # source_asset_id on a candidate is the prepared upload, even after makeup, hair and earlier edits.
+        for asset_id in (body.source_asset_id, candidate['source_asset_id']):
+            asset = conn.execute('SELECT file_path FROM image_assets WHERE id=?', (asset_id,)).fetchone()
+            if asset is None or not asset_path(request.app.state.config, asset['file_path']).is_file():
+                error(409, 'reference_missing', '候选图或原始裁剪照片文件缺失，暂时无法修脸')
+        provider, model = _edit_choice(request, 'face', body.model)
+        snapshot = {'operation': 'face_fix', 'provider': provider, 'aspect_ratio': '1:1', 'resolution': '1K',
+                    'gpt_quality': request.app.state.db.gpt_quality_for(model), 'prompt': styling_face_fix_prompt(),
+                    'source_asset_id': body.source_asset_id, 'reference_asset_id': candidate['source_asset_id'],
+                    'request_fingerprint': fingerprint}
+        now = utc_now()
+        edit_id = queue_candidate_edit(conn, table, candidate, model, body.client_request_id,
+                                       json.dumps(snapshot, ensure_ascii=False), now)
+        conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project['id']))
+        result = candidate_response(project, get_candidate(conn, edit_id))
+    request.app.state.task_manager.notify()
+    return result
 
 
 @router.post('/styling/{table}/{candidate_id}/regional-edit', response_model=Look | Makeup, status_code=201)

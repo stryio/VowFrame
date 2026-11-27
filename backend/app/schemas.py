@@ -157,6 +157,12 @@ class LookItem(InputModel):
     jewelry_id: str | None = None
 
 
+class CandidateFaceFixCreate(InputModel):
+    client_request_id: str = Field(min_length=1, max_length=128)
+    source_asset_id: str = Field(min_length=1)
+    model: str | None = None
+
+
 class LookCreate(InputModel):
     client_request_id: str = Field(min_length=1)
     person: Literal['a', 'b']
@@ -610,6 +616,8 @@ class Look(BaseModel):
     makeup_skipped: bool = False
     hair_skipped: bool = False
     regional_edited: bool = False
+    face_fixed: bool = False
+    edit_source_asset_id: str | None = None
 
 
 class Makeup(BaseModel):
@@ -650,6 +658,8 @@ class Makeup(BaseModel):
     # V7.126: the step was skipped: this is the uploaded photo itself, with no edit.
     skipped: bool = False
     regional_edited: bool = False
+    face_fixed: bool = False
+    edit_source_asset_id: str | None = None
 
 
 class HairstyleOption(BaseModel):

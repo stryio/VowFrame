@@ -884,6 +884,35 @@ function PersonLooks({
 
   const { again, loading: againLoading, dialog: againDialog } = useAgainDialog(act);
 
+  const { ask: askFaceFix, dialog: faceFixDialog } = useGenerateDialog();
+  const [faceFixBusy, setFaceFixBusy] = useState(false);
+  const faceFixPending = useRef(false);
+  const fixCandidate = async (kind: "looks" | "makeups", candidate: Look | Makeup) => {
+    if (!candidate.usable || !candidate.asset_id || faceFixPending.current) return;
+    faceFixPending.current = true;
+    setFaceFixBusy(true);
+    setViewingId(null);
+    try {
+      const choice = await askFaceFix({
+        title: `AI 修脸 · ${kind === "looks" ? lookLabel(candidate as Look) : `${noun} ${makeupCode(candidate as Makeup)}`}`,
+        message: "以这位新人原始裁剪好的照片为长相参考，局部校正脸部，保留当前妆容、肤色和光线。按一次 1K 修图计费，结果作为新候选出现，对比满意后再选用。",
+        taskCount: 1,
+        stage: "face",
+        faceTargetChoice: false,
+        confirmText: "开始修脸",
+      });
+      if (!choice) return;
+      await api.faceFixCandidate(kind, candidate.id, candidate.asset_id, choice.model);
+      toast.info("已开始 AI 修脸，完成后会出现新候选");
+      await refresh();
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      faceFixPending.current = false;
+      setFaceFixBusy(false);
+    }
+  };
+
   const generate = async (list: LookItem[]) => {
     setSubmitting(true);
     await act(() => api.createLooks(project.id, which, list, style?.id));
@@ -913,6 +942,8 @@ function PersonLooks({
         options={options}
         act={act}
         onRegionalEdit={setEditing}
+        onFaceFix={(makeup) => fixCandidate("makeups", makeup)}
+        faceFixBusy={faceFixBusy}
         fitsStyle={(look) => look.hair_skipped || hairstyles.some((item) => item.id === look.hairstyle_id)}
       />
 
@@ -1026,12 +1057,12 @@ function PersonLooks({
                   <strong>{lookLabel(look)}</strong>
                   {sourceMakeup && <span className="muted">使用{noun} {makeupCode(sourceMakeup)}</span>}
                   {look.model && <span className="muted">模型：{look.model}</span>}
-                  {look.regional_edited && <span className="muted">局部编辑</span>}
+                  {look.regional_edited && <span className="muted">{look.face_fixed ? "AI 修脸 · 参考原始裁剪照" : "局部编辑"}</span>}
                   {look.hair_skipped && !look.regional_edited && <span className="muted">跳过了发型，就是选用的那张{noun}</span>}
-                  {look.makeup_skipped && <span className="muted">{role === "bride" ? "没有化妆，是本人照片里的妆" : "没有修脸，是本人照片"}</span>}
+                  {look.makeup_skipped && !look.face_fixed && <span className="muted">{role === "bride" ? "没有化妆，是本人照片里的妆" : "没有修脸，是本人照片"}</span>}
                   {look.status === "ready" && (
                     <span className="muted" title={faceRoleScoreText(look.face_score, look.lvface_face_score, faceScoreModel) ? undefined : SCORE_MISSING_HINT}>
-                      发型后 {faceScoreLabel(look, look.face_score, look.lvface_face_score, faceScoreModel)}
+                      {look.face_fixed ? "修脸后" : "发型后"} {faceScoreLabel(look, look.face_score, look.lvface_face_score, faceScoreModel)}
                       {faceRoleScoreText(look.makeup_face_score, look.lvface_makeup_face_score, faceScoreModel) &&
                         `（${role === "bride" ? "化妆" : "修脸"}后 ${faceRoleScoreText(look.makeup_face_score, look.lvface_makeup_face_score, faceScoreModel)}）`}
                     </span>
@@ -1104,7 +1135,11 @@ function PersonLooks({
                       </button>
                     )}
                     {look.usable && look.asset_id && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => editLook(look)}>局部编辑…</button>
+                      <>
+                        <button className="btn btn-ghost btn-sm" disabled={faceFixBusy}
+                          onClick={() => fixCandidate("looks", look)}>AI 修脸…</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => editLook(look)}>局部编辑…</button>
+                      </>
                     )}
                     {look.status === "ready" && look.usable && !look.hair_skipped && !look.regional_edited && (
                       <button
@@ -1133,10 +1168,11 @@ function PersonLooks({
         <CompareView
           title={`${title} · ${lookLabel(viewing)}`}
           aligned
+          withReferences={!viewing.face_fixed}
           onClose={() => setViewingId(null)}
           items={[
             { key: "source", assetId: viewing.source_asset_id, title: "上传的照片", subtitle: "", actions: [] },
-            ...(viewing.makeup_asset_id
+            ...(viewing.makeup_asset_id && !viewing.face_fixed
               ? [
                   {
                     key: "makeup",
@@ -1148,19 +1184,26 @@ function PersonLooks({
                   },
                 ]
               : []),
+            ...(viewing.face_fixed && viewing.edit_source_asset_id
+              ? [{ key: "before-fix", assetId: viewing.edit_source_asset_id, title: "修脸前", subtitle: "", actions: [] }]
+              : []),
             {
               key: "look",
               assetId: viewing.asset_id,
               title: lookLabel(viewing),
               subtitle: faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)
                 ? `与上传照片比较：${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : "",
-              actions: viewing.usable ? [{ label: "局部编辑…", onSelect: () => editLook(viewing) }] : [],
+              actions: viewing.usable ? [
+                { label: "AI 修脸…", onSelect: () => fixCandidate("looks", viewing) },
+                { label: "局部编辑…", onSelect: () => editLook(viewing) },
+              ] : [],
             },
           ]}
         />
       )}
       {editing && <RegionalEditDialog candidate={editing} onClose={() => setEditing(null)} onChanged={refresh} />}
       {againDialog}
+      {faceFixDialog}
     </div>
   );
 }
@@ -1177,6 +1220,8 @@ function MakeupPicker({
   options,
   act,
   onRegionalEdit,
+  onFaceFix,
+  faceFixBusy,
   fitsStyle,
 }: {
   project: ProjectDetail;
@@ -1187,6 +1232,8 @@ function MakeupPicker({
   options: LookOptions;
   act: (operation: () => Promise<unknown>) => Promise<void>;
   onRegionalEdit: (candidate: RegionalEditCandidate) => void;
+  onFaceFix: (candidate: Makeup) => Promise<void>;
+  faceFixBusy: boolean;
   /** Whether a hairstyle photo can be used by this style (an updo style takes only updos). */
   fitsStyle: (look: Look) => boolean;
 }) {
@@ -1199,6 +1246,10 @@ function MakeupPicker({
     if (!makeup.usable || !makeup.asset_id) return;
     setViewingId(null);
     onRegionalEdit({ kind: "makeups", id: makeup.id, assetId: makeup.asset_id });
+  };
+  const fixMakeup = (makeup: Makeup) => {
+    setViewingId(null);
+    return onFaceFix(makeup);
   };
   const { again, loading: againLoading, dialog: againDialog } = useAgainDialog(act);
   const noun = role === "bride" ? "妆容" : "修脸照";
@@ -1368,7 +1419,7 @@ function MakeupPicker({
                   <strong>{label(makeup)}</strong>
                   {makeup.model && <span className="muted">模型：{makeup.model}</span>}
                   {makeup.regional_edited ? (
-                    <span className="muted">局部编辑</span>
+                    <span className="muted">{makeup.face_fixed ? "AI 修脸 · 参考原始裁剪照" : "局部编辑"}</span>
                   ) : makeup.skipped ? (
                     <span className="muted">跳过了{step}，没有修图</span>
                   ) : (
@@ -1391,7 +1442,11 @@ function MakeupPicker({
                       </button>
                     )}
                     {makeup.usable && makeup.asset_id && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => editMakeup(makeup)}>局部编辑…</button>
+                      <>
+                        <button className="btn btn-ghost btn-sm" disabled={faceFixBusy}
+                          onClick={() => fixMakeup(makeup)}>AI 修脸…</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => editMakeup(makeup)}>局部编辑…</button>
+                      </>
                     )}
                     {makeup.status === "ready" && makeup.usable && !makeup.skipped && !makeup.regional_edited && (
                       <button
@@ -1442,7 +1497,7 @@ function MakeupPicker({
                     <strong>{label(makeup)}</strong>
                     <span className="muted">来自「{makeup.makeup_style_name}」</span>
                     {makeup.makeup_color_name && <span className="muted">{makeup.makeup_color_name}</span>}
-                    <span className="muted">{makeup.regional_edited ? "局部编辑" : makeup.skipped ? `跳过了${step}，是上传的照片` : retouchSummary(makeup.retouch_settings)}</span>
+                    <span className="muted">{makeup.face_fixed ? "AI 修脸 · 参考原始裁剪照" : makeup.regional_edited ? "局部编辑" : makeup.skipped ? `跳过了${step}，是上传的照片` : retouchSummary(makeup.retouch_settings)}</span>
                     {makeup.remove_glasses && <span className="muted">已摘眼镜</span>}
                     {makeup.status === "ready" &&
                       <span className="muted" title={faceRoleScoreText(makeup.face_score, makeup.lvface_face_score, faceScoreModel) ? undefined : SCORE_MISSING_HINT}>相似度 {faceScoreLabel(makeup, makeup.face_score, makeup.lvface_face_score, faceScoreModel)}</span>}
@@ -1467,16 +1522,23 @@ function MakeupPicker({
               : `新娘 · ${viewing.style_id === style.id ? style.name : viewing.makeup_style_name} · ${label(viewing)}`
           }
           aligned
+          withReferences={!viewing.face_fixed}
           onClose={() => setViewingId(null)}
           items={[
             { key: "source", assetId: viewing.source_asset_id, title: "上传的照片", subtitle: "", actions: [] },
+            ...(viewing.face_fixed && viewing.edit_source_asset_id
+              ? [{ key: "before-fix", assetId: viewing.edit_source_asset_id, title: "修脸前", subtitle: "", actions: [] }]
+              : []),
             {
               key: "makeup",
               assetId: viewing.asset_id,
               title: label(viewing),
-              subtitle: viewing.regional_edited ? "局部编辑" : viewing.skipped ? `跳过了${step}，没有修图` : `${makeupPresetLabel(viewing.role, viewing.makeup_level)} · ${retouchSummary(viewing.retouch_settings)}${viewing.remove_glasses ? " · 已摘眼镜" : ""}${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel) ? ` · ${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : ""}`,
+              subtitle: viewing.face_fixed ? "AI 修脸 · 参考原始裁剪照" : viewing.regional_edited ? "局部编辑" : viewing.skipped ? `跳过了${step}，没有修图` : `${makeupPresetLabel(viewing.role, viewing.makeup_level)} · ${retouchSummary(viewing.retouch_settings)}${viewing.remove_glasses ? " · 已摘眼镜" : ""}${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel) ? ` · ${faceScoreLabel(viewing, viewing.face_score, viewing.lvface_face_score, faceScoreModel)}` : ""}`,
               actions: viewing.usable && viewing.style_id === styleId
-                ? [{ label: "局部编辑…", onSelect: () => editMakeup(viewing) }] : [],
+                ? [
+                  { label: "AI 修脸…", onSelect: () => fixMakeup(viewing) },
+                  { label: "局部编辑…", onSelect: () => editMakeup(viewing) },
+                ] : [],
             },
           ]}
         />

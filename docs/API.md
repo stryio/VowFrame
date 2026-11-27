@@ -903,6 +903,16 @@ POST 使用设置中的 AI 导演服务和支持图片输入的模型，发送�
 
 ### 化妆和正面造型的局部编辑
 
+`POST /api/styling/{table}/{candidate_id}/face-fix` 支持对 `makeups` 和正面 `looks` 候选做 AI 修脸。
+JSON 请求包含 `client_request_id`、当前候选图片的 `source_asset_id`，以及可选的 `model`。
+长相参考固定为候选记录里的原始裁剪照片，即候选响应的 `source_asset_id`。请求字段指向待编辑图，候选响应字段指向本人原照。
+每次只修该候选中的一张人脸，发出 `[干净裁图, 标红裁图, 本人原始裁剪照]`，按一次 1K 编辑计费。
+提示词以候选图保留妆容、肤色、表情、光线和摘眼镜效果，依据本人原照校正五官结构。
+脸部选区使用现有分割和回贴流程，结果保持候选图尺寸。没有清晰的单人人脸时，在调用图片模型前失败。
+成功排队返回 `201 Makeup` 或 `201 Look`，相同请求返回同一候选和 `200`，请求编号冲突时返回 `409 request_conflict`。
+原图和原选用状态保留，新结果为 `regional_edited: true`、`face_fixed: true` 的候选，`edit_source_asset_id` 指向修脸前的候选图。
+新结果重新计算相似度，由用户对比并手动选用。重试与连续修脸始终使用最初的裁剪照，重试沿用记录的服务、模型、质量和提示词。
+
 `POST /api/styling/{table}/{candidate_id}/regional-edit`：`table` 为 `makeups` 或 `looks`。
 使用上面的表单，将 `source_version_id` 换成候选的 `asset_id`（字段名 `source_asset_id`），不提交手部诊断。
 成功返回 `201 Makeup` 或 `201 Look`，重复提交同一请求返回 `200`。结果另存为 `regional_edited: true` 的候选，

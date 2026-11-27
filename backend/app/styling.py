@@ -40,6 +40,7 @@ V4.0 tasks recorded 'styling' instead and styled each photo per style when they 
 automatic styling is retired.
 """
 
+import json
 from pathlib import Path
 
 from PIL import Image
@@ -372,6 +373,7 @@ def reuse_makeup(conn, project, makeup, style_id: str) -> str:
 def makeup_response(project, makeup) -> dict:
     color = MAKEUP_COLOR_BY_ID.get(makeup['makeup_color'])
     problem = makeup_problem(project, makeup)
+    edit = json.loads(makeup['regional_edit_snapshot']) if makeup['regional_edit_snapshot'] else {}
     return {
         'id': makeup['id'], 'person': makeup['person'], 'role': makeup['role'], 'style_id': makeup['style_id'],
         'candidate_number': makeup['candidate_number'],
@@ -391,6 +393,8 @@ def makeup_response(project, makeup) -> dict:
         'created_at': makeup['created_at'],
         'skipped': bool(makeup['skipped']),
         'regional_edited': makeup['regional_edit_snapshot'] is not None,
+        'face_fixed': edit.get('operation') == 'face_fix',
+        'edit_source_asset_id': edit.get('source_asset_id'),
     }
 
 
@@ -548,6 +552,7 @@ def look_response(project, look) -> dict:
     hairstyle = HAIRSTYLE_BY_KEY.get((look['role'], look['hairstyle_id']))
     color = MAKEUP_COLOR_BY_ID.get(look['makeup_color']) if look['makeup_color'] else None
     problem = look_problem(project, look)
+    edit = json.loads(look['regional_edit_snapshot']) if look['regional_edit_snapshot'] else {}
     return {
         'id': look['id'], 'person': look['person'], 'role': look['role'], 'style_id': look['style_id'],
         'candidate_number': look['candidate_number'],
@@ -571,6 +576,8 @@ def look_response(project, look) -> dict:
         'makeup_style_id': makeup_style_of(look) if look['role'] == 'bride' else None,
         'makeup_skipped': bool(look['makeup_skipped']), 'hair_skipped': bool(look['hair_skipped']),
         'regional_edited': look['regional_edit_snapshot'] is not None,
+        'face_fixed': edit.get('operation') == 'face_fix',
+        'edit_source_asset_id': edit.get('source_asset_id'),
     }
 
 

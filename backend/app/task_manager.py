@@ -223,7 +223,8 @@ class TaskManager:
         own step, the one it was made with."""
         if table in ('looks', 'makeups'):
             service, default_model = self.db.get_edit_choice('look' if table == 'looks' else 'makeup')
-            return row.get('provider') or service, row.get('model') or default_model
+            edit = json.loads(row['regional_edit_snapshot']) if row.get('regional_edit_snapshot') else {}
+            return edit.get('provider') or row.get('provider') or service, row.get('model') or default_model
         if table == 'style_source_versions':
             return row['provider'], row['model']
         if row.get('regenerate_mode') == 'grade':
@@ -848,6 +849,8 @@ class TaskManager:
 
     async def _edit_candidate_region(self, candidate: dict, model: str) -> bytes:
         snapshot = json.loads(candidate['regional_edit_snapshot'])
+        if snapshot.get('operation') == 'face_fix':
+            return await self._edit_candidate_face(snapshot, model)
         kind = snapshot['annotation_kind']
         with self.db.connect() as conn:
             source = self._asset_file(conn, snapshot['source_asset_id'])
@@ -856,6 +859,40 @@ class TaskManager:
             raise GeneratorError(OutcomeKind.REJECTED, '原图或标记文件缺失，无法局部编辑', error_code='reference_missing')
         return await self._regional_edit_image(source, annotation, snapshot['prompt'], model, snapshot['aspect_ratio'],
                                                kind, {'provider': snapshot['provider']})
+
+    async def _edit_candidate_face(self, snapshot: dict, model: str) -> bytes:
+        with self.db.connect() as conn:
+            source = self._asset_file(conn, snapshot['source_asset_id'])
+            reference = self._asset_file(conn, snapshot['reference_asset_id'])
+        if source is None or reference is None:
+            raise GeneratorError(OutcomeKind.REJECTED, '候选图或原始裁剪照片缺失，无法修脸', error_code='reference_missing')
+        picture, faces = await asyncio.to_thread(self._face_fix_candidates, source)
+        if len(faces) != 1:
+            raise GeneratorError(OutcomeKind.REJECTED, '候选图需要有一张清晰的单人人脸，无法确认修脸位置',
+                                 error_code='face_not_found')
+        try:
+            region = await asyncio.to_thread(face_edit_region, picture, faces, 0, self._face_parser)
+        except FaceParseError as error:
+            raise GeneratorError(OutcomeKind.REJECTED, str(error), error_code=error.code) from error
+        if region.getbbox() is None:
+            raise GeneratorError(OutcomeKind.REJECTED, '无法分离清晰的脸部区域，请换一张候选图', error_code='face_not_found')
+        crop = await asyncio.to_thread(prepare_crop_edit, picture, region)
+        with tempfile.TemporaryDirectory(prefix='vowframe-styling-face-') as folder:
+            clean, marked = Path(folder) / 'crop.png', Path(folder) / 'crop-marked.png'
+            clean.write_bytes(crop.clean)
+            marked.write_bytes(crop.marked)
+            extra = {'provider': snapshot['provider'], 'resolution': snapshot['resolution']}
+            if snapshot.get('gpt_quality'):
+                extra['quality'] = snapshot['gpt_quality']
+            content = await asyncio.to_thread(self.generator.generate_image, [clean, marked, reference],
+                                              snapshot['prompt'], model, snapshot['aspect_ratio'], **extra)
+        try:
+            await asyncio.to_thread(merge_crop_edit, picture, region, crop.box, content, face_edit=True)
+        except ValueError as error:
+            raise GeneratorError(OutcomeKind.REJECTED, str(error), error_code='invalid_edit_result') from error
+        output = io.BytesIO()
+        picture.save(output, 'PNG')
+        return output.getvalue()
 
     async def _execute_look(self, look: dict):
         """Edit an uploaded photo into a look candidate the user asked for, kept as it comes back (V7.0).

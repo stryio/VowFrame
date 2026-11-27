@@ -185,6 +185,8 @@ export interface Look {
   id: string;
   candidate_number: number;
   regional_edited: boolean;
+  face_fixed: boolean;
+  edit_source_asset_id: string | null;
   person: "a" | "b";
   role: Role;
   /** The style a bride look was made for; null for the groom's (shared by every style) and older looks. */
@@ -259,6 +261,8 @@ export interface Makeup {
   id: string;
   candidate_number: number;
   regional_edited: boolean;
+  face_fixed: boolean;
+  edit_source_asset_id: string | null;
   person: "a" | "b";
   /** V7.22: the groom's retouched photo has no style or colour and serves every style. */
   role: Role;
@@ -844,6 +848,10 @@ export const api = {
   regionalEdit: (slotId: string, data: FormData) => request<Batch>(`/slots/${slotId}/regional-edit`, { method: "POST", body: data }),
   regionalEditCandidate: (kind: "looks" | "makeups", id: string, data: FormData) =>
     request<Look | Makeup>(`/styling/${kind}/${id}/regional-edit`, { method: "POST", body: data }),
+  faceFixCandidate: (kind: "looks" | "makeups", id: string, sourceAssetId: string, model: string) =>
+    request<Look | Makeup>(`/styling/${kind}/${id}/face-fix`, json("POST", {
+      client_request_id: crypto.randomUUID(), source_asset_id: sourceAssetId, model,
+    })),
   analyzeHands: (slotId: string, data: FormData) => request<HandAnalysis>(`/slots/${slotId}/hand-analysis`, { method: "POST", body: data }),
   settings: () => request<Settings>("/settings"),
   updateSettings: (patch: Partial<Settings>) => request<Settings>("/settings", json("PATCH", patch)),
