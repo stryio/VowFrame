@@ -87,7 +87,7 @@ SQLite 的 `app_settings` 键值表中，并会影响之后新建的拍组任务
 | 环境变量 | 默认值 |
 | --- | --- |
 | `VOWFRAME_DATA_DIR` | 仓库的 `data/` 目录 |
-| `VOWFRAME_MAX_CONCURRENCY` | `4`（每个「接口 + 模型」各自的同时请求数，不是全局总数） |
+| `VOWFRAME_MAX_CONCURRENCY` | `4`（每个「接口 + 模型」各自的同时请求数，不是全局总数；PPTOKEN 的 gpt-image 模型固定最多 2，见 `task_manager.LANE_LIMITS`） |
 | `VOWFRAME_GENERATOR` | 覆盖本地文件中的 `generator`；文件缺失时为 `mock` |
 | `VOWFRAME_MOCK_DELAY` | `2` 秒 |
 | `VOWFRAME_LOCAL_CONFIG` | 仓库的 `backend/config.local.json`；可指定其他配置文件路径 |

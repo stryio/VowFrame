@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 LIGHT_REFERENCE = Path(__file__).parent / 'assets' / 'makeup_light_reference.png'
 # Pictures per face-scoring run.
 SCORE_CHUNK = 20
+# Request limits lower than max_concurrency for some (service, model prefix) pairs; each model still counts on its own.
+LANE_LIMITS = {('pptoken', 'gpt-image'): 2}
 # How much less alike (ArcFace cosine similarity) an AI face fix may make a person before the original is kept (V7.5):
 # small differences are measurement noise, not a worse face.
 FACE_FIX_TOLERANCE = 0.02
@@ -241,8 +243,13 @@ class TaskManager:
         counts: dict[tuple[str, str], int] = {}
         for lane in self._job_lanes.values():
             counts[lane] = counts.get(lane, 0) + 1
-        blocked = {lane for lane, count in counts.items() if count >= self.config.max_concurrency}
+        blocked = {lane for lane, count in counts.items() if count >= self._lane_limit(lane)}
         return blocked | {lane for lane, until in self._backoff.items() if until > now}
+
+    def _lane_limit(self, lane: tuple[str, str]) -> int:
+        service, model = lane
+        limits = [limit for (s, prefix), limit in LANE_LIMITS.items() if s == service and model.startswith(prefix)]
+        return min([self.config.max_concurrency, *limits])
 
     def _back_off(self, lane: tuple[str, str], retry_after: float | None):
         """A rate limit pauses only the (service, model) pair that was limited."""
