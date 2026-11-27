@@ -164,8 +164,10 @@ export interface StyleSourceVersion {
 export interface Room {
   id: string;
   name: string;
-  /** image_url is null while an area other than the main one is not made yet (V7.38). */
+  /** image_url: the main picture for the first area; for another, its angle added in the library (V7.279), else null. */
   areas: { name: string; image_url: string | null }[];
+  /** The art follows the main picture's staging; such a room takes no angles (V7.279). */
+  placed?: boolean;
   scene_source?: StyleSource | null;
   source_previews?: Record<string, {
     scene_url: string; product_url: string;
@@ -773,7 +775,15 @@ export interface LibraryItem {
   /** For the studio only: why this design fits the request. */
   note: string;
   outfit: { bride: string; groom: string; headwear: string } | null;
-  room: { mode: "scene" | "studio"; layout: string; area: LibraryArea | null; extra_boxes: number[][] } | null;
+  room: {
+    mode: "scene" | "studio";
+    layout: string;
+    area: LibraryArea | null;
+    extra_boxes: number[][];
+    /** V7.279: an angle of this existing room; base_area is the word-only area it gives a picture to, null for a new area. */
+    base_room?: string | null;
+    base_area?: number | null;
+  } | null;
   image_url: string | null;
   /** The cleaned reference that is sent to the image model (people blurred in scene mode). */
   reference_url: string | null;
@@ -944,13 +954,18 @@ export const api = {
   createLibraryOutfit: (input: { style_ids: string[]; request: string; source_brief_id?: string | null }) =>
     request<LibraryItem>("/library/outfits", json("POST", input)),
   /** Uploads one reference; in scene mode the people are blurred locally before anything is sent. */
-  createLibraryRoom: (input: { style_id: string; request: string; mode: "scene" | "studio"; reference: File; source_brief_id?: string | null }) => {
+  createLibraryRoom: (input: {
+    style_id: string; request: string; mode: "scene" | "studio"; reference: File; source_brief_id?: string | null;
+    base_room?: string | null; base_area?: number | null;
+  }) => {
     const form = new FormData();
     form.append("style_id", input.style_id);
     form.append("request", input.request);
     form.append("mode", input.mode);
     form.append("reference", input.reference);
     if (input.source_brief_id) form.append("source_brief_id", input.source_brief_id);
+    if (input.base_room) form.append("base_room", input.base_room);
+    if (input.base_area) form.append("base_area", String(input.base_area));
     return request<LibraryItem>("/library/rooms", { method: "POST", body: form });
   },
   setLibraryBoxes: (id: string, boxes: number[][]) => request<LibraryItem>(`/library/${id}/reference-boxes`, json("POST", { boxes })),

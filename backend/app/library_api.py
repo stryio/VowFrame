@@ -38,8 +38,11 @@ def create_outfit(body: OutfitCreate, library: Store):
 def create_room(library: Store, style_id: Annotated[str, Form()],
                 mode: Annotated[Mode, Form()], reference: Annotated[UploadFile, File()],
                 request: Annotated[RoomRequestText, Form()] = '',
-                source_brief_id: Annotated[str | None, Form()] = None):
-    return library.create_room(style_id, request, mode, reference.file, source_brief_id)
+                source_brief_id: Annotated[str | None, Form()] = None,
+                base_room: Annotated[str | None, Form()] = None,
+                base_area: Annotated[int | None, Form()] = None):
+    """base_room, base_area (V7.279): an angle of an existing room, for one of its word-only areas or a new one."""
+    return library.create_room(style_id, request, mode, reference.file, source_brief_id, base_room, base_area)
 
 
 @router.get('/{item_id}', response_model=LibraryItem)

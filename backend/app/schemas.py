@@ -431,7 +431,7 @@ class Model(BaseModel):
 
 class RoomAreaBrief(BaseModel):
     name: str
-    # The room's main picture for area 1; null for the other areas, which have no picture of their own (V7.50).
+    # The room's main picture for area 1; for another area its angle added in the library (V7.279), else null (V7.50).
     image_url: str | None = None
 
 
@@ -447,6 +447,8 @@ class RoomBrief(BaseModel):
     id: str
     name: str
     areas: list[RoomAreaBrief]
+    # The room's art follows its main picture's staging (rooms.RoomArea.placed); V7.279: it takes no angles.
+    placed: bool = False
     source_previews: dict[str, StyleArtSourcePreview] = Field(default_factory=dict)
     scene_source: StyleSource | None = None
 

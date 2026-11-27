@@ -251,7 +251,7 @@ def test_the_bride_look_wears_the_styles_makeup_and_the_shot_copies_it(app_facto
         client.patch(f"/api/projects/{project['id']}", json={'makeup_level': 'refined'})
         batch = preview_batch(client, project['id'], request_id='makeup', style_ids=['flower_house'])
         wait_batch(client, batch['id'])
-        look = next(call[1] for call in app.state.stylist.calls if '新娘婚礼当天化好妆' in call[1])
+        look = next(call[1] for call in app.state.stylist.calls if '这一步只化妆、修整皮肤' in call[1])
         assert '新娘化妆色饱满、层次鲜明、细节精致的影楼婚礼新娘妆' in look and '新娘妆色：眼影用蜜桃杏和暖橘棕' in look
         paragraphs = batch_tasks(client, batch['id'])[0]['prompt'].split('\n\n')
         assert '造型照就是两人婚礼当天化好妆、做好发型后的样子' in paragraphs[1] and '新娘化妆色饱满、层次鲜明、细节精致的影楼婚礼新娘妆' not in paragraphs[1]

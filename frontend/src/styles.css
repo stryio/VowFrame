@@ -2788,6 +2788,7 @@ button.status-chip {
 .library-image { position: relative; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-muted); }
 .library-image img { display: block; width: 100%; }
 .library-image-empty { aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; }
+.library-angle-main { display: block; max-width: 360px; width: 100%; margin-top: 6px; border-radius: var(--radius-sm); }
 .library-image-running {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(250, 248, 245, 0.75); font-weight: 500;

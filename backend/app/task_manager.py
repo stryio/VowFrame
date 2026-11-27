@@ -33,8 +33,8 @@ from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART
                       STYLING_ASPECT_RATIO, compose_look_prompt, uses_light_reference, is_faceless_shot, style_art_product_prompt,
                       style_art_scene_prompt, style_art_spatial_brief, placed_art_combine_prompt)
 from .storage import asset_path, jpeg_copy, save_image, save_room_area_image, save_style_art_image
-from .rooms import get_room, main_image, room_image_version, room_placed
-from .style_art import (PLACED_ART_ASPECT_RATIO, STYLE_ART_4K_MIN_PIXELS, STYLE_ART_SHOT_LONG_EDGE, art_area,
+from .rooms import area_image, get_room, room_image_version, room_placed
+from .style_art import (PLACED_ART_ASPECT_RATIO, STYLE_ART_4K_MIN_PIXELS, STYLE_ART_SHOT_LONG_EDGE, art_area, art_sources,
                         art_files_present, art_pending, canonical_props, current_style_art, failed_style_art,
                         marked_style_art_scene, master_source, outfit_product_image, project_art_asset, shared_product,
                         source_key, style_art_master_resolution)
@@ -617,9 +617,11 @@ class TaskManager:
         """Combine the outfit picture and empty scene, generating missing inputs if needed.
 
         Waiting shots share one result, and retries reuse inputs saved before the failure.
-        A room uses its main picture and shares the outfit picture with other rooms even on a fresh combine.
+        A room uses its main picture (V7.279: an angle area its own picture) and shares the outfit picture with other
+        rooms even on a fresh combine.
         """
-        area = art_area(room, area)  # V7.50: one art per room, of its main picture
+        sources = art_sources(style_id, room, area, sources)
+        area = art_area(style_id, room, area)  # V7.50: one art per room, of its main picture; V7.279: or per angle
         placed = room_placed(style_id, room)
         props = '' if placed else canonical_props(props)
         master_resolution = style_art_master_resolution(style_id, outfit_id, room) if use_master else None
@@ -668,8 +670,8 @@ class TaskManager:
             try:
                 paths = {}
                 if room is not None and not kept['scene_path']:
-                    # The room's main picture is the empty scene: copied into the art's folder.
-                    scene = main_image(style_id, room)
+                    # The room's main picture (or the angle's own) is the empty scene: copied into the art's folder.
+                    scene = area_image(style_id, room, area)
                     content = await asyncio.to_thread(scene.read_bytes)
                     kept['scene_path'] = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'scene', content)
                     with self.db.connect(write=True) as conn:
@@ -701,7 +703,7 @@ class TaskManager:
                                                               resolution=master_resolution or '2K')
                 else:
                     combined = await self._combine_legacy_art(art_id, style_id, room, outfit_id, props, paths, combine_choice,
-                                                              what, aspect, prompt_language)
+                                                              what, aspect, prompt_language, area=area)
                 shot_reference_path = None
                 if master_resolution:
                     reference = await asyncio.to_thread(self._master_shot_reference, combined)
@@ -727,7 +729,7 @@ class TaskManager:
                 return dict(conn.execute('SELECT * FROM style_arts WHERE id=?', (art_id,)).fetchone())
 
     async def _combine_legacy_art(self, art_id, style_id, room, outfit_id, props, paths, combine_choice, what, aspect,
-                                  prompt_language):
+                                  prompt_language, *, area: int | None = None):
         scene_scale = 0.6
         inputs = []
         for column, name, scale in (('product_path', 'product_ref', None), ('scene_path', 'scene_ref', scene_scale)):
@@ -738,7 +740,7 @@ class TaskManager:
             if self.director is None:
                 raise DirectorFailed('请先配置 AI 导演的文字服务')
             points = await asyncio.to_thread(self.director.plan_style_art, inputs[1], inputs[0],
-                                             style_art_spatial_brief(style_id, room))
+                                             style_art_spatial_brief(style_id, room, area))
         except DirectorFailed as error:
             raise GeneratorError(OutcomeKind.REJECTED, f'服饰场景选位失败。{error.reason}',
                                  error_code='style_art_placement_failed') from error
@@ -746,7 +748,8 @@ class TaskManager:
         marked_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'placement_ref', marked)
         inputs.append(asset_path(self.config, marked_path))
         # V7.52: the art has one shape, whatever the scene's (V7.49 gave it the scene's, 16:9 for a room); 4:3 since V7.141.
-        combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1], room=room, props=props, outfit_id=outfit_id)
+        combine_prompt = style_art_combine_prompt(style_id, model_id=combine_choice[1], room=room, props=props, outfit_id=outfit_id,
+                                                  area=area)
         return await self._style_art_request(inputs, combine_prompt, combine_choice, f'{what} combine',
                                              aspect, prompt_language=prompt_language)
 

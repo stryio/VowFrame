@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw
 from .config import Config
 from .db import new_id
 from .prompts import STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, STYLE_OUTFITS, has_style_art, style_art_version
-from .rooms import main_image, room_image_version, room_placed
+from .rooms import area_image, main_image, room_image_version, room_placed
 from .storage import asset_path
 
 STYLE_ART_ASSET_TYPE = 'style_art'
@@ -122,10 +122,19 @@ def canonical_props(props=()) -> str:
     return ','.join(sorted(set(props)))
 
 
-def art_area(room: str | None, area: int | None) -> int | None:
+def art_area(style_id: str, room: str | None, area: int | None) -> int | None:
     """The area whose art a shot uses: since V7.50 a room has one art, of its main picture (area 1), whatever area the
-    shot stands in; None without a room."""
-    return 1 if room is not None else None
+    shot stands in; V7.279: an area with a picture of its own (an angle added in the library) has its own art. None
+    without a room."""
+    if room is None:
+        return None
+    return area if area is not None and area != 1 and area_image(style_id, room, area) is not None else 1
+
+
+def art_sources(style_id: str, room: str | None, area: int | None, sources=(None, None)) -> tuple:
+    """The edited source versions an art uses. The scene versions are edits of the room's main picture, so an angle's
+    art (V7.279) keeps its own picture and only takes the outfit's version."""
+    return (None, sources[1]) if art_area(style_id, room, area) not in (None, 1) else tuple(sources)
 
 
 def _key(style_id, outfit_id, room, area, props=(), *, use_master=True, sources=(None, None)):
@@ -133,7 +142,8 @@ def _key(style_id, outfit_id, room, area, props=(), *, use_master=True, sources=
     has its shape; arts from before had none and were all STYLE_ART_ASPECT_RATIO. V7.52: every new art is
     STYLE_ART_COMBINE_ASPECT_RATIO (4:3 since V7.141; 3:2 for the art of a placed room, V7.256), so arts of another shape are
     distinct. A placed room's art ignores the props (its prompt has none)."""
-    area = art_area(room, area)
+    sources = art_sources(style_id, room, area, sources)
+    area = art_area(style_id, room, area)
     placed = room_placed(style_id, room)
     return (style_id, outfit_id, style_art_version(outfit_id), room, area, room_image_version(style_id, room) if room is not None else None,
             STYLE_ART_ASPECT_RATIO, PLACED_ART_ASPECT_RATIO if placed else STYLE_ART_COMBINE_ASPECT_RATIO,
@@ -218,8 +228,8 @@ def style_art_snapshot(style_id: str, outfit_id: str, room: str | None = None, a
     if prop_ids := canonical_props(props):
         snapshot['props'] = prop_ids
     if room is not None:
-        snapshot.update(room=room, area=art_area(room, area))
-    for kind, version_id in zip(('scene', 'product'), sources, strict=True):
+        snapshot.update(room=room, area=art_area(style_id, room, area))
+    for kind, version_id in zip(('scene', 'product'), art_sources(style_id, room, area, sources), strict=True):
         if version_id is not None:
             snapshot[f'{kind}_source_version_id'] = version_id
     return snapshot

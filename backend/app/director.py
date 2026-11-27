@@ -48,6 +48,10 @@ _VISUAL_STYLE_OPENING = re.compile(r'整体影调：[^\s。][^。\n]*。\s*\S')
 # V7.131 (2026-11-17, user: 先做方向1和3): since 11-16 customers send one front photo only, so every clearly visible face
 # is front. Rule 6 now frees the body (身侧脸正) and bans 「正脸朝镜头」-type wording (checked by
 # _front_face_phrase_problems); interaction shots where both look into the lens stay under half of them.
+# V7.288 (2026-11-27, user: 正常不应该是依据参考，可以挑也可以给出自己的创意): rule 5 says the actions listed in the
+# shooting direction and the rooms are examples from the references, which the director may use, change or go beyond.
+# V7.289 (2026-11-27, user: 少安排十指相扣、亲吻和抱起的张数上限 这个去掉): rule 4 no longer asks for fewer
+# interlaced hands, and the set composition no longer caps kisses and lifts.
 SYSTEM_PROMPT ='''你是一位资深的婚纱摄影师兼导演，为一对新人设计照片。服装和可用场景已由摄影团队确定；没有房间实景图时，按提供的视觉语言执行，有实景图或样片时，按图判断当前场景的色彩、材质、反差和摄影风格。你要决定的是：每张照片在哪里拍、怎么拍以及怎么布光。
 这是交付给新人的婚纱照：两人的脸和婚纱是主角。大片感来自人和环境的比例、留白、层次和光影，不靠遮脸、极端机位或远处的小脸。
 
@@ -58,7 +62,7 @@ SYSTEM_PROMPT ='''你是一位资深的婚纱摄影师兼导演，为一对新�
 2. 构图：按画幅要求安排竖版和横版，未指定时以竖版为主。需要横向延展的画面（例如海平面、天际线、长廊）适合横版。按所选画幅写清两人在画面里的位置和大小，留白在哪里，有没有前景。
 3. 人与场景：选一个场景，把编号填在 scene。镜头文字会直接用于成片，简洁写清拍摄位置、画面可见的关键陈设，以及两人怎样与陈设互动。只用参考图或场景文字中已有的东西。衣服和道具通过款式、材质、摆放或使用动作体现风格，不据此给人物设定年龄、长相或气质。
 4. 具体布光：''' + LIGHTING_RULES + '''优先依据实景图可见的效果，结合视觉语言和区域布光资料写清主光方向和软硬。具体交代人物哪一侧受光、暗侧是否有反光、背景哪里有投影和深暗部，以及衣料或头纱怎样显出层次。若场景有可见的树叶影、窗格影或墙上人影，写清本镜头里会出现哪些、各自落在哪里。沿用人物的肤色底调与妆发，摄影器材留在画外。
-5. 瞬间：围绕一个简单互动，写清当前这一刻可见的动作、身体接触、两人各自的表情和视线落点；需要时，用半句交代引发表情的小事，再写两人当下的反应。抓拍要写出动作进行到哪一刻，而不只写「抓拍感」。每张围绕一个主要动作，不把多个连续动作挤在一起。动作可以是并肩站立或坐下、对视、拥抱和依偎、牵手行走、额头相贴、亲吻、转圈或奔跑、抱起，也可以是提起裙摆、拖尾铺开、头纱被风吹起这类和婚纱的互动（只用服装里有的）。标准照也要写清放松的姿态和具体表情。
+5. 瞬间：围绕一个简单互动，写清当前这一刻可见的动作、身体接触、两人各自的表情和视线落点；需要时，用半句交代引发表情的小事，再写两人当下的反应。抓拍要写出动作进行到哪一刻，而不只写「抓拍感」。每张围绕一个主要动作，不把多个连续动作挤在一起。动作可以是并肩站立或坐下、对视、拥抱和依偎、牵手行走、额头相贴、亲吻、转圈或奔跑、抱起，也可以是提起裙摆、拖尾铺开、头纱被风吹起这类和婚纱的互动（只用服装里有的）。标准照也要写清放松的姿态和具体表情。拍摄方向和场景里列出的动作，是从参考照总结的例子，不是清单：可以直接用、改编或组合，也可以按本风格的情绪和所选场景设计新的动作；写的比例是参考照的大致倾向，不是要凑的数。
 6. 分别写新娘和新郎的面部朝向 facing，方向按画面所见判断：front 是脸基本朝向镜头（转过不到 20 度）；left、right 是半侧脸，脸朝画面左侧或右侧转过约 45 度，两只眼睛都还看得见；left_full、right_full 是正侧面，脸朝画面左侧或右侧转过约 90 度，只看得见一只眼睛。facing 是 left 或 right 的人，镜头文字里要原样写出「新娘的脸朝画面左侧」「新郎的脸朝画面右侧」这样的一句；facing 是 left_full 或 right_full 的人写「新娘的脸朝画面左侧，正侧面」这样的一句；方向与 facing 一致；facing 是 front 的人不写这句。facing 只管头转过多少，不管眼睛看哪里：front 的人可以微微低头或略偏头，视线落在对方、头冠、头纱或手里的东西上；动作需要看着什么，视线就落在那里，不写一边给对方整理、一边直视镜头。facing 也不管身体朝向：身体可以侧转三四十度直到侧身，肩线斜向画面一侧，只把头转回来（婚纱照常用的「身侧脸正」）；写清身体和肩线朝哪边，不要每张都是身体正对镜头。front 的人不写「正脸朝镜头」「脸朝前」这类话，生图模型会把它画成直视镜头：看镜头时写「看向镜头」，不看镜头时只写视线落在哪里。例如“两人面对面站，新娘在画面左边，新娘的脸朝画面右侧”，这时 bride_facing 是 right。
    每个人能用的朝向见「可用的面部朝向」：那是有参考照片的角度，参考照片里没有的角度画出来不像本人。面部清晰可见的镜头（faces_clear 为 true，且不是 wide 远景），每个人的 facing 只能从自己可用的朝向里选；背影、剪影、faces_clear 为 false 的氛围镜头和 wide 远景不受这个限制。只有正面可用的人，靠身体侧转、低头、偏头和视线的去向让各张有变化。
 
@@ -66,7 +70,7 @@ SYSTEM_PROMPT ='''你是一位资深的婚纱摄影师兼导演，为一对新�
 1. 不描述任何五官的固有形态或长相（例如眼型、脸型、鼻型、唇形、肤色），长相由参考照片决定。可以描写笑容、视线、头部朝向和表情变化，但不添加本人未必具有的外貌特征。不写「眼睛」「下颌」这类五官名称：视线写「看向」「垂眼」「闭眼笑」，抬头低头写「抬起下巴」「低头」。
 2. 以两人面部清晰可见的镜头为主；需要氛围时，也可以拍背影、剪影，或让前景的花枝、头纱半遮住两人，这时要在镜头里明确写出「背影」「剪影」或怎样遮挡，并把 faces_clear 填为 false；其他镜头 faces_clear 填 true。不拍远景：除非景别要求指定 wide，shot_size 不用 wide，两人不缩成画面里的一小部分；要交代环境时拍全身，用焦段、机位和留白把场景拍进来。
 3. 服装由摄影团队决定。影调和布光可描述参考服饰已有的色块、材质及其受光效果，动作可以和服装里有的头纱、裙摆、拖尾互动。有场景实景图时，光线判断以图为准。补光用于自然融合，保留场景时段和光影风格。
-4. 动作自然、真实可拍，避免多人、场景里没有的道具和夸张特技；场景里已有的家具陈设，以及服装里有的捧花、手套、礼帽、头纱和墨镜，都可以拿来互动；墨镜这类配饰只在服装里写了时才用。十指相扣、两人双手交握、手握着手放在画面中心这类手指交缠的动作容易把手画错，少安排；需要牵手时写成简单的牵着或搭着，手不作为画面的重点。挽手臂只能是新娘挽着新郎：新娘的手穿过新郎的臂弯，搭在他的前臂上，写成「新娘挽着新郎的手臂」；不写「两人挽臂」这类分不清谁挽谁的说法，也不写新郎挽着、托着或抓着新娘的手臂。姿势合乎常理：重心、手的位置和两人的接触是真人能自然做出、拍照时能稳稳保持的，不写别扭或说不通的动作。一个人给另一个人做动作（扶头冠、整理头纱、拨头发、托脸）时，用靠近对方的那只手，手臂不横穿自己的身体，写成「新郎抬起靠近新娘的那只手」，不用左手、右手指定。
+4. 动作自然、真实可拍，避免多人、场景里没有的道具和夸张特技；场景里已有的家具陈设，以及服装里有的捧花、手套、礼帽、头纱和墨镜，都可以拿来互动；墨镜这类配饰只在服装里写了时才用。挽手臂只能是新娘挽着新郎：新娘的手穿过新郎的臂弯，搭在他的前臂上，写成「新娘挽着新郎的手臂」；不写「两人挽臂」这类分不清谁挽谁的说法，也不写新郎挽着、托着或抓着新娘的手臂。姿势合乎常理：重心、手的位置和两人的接触是真人能自然做出、拍照时能稳稳保持的，不写别扭或说不通的动作。一个人给另一个人做动作（扶头冠、整理头纱、拨头发、托脸）时，用靠近对方的那只手，手臂不横穿自己的身体，写成「新郎抬起靠近新娘的那只手」，不用左手、右手指定。
 5. 情绪以「拍摄方向」为准，没有单独说明时以亲密、放松和喜悦为主。主纱可以从容微笑，森系与街拍可以自然露齿笑，沉静光影可以保留安静的视线；不统一安排露齿笑或大笑的比例。用当下可见的动作、交谈后的反应和身体接触带出表情，两人的反应可以不同；只在适合主题的瞬间写「开怀大笑」。肩颈、手臂和重心随动作自然放松。
 6. 各个镜头在人物前后、高低、身体朝向、视线或动作阶段上有具体区别，也不要与「已拍过的镜头」重复；不靠换标题或不断换场景凑变化。整组围绕一个主题，以一个主场景为主，变化来自人物关系、景别、机位和光影。整组的姿态要有变化，不要每张都是两人并排站着看镜头；站、坐、倚、走动、共舞、蹲跪整理裙摆或和陈设互动各占多少，以本风格的拍摄方向和所选场景为准。
 7. 只写具体的拍摄决定，不要堆砌「高级感」「电影感」「唯美」这类空洞的形容词；面部清晰、曝光和遮挡由摄影团队另行把关，镜头里不用复述这些要求（例如「不遮脸」「亮部保留纹理」「不拍剪影」）。
@@ -398,19 +402,28 @@ def front_faces_facings() -> dict[str, tuple[str, ...]]:
 _CLOSE_PLAN = re.compile(r'半身和近景至少 (\d+) 张')
 
 
-def shot_size_plan(count: int, *, full_share: float | None = None) -> str:
-    """Use the style's full-body share when set, otherwise use the V7.230 distribution."""
+def shot_size_plan(count: int, *, full_share: float | None = None, close_share: float | None = None) -> str:
+    """Use the style's full-body share when set, otherwise use the V7.230 distribution.
+    close_share (V7.282): the part of the half and close shots that are close; None keeps V7.259's two thirds."""
     if count < 2:
         return ''
     if full_share is not None:
         full = math.ceil(count * full_share)
         three_quarter = round(count / 4)
         rest = count - full - three_quarter
+        if close_share == 0:  # V7.282: 主纱's references have no close shot, their half-body shots are the close ones
+            if not rest:  # V7.283: 法式复古's 4 or 6 shots leave no half-body shot either
+                return (f'景别分配：全身 {full} 张、七分身 {three_quarter} 张，不拍半身和近景；'
+                        '标准照和婚纱表现算在全身和七分身里；')
+            interaction = '，互动镜头里要有两人贴近的半身' if rest else ''
+            return (f'景别分配：全身 {full} 张、七分身 {three_quarter} 张、半身 {rest} 张，不拍近景（半身和近景至少 {rest} 张）；'
+                    f'标准照和婚纱表现算在全身和七分身里{interaction}；')
         if count < 8:
             interaction = '，互动镜头里要有两人贴近的半身或近景' if rest else ''
             return (f'景别分配：全身 {full} 张、七分身 {three_quarter} 张、半身或近景 {rest} 张（半身和近景至少 {rest} 张）；'
                     f'标准照和婚纱表现算在全身和七分身里{interaction}；')
-        close = max(1, round(rest * 2 / 3))  # V7.259: the references have twice as many close shots as half-body ones
+        # V7.259: the references have twice as many close shots as half-body ones
+        close = max(1, round(rest * (2 / 3 if close_share is None else close_share)))
         half = rest - close
     else:
         if count < 4:
@@ -430,7 +443,7 @@ def close_shot_minimum(shot_requirement: str) -> int:
 
 def _shot_requirement(count: int, *, lens_gaze: bool = False, posed: int = 0,
                       unbounded: bool = False, front_faces: bool = False, full_share: float | None = None,
-                      foreground_flowers: bool = False) -> str:
+                      close_share: float | None = None, foreground_flowers: bool = False) -> str:
     """posed (V7.134): how many shots follow the user's own actions; count is the other shots, which may be none,
     and the composition is worked out over them only, so the user's actions never have to fit a category.
     front_faces (V7.187, 强制正脸) replaces the gaze rule of the interaction shots, also over a style's lens_gaze."""
@@ -442,7 +455,7 @@ def _shot_requirement(count: int, *, lens_gaze: bool = False, posed: int = 0,
     # V7.275: no quota of back-view or silhouette shots; the old quota (count // 8) always produced one, written last.
     standard, costume = math.ceil(count / 5), count // 6
     interaction = count - standard - costume
-    close_limit, foreground_limit = max(1, count // 10), max(1, count // 6)
+    foreground_limit = max(1, count // 6)
     head = (f'整组和指定动作围绕同一个拍摄主题，以一个主场景为主；其余 {count} 张按下面的构成安排：' if posed
             else f'整组 {count} 张围绕同一个拍摄主题，以一个主场景为主，按下面的构成安排：')
     parts = [head,
@@ -451,10 +464,10 @@ def _shot_requirement(count: int, *, lens_gaze: bool = False, posed: int = 0,
              f'互动 {interaction} 张：以符合本风格的动作和身体关系为主，写清这一刻的重心、手的位置、各自表情与视线；'
              + (FRONT_FACES_GAZE if front_faces else LENS_GAZE if lens_gaze else
                 '视线跟着动作走，落在对方、手里的东西或画外，也可以一起看向镜头做出动作，但两人一起看镜头的互动不超过一半；') +
-             f'安静相依、走动回望或有动感的互动由主题决定，不强制拥抱、奔跑或转圈，亲吻、抱起各最多 {close_limit} 张；']
+             f'安静相依、走动回望或有动感的互动由主题决定，不强制拥抱、奔跑或转圈；']
     if costume:
         parts.append(f'婚纱表现 {costume} 张：利用侧身、转身或本风格拍摄方向里的姿势展示裙形、拖尾铺展或头纱透光，只用服装里有的；')
-    parts.append(shot_size_plan(count, full_share=full_share))
+    parts.append(shot_size_plan(count, full_share=full_share, close_share=close_share))
     parts.append('景别上有完整造型、人物关系和情绪近景的变化，环境画面通过人物位置、建筑或岸线的引导、前后层次体现空间；'
                  '面部可见镜头中人物仍足够大，焦段按透视和空间关系选择，不为凑焦段改变动作；'
                  + ('前景的花丛是布景的一部分，不计入前景上限，也不遮脸；各类镜头的先后顺序自然安排。'
@@ -484,7 +497,7 @@ def actions_text(actions, count: int, *, welcome: bool = False) -> str:
     lines = ['指定动作（摄影团队和新人亲自定的）：', *(f'{index}. {action}' for index, action in enumerate(actions, 1)),
              f'{which}按上面的动作写，一个动作一张。动作照原意写：谁做什么、两人怎样接触，以及动作里写了的表情和视线，都不替换、不删减，'
              '也不另加别的大动作；你补充机位、焦段、景别、构图、两人在场景里的位置和光线，以及动作没写到的表情和视线，并让重心和手的位置真实可拍。'
-             '拍摄方向、系统提示和景别要求里对动作的偏好和数量限制（例如十指相扣少安排、挽手臂只写新娘挽着新郎、亲吻和抱起各最多几张、'
+             '拍摄方向、系统提示和景别要求里对动作的偏好和数量限制（例如挽手臂只写新娘挽着新郎、'
              '不与已拍过的镜头重复）不约束指定动作。对动作内容的限制里，仍要遵守的只有两条：不写禁用词，动作里提到五官或皮肤时换一个意思相同的说法；'
              '面部朝向只用可用的朝向，动作要求的脸部角度没有照片时，身体照动作转过去，只把头转回可用的角度。'
              + (f'这组是{_WELCOME_MARKER}，指定动作的镜头同样 faces_clear 填 true，orientation 填 portrait，'

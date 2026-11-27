@@ -18,12 +18,15 @@ from .config import Config
 from .db import Database, new_id, utc_now
 from .director import Api88Director, DirectorFailed, _require_json
 from .generator import GeneratorError, ImageGenerator, OutcomeKind
-from .library_models import (ImageChoice, ImageOptions, ItemPatch, JobKind, Kind, LibraryEvent, LibraryItem, LibraryJob,
-                             LibraryModel, Mode, OutfitDraft, OutfitText, RoomAreaText, RoomLayout, RoomText, Status)
-from .library_prompts import OUTFIT_DESIGN_PROMPT, ROOM_AREA_PROMPT, ROOM_LAYOUT_PROMPT, room_image_prompt
+from .library_models import (AngleLayout, ImageChoice, ImageOptions, ItemPatch, JobKind, Kind, LibraryEvent, LibraryItem,
+                             LibraryJob, LibraryModel, Mode, OutfitDraft, OutfitText, RoomAreaText, RoomLayout, RoomText,
+                             Status)
+from .library_prompts import (ANGLE_LAYOUT_PROMPT, OUTFIT_DESIGN_PROMPT, ROOM_AREA_PROMPT, ROOM_LAYOUT_PROMPT,
+                              angle_image_prompt, room_image_prompt)
 from .prompts import (OUTFIT_BY_ID, OUTFITS, RETIRED_STYLE_IDS, SHORT_BRIDAL_OUTFIT_IDS, STYLE_ART_ASPECT_RATIO,
                       STYLE_BY_ID, STYLE_OUTFITS, Outfit, style_art_product_prompt)
-from .rooms import LIBRARY_ROOM_IMAGES, STYLE_ROOMS, Room, RoomArea
+from .rooms import (LIBRARY_AREA_IMAGES, LIBRARY_ROOM_IMAGES, MAX_ROOM_AREAS, STYLE_ROOMS, Room, RoomArea, area_image,
+                    main_image, room_placed, style_rooms)
 from .style_art import LIBRARY_OUTFIT_IMAGES
 from .regional_edit import MAX_ANNOTATION_BYTES
 from .library_reference import ReferenceBlurError, atomic_write, encode_jpeg, open_reference
@@ -39,6 +42,7 @@ MOCK_OUTFIT = OutfitDraft(name='象牙缎面礼服', bride='象牙白哑光缎�
                           headwear='头纱与头饰：单层象牙白齐腰素边纱自然垂落，无头饰，配白玫瑰捧花。不改变造型照的发型。',
                           note='低光泽的缎面配灰色西装，画面简洁。')
 MOCK_LAYOUT = RoomLayout(name='白墙高窗', layout='左侧高窗和白色纱帘，右侧浅木长凳，中间留出干净的浅灰石材地面。')
+MOCK_ANGLE = AngleLayout(name='白框窗前', layout='同一间房的窗边：左侧白色木框窗和米白窗帘，窗前几盆绿植，中间留出深色木地板。')
 MOCK_AREA = RoomAreaText(name='高窗前', text='白墙左侧开高窗，窗下有浅木长凳，中央是浅灰石材地面。',
                          light='左侧高窗透入柔和的午后暖光，窗边最亮，向右逐渐变暗。',
                          play='两人并坐在长凳上；新娘扶着窗边的纱帘；两人在石材地面上牵手')
@@ -72,6 +76,8 @@ def _register(item: LibraryItem, image: Path):
             if item.id not in choices:
                 index = next((i for i, outfit_id in enumerate(choices) if outfit_id in SHORT_BRIDAL_OUTFIT_IDS), len(choices))
                 STYLE_OUTFITS[style_id] = (*choices[:index], item.id, *choices[index:])
+    elif item.room.base_room is not None:
+        _register_angle(item, image)
     else:
         style_id = item.style_ids[0]
         if all(room.id != item.id for room in STYLE_ROOMS[style_id]):
@@ -79,6 +85,37 @@ def _register(item: LibraryItem, image: Path):
             room = Room(item.id, item.name, (RoomArea('main', area.name, area.text, area.light, area.play),))
             LIBRARY_ROOM_IMAGES[style_id, item.id] = image
             STYLE_ROOMS[style_id] = (*STYLE_ROOMS[style_id], room)
+
+
+def _register_angle(item: LibraryItem, image: Path):
+    """V7.279: an approved angle gives its room a picture for one of its word-only areas, or a new area."""
+    style_id, room_id, number = item.style_ids[0], item.room.base_room, item.room.base_area
+    rooms = STYLE_ROOMS[style_id]
+    index = next(index for index, room in enumerate(rooms) if room.id == room_id)
+    room, text = rooms[index], item.room.area
+    if number is None:
+        if any(area.id == item.id for area in room.areas):
+            return
+        areas = (*room.areas, RoomArea(item.id, text.name, text.text, text.light, text.play))
+        area_id = item.id
+    else:
+        old = room.areas[number - 1]
+        if LIBRARY_AREA_IMAGES.get((style_id, room_id, old.id)) == image:
+            return
+        # The area keeps its id and number (shots already in it keep finding it); its words follow the new picture.
+        areas = tuple(old._replace(name=text.name, text=text.text, light=text.light, play=text.play) if area is old else area
+                      for area in room.areas)
+        area_id = old.id
+    STYLE_ROOMS[style_id] = (*rooms[:index], room._replace(areas=areas), *rooms[index + 1:])
+    LIBRARY_AREA_IMAGES[style_id, room_id, area_id] = image
+
+
+def _preview_jpeg(path: Path) -> bytes:
+    """A room's main picture made small enough to send to the text model with a reference photo."""
+    with Image.open(path) as source:
+        picture = ImageOps.exif_transpose(source).convert('RGB')
+    picture.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    return encode_jpeg(picture)
 
 
 class Library:
@@ -204,13 +241,13 @@ class Library:
         return Api88Director(self.config, model=self.db.get_director_model(provider), provider=provider,
                              transport=getattr(self.director, 'transport', None))
 
-    def _write(self, prompt: str, user: str, mock: Result, picture: bytes | None = None) -> Result:
+    def _write(self, prompt: str, user: str, mock: Result, picture: bytes | list[bytes] | None = None) -> Result:
         if self.config.generator == 'mock' and not isinstance(self.director, Api88Director):
             return mock.model_copy()
         director = self._director()
         parts = []
-        if picture is not None:
-            encoded = base64.b64encode(picture).decode('ascii')
+        for content in ([] if picture is None else [picture] if isinstance(picture, bytes) else picture):
+            encoded = base64.b64encode(content).decode('ascii')
             parts.append({'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + encoded}})
         correction = ''
         for attempt in range(2):
@@ -258,6 +295,36 @@ class Library:
             user = f'想要的效果：{request}\n\n{user}'
         return self._write(ROOM_LAYOUT_PROMPT, user + rewrite, MOCK_LAYOUT, picture)
 
+    @staticmethod
+    def _angle_target(style_id: str, room_id: str, number: int | None, own_image: Path | None = None) -> Room:
+        """V7.279: the room an angle belongs to, checked: offered for new samples, not placed (its art follows the
+        main picture's staging), and with room for the angle (a word-only area, or fewer than MAX_ROOM_AREAS)."""
+        room = next((room for room in style_rooms(style_id) if room.id == room_id), None)
+        if room is None:
+            fail(422, 'library_invalid_room', '要加角度的场景不存在或已停用')
+        if room_placed(style_id, room_id):
+            fail(422, 'library_placed_room', '这个场景的服饰场景图按固定站位合成，暂不支持加角度')
+        if number is None:
+            if len(room.areas) >= MAX_ROOM_AREAS:
+                fail(409, 'library_room_full', f'这个场景已经有 {MAX_ROOM_AREAS} 个区域，请选一个还没有图的区域配图')
+        elif not 2 <= number <= len(room.areas):
+            fail(422, 'library_invalid_area', '要配图的区域不存在')
+        elif (picture := area_image(style_id, room_id, number)) is not None and picture != own_image:
+            fail(409, 'library_area_has_image', '这个区域已经有图了')
+        return room
+
+    def _angle_layout(self, item_style: str, room_id: str, number: int | None, request: str, picture: bytes,
+                      rewrite: str = '') -> AngleLayout:
+        room = self._angle_target(item_style, room_id, number)
+        user = f'「所属风格」\n{_json(self._style_context([item_style]))}\n\n「场景」\n{room.name}'
+        if number is not None:
+            area = room.areas[number - 1]
+            user += f'\n\n「要配图的区域」\n{area.name}：{area.text}'
+        if request:
+            user = f'想要的效果：{request}\n\n{user}'
+        main = _preview_jpeg(main_image(item_style, room_id))
+        return self._write(ANGLE_LAYOUT_PROMPT, user + rewrite, MOCK_ANGLE, [main, picture])
+
     def create_outfit(self, style_ids: list[str], request: str, source_brief_id: str | None) -> LibraryItem:
         self.validate_styles('outfit', style_ids)
         draft = self._outfit_draft(style_ids, request)
@@ -281,18 +348,25 @@ class Library:
         except ReferenceBlurError as exc:
             fail(409, 'library_person_model_unavailable', str(exc))
 
-    def create_room(self, style_id: str, request: str, mode: Mode, reference, source_brief_id: str | None) -> LibraryItem:
+    def create_room(self, style_id: str, request: str, mode: Mode, reference, source_brief_id: str | None,
+                    base_room: str | None = None, base_area: int | None = None) -> LibraryItem:
+        """base_room (V7.279): the new item is an angle of that room; base_area the word-only area it gives a picture to."""
         self.validate_styles('room', [style_id])
+        if base_room is None and base_area is not None:
+            fail(422, 'library_invalid_area', '只有角度条目可以指定区域')
+        if base_room is not None:
+            self._angle_target(style_id, base_room, base_area)
         raw = reference.read(MAX_ANNOTATION_BYTES + 1)
         if len(raw) > MAX_ANNOTATION_BYTES:
             fail(422, 'library_invalid_reference', '参考图不能超过 50 MB')
         picture = self._open_reference(io.BytesIO(raw), status=422)
         cleaned = self._clean(picture, mode, [])
-        layout = self._room_layout(style_id, request, cleaned)
+        layout = (self._angle_layout(style_id, base_room, base_area, request, cleaned) if base_room is not None else
+                  self._room_layout(style_id, request, cleaned))
         now = utc_now()
         item = LibraryItem(id='lib_' + new_id()[:12], kind='room', name=layout.name, style_ids=[style_id],
-                           request=request, room=RoomText(mode=mode, layout=layout.layout), source_brief_id=source_brief_id,
-                           created_at=now, updated_at=now)
+                           request=request, source_brief_id=source_brief_id, created_at=now, updated_at=now,
+                           room=RoomText(mode=mode, layout=layout.layout, base_room=base_room, base_area=base_area))
         original = self.original_path(item.id)
         preview = self.reference_path(item)
         with self.lock:
@@ -353,7 +427,11 @@ class Library:
                     'note': item.note}
         rewrite = f'\n\n「当前草稿」\n{_json(previous)}\n\n「修改意见」\n{feedback or "（无）"}'
         with self._writing(item, 'write', feedback or ''):
-            if item.room:
+            if item.room and item.room.base_room is not None:
+                layout = self._angle_layout(item.style_ids[0], item.room.base_room, item.room.base_area, item.request,
+                                            reference.read_bytes(), rewrite)
+                item.name, item.room.layout = layout.name, layout.layout
+            elif item.room:
                 layout = self._room_layout(item.style_ids[0], item.request, reference.read_bytes(), rewrite)
                 item.name, item.room.layout = layout.name, layout.layout
             else:
@@ -399,13 +477,19 @@ class Library:
 
     def _generate_image(self, item: LibraryItem, choice: ImageChoice, reference: Path | None):
         try:
-            if item.room:
+            images = [reference] if reference else []
+            if item.room and item.room.base_room is not None:
+                # V7.279: the room's main picture first, so the angle is of the same place.
+                images = [main_image(item.style_ids[0], item.room.base_room), *images]
+                prompt = angle_image_prompt(item.room.layout, item.room.mode)
+                aspect = '3:2'
+            elif item.room:
                 prompt = room_image_prompt(item.room.layout, item.room.mode)
                 aspect = '3:2'
             else:
                 prompt = style_art_product_prompt(_outfit(item))
                 aspect = STYLE_ART_ASPECT_RATIO
-            content = self.generator.generate_image([reference] if reference else [], prompt, choice.model, aspect,
+            content = self.generator.generate_image(images, prompt, choice.model, aspect,
                                                     resolution='2K', provider=choice.provider)
             with Image.open(io.BytesIO(content)) as source:
                 picture = ImageOps.exif_transpose(source).convert('RGB')
@@ -444,6 +528,10 @@ class Library:
         self._existing_file(item, 'image')
         if item.room is not None and item.room.area is None:
             fail(409, 'library_area_missing', '请先为场景填写拍摄区域')
+        if item.room is not None and item.room.base_room is not None:
+            if style_ids != item.style_ids:
+                fail(422, 'library_invalid_style', '角度只能挂在它所属场景的风格下')
+            self._angle_target(style_ids[0], item.room.base_room, item.room.base_area, self.image_path(item))
 
     def approve(self, item_id: str, style_ids: list[str]) -> LibraryItem:
         with self.lock:

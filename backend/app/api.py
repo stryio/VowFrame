@@ -42,7 +42,7 @@ from .schemas import CandidateFaceFixCreate, FaceFixTarget, PictureEditCreate, R
 from .schemas import PhotoCollection, PhotoCollectionCreate, PhotoCollectionMembers, PhotoCollectionName
 from .photo_prep import FRONT_PHOTO_REQUIRED, FrontPose, LandmarkModelUnavailable, PhotoRejected
 from .storage import asset_path, image_format, save_image, save_style_art_image
-from .rooms import default_room, get_room, has_rooms, main_image, room_placed, style_rooms
+from .rooms import area_image, default_room, get_room, has_rooms, main_image, room_placed, style_rooms
 from .style_art import (LIBRARY_OUTFIT_IMAGES, canonical_props, current_style_art, default_outfit, latest_style_art,
                         outfit_product_image, ready_art_asset, select_source, selected_source, selected_sources, shared_product,
                         source_key, source_original, style_art_applies, style_art_master_resolution, style_art_snapshot)
@@ -691,11 +691,16 @@ def _director_images(style_id: str, room: str | None, single_variant: bool, *, s
     the_room = get_room(style_id, room)
     if the_room is not None:
         if single_variant or len(the_room.areas) == 1:
-            label = f'场景 1「{the_room.areas[0].name}」的实景图：'
+            images.append((f'场景 1「{the_room.areas[0].name}」的实景图：', main_image(style_id, room)))
         else:
-            names = '、'.join(f'{number}「{area.name}」' for number, area in enumerate(the_room.areas, 1))
-            label = f'房间「{the_room.name}」的实景图，场景 {names} 都在这张图里：'
-        images.append((label, main_image(style_id, room)))
+            # V7.279: an angle with its own picture is shown on its own; the other areas are in the main picture.
+            pictures = {number: area_image(style_id, room, number) for number in range(1, len(the_room.areas) + 1)}
+            inside = [number for number, picture in pictures.items() if number == 1 or picture is None]
+            names = '、'.join(f'{number}「{the_room.areas[number - 1].name}」' for number in inside)
+            images.append((f'房间「{the_room.name}」的实景图，场景 {names} 都在这张图里：' if len(inside) > 1 else
+                           f'场景 1「{the_room.areas[0].name}」的实景图：', main_image(style_id, room)))
+            images.extend((f'场景 {number}「{the_room.areas[number - 1].name}」的实景图（同一个地方的另一个角度）：', picture)
+                          for number, picture in pictures.items() if number != 1 and picture is not None)
     if sample_path is not None:
         images.append(('当前选用的样片，供布光反馈。观察两人的受光、白纱层次和背景明暗，新镜头按本镜头的站位和朝向安排人物光。', sample_path))
     return images
@@ -1358,8 +1363,8 @@ def patch_settings(body: SettingsPatch, request: Request):
     return _settings_response(request)
 
 
-def _room_image_url(style_id: str, room_id: str) -> str:
-    return f'/api/styles/{style_id}/rooms/{room_id}/areas/1/image'
+def _room_image_url(style_id: str, room_id: str, area: int = 1) -> str:
+    return f'/api/styles/{style_id}/rooms/{room_id}/areas/{area}/image'
 
 
 def _style_source_base(style_id: str, room: str | None, outfit_id: str, kind: str) -> str:
@@ -1386,15 +1391,16 @@ def _style_art_source_preview(conn, config, style_id: str, room: str, outfit_id:
 
 
 def _rooms_response(conn, config, style_id: str) -> list[dict]:
-    return [{'id': room.id, 'name': room.name,
+    return [{'id': room.id, 'name': room.name, 'placed': room_placed(style_id, room.id),
              'scene_source': next((_style_source(conn, config, style_id, room.id, outfit, 'scene')
                                    for outfit in STYLE_OUTFITS.get(style_id, ())
                                    if not style_art_master_resolution(style_id, outfit, room.id)), None),
              'source_previews': {outfit: _style_art_source_preview(conn, config, style_id, room.id, outfit)
                                  for outfit in STYLE_OUTFITS.get(style_id, ())
                                  if style_art_master_resolution(style_id, outfit, room.id)},
-             # V7.50: only the main picture (area 1) has one; it shows the whole room.
-             'areas': [{'name': area.name, 'image_url': _room_image_url(style_id, room.id) if number == 1 else None}
+             # V7.50: the main picture (area 1) shows the whole room; V7.279: an angle added in the library has its own.
+             'areas': [{'name': area.name,
+                        'image_url': _room_image_url(style_id, room.id, number) if area_image(style_id, room.id, number) else None}
                        for number, area in enumerate(room.areas, 1)]}
             for room in style_rooms(style_id)]
 
@@ -1412,10 +1418,12 @@ def styles(request: Request):
 
 @router.get('/styles/{style_id}/rooms/{room_id}/areas/{number}/image')
 def get_room_image(style_id: str, room_id: str, number: int, request: Request):
-    """A room's main picture (area 1), kept in the repository. V7.50: the other areas have no picture of their own."""
-    if get_room(style_id, room_id) is None or number != 1:
+    """A room's main picture (area 1), kept in the repository, or (V7.279) an angle's picture added in the library."""
+    the_room = get_room(style_id, room_id)
+    picture = area_image(style_id, room_id, number) if the_room is not None and 1 <= number <= len(the_room.areas) else None
+    if picture is None:
         error(404, 'asset_not_found', '图片不存在')
-    return FileResponse(main_image(style_id, room_id))
+    return FileResponse(picture)
 
 
 STYLE_ART_FILES = {'product': 'product_path', 'scene': 'scene_path', 'image': 'image_path'}
@@ -2852,6 +2860,7 @@ def create_moment_draft(project_id: str, body: MomentDraftCreate, request: Reque
                                                      lens_gaze=style.get('lens_gaze', False), posed=len(actions),
                                                      unbounded=style.get('director_unbounded', False),
                                                      front_faces=front_faces, full_share=style.get('full_share'),
+                                                     close_share=style.get('close_share'),
                                                      foreground_flowers=style.get('foreground_flowers', False)))
         images = _director_images(preview['style_id'], room, single_variant,
                                   sample_path=_director_sample_path(conn, request, preview))

@@ -238,6 +238,16 @@ function NewRoom({ styles, initialStyle, initialRequest, briefId, onCreated }: {
   const [mode, setMode] = useState<"scene" | "studio">("scene");
   const [request, setRequest] = useState(initialRequest);
   const [file, setFile] = useState<File | null>(null);
+  // V7.279: an angle of an existing room instead of a new room; area null adds a new area.
+  const [angle, setAngle] = useState(false);
+  const [roomId, setRoomId] = useState("");
+  const [areaNumber, setAreaNumber] = useState<number | null>(null);
+  const angleRooms = (styles.find((style) => style.id === styleId)?.rooms ?? []).filter((room) => !room.placed);
+  const baseRoom = angleRooms.find((room) => room.id === roomId) ?? null;
+  // Areas 2 and 3 described only in words can get a picture; a room with fewer than 3 areas can get a new one.
+  const wordAreas = baseRoom ? baseRoom.areas.map((area, index) => ({ ...area, number: index + 1 })).filter((area) => area.number > 1 && !area.image_url) : [];
+  const canAddArea = baseRoom !== null && baseRoom.areas.length < 3;
+  const angleReady = !angle || (baseRoom !== null && (areaNumber !== null ? wordAreas.some((area) => area.number === areaNumber) : canAddArea));
   const [busy, setBusy] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
@@ -253,7 +263,10 @@ function NewRoom({ styles, initialStyle, initialRequest, briefId, onCreated }: {
     if (!file) return;
     setBusy(true);
     try {
-      onCreated(await api.createLibraryRoom({ style_id: styleId, request, mode, reference: file, source_brief_id: briefId }));
+      onCreated(await api.createLibraryRoom({
+        style_id: styleId, request, mode, reference: file, source_brief_id: briefId,
+        ...(angle ? { base_room: roomId, base_area: areaNumber } : {}),
+      }));
     } catch (err) {
       toast.error(err);
     } finally {
@@ -263,10 +276,60 @@ function NewRoom({ styles, initialStyle, initialRequest, briefId, onCreated }: {
   return (
     <div className="card library-new">
       <h3>新建场景</h3>
+      <div className="field">
+        <span>新建什么</span>
+        <div className="tabs">
+          <button className={`tab ${!angle ? "active" : ""}`} onClick={() => setAngle(false)}>新场景</button>
+          <button className={`tab ${angle ? "active" : ""}`} onClick={() => setAngle(true)}>给已有场景加角度</button>
+        </div>
+        {angle && <span className="muted">同一个地方换一个角落：以场景主图保证是同一个地方，参考图提供这个角落的陈设。一个场景最多 3 个区域。</span>}
+      </div>
       <label className="field">
         <span className="field-label">属于哪个风格</span>
-        {styles.length === 0 ? <span className="muted">没有带场景的风格</span> : <StyleChips styles={styles} value={styleId ? [styleId] : []} onChange={(next) => setStyleId(next[0] ?? "")} single />}
+        {styles.length === 0 ? <span className="muted">没有带场景的风格</span> : <StyleChips styles={styles} value={styleId ? [styleId] : []} onChange={(next) => { setStyleId(next[0] ?? ""); setRoomId(""); setAreaNumber(null); }} single />}
       </label>
+      {angle && styleId && (
+        <div className="field">
+          <span className="field-label">加在哪个场景</span>
+          {angleRooms.length === 0 ? (
+            <span className="muted">这个风格没有可以加角度的场景（按固定站位合成的场景暂不支持）</span>
+          ) : (
+            <div className="brief-chips">
+              {angleRooms.map((room) => (
+                <button
+                  key={room.id}
+                  type="button"
+                  className={`shot-pill ${room.id === roomId ? "active" : ""}`}
+                  onClick={() => {
+                    setRoomId(room.id);
+                    const firstWordArea = room.areas.findIndex((area, index) => index > 0 && !area.image_url);
+                    setAreaNumber(room.areas.length < 3 || firstWordArea < 0 ? null : firstWordArea + 1);
+                  }}
+                >
+                  {room.name}（{room.areas.length} 个区域）
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {angle && baseRoom && (
+        <div className="field">
+          <span className="field-label">这个角度是</span>
+          <div className="brief-chips">
+            {canAddArea && (
+              <button type="button" className={`shot-pill ${areaNumber === null ? "active" : ""}`} onClick={() => setAreaNumber(null)}>新区域</button>
+            )}
+            {wordAreas.map((area) => (
+              <button key={area.number} type="button" className={`shot-pill ${areaNumber === area.number ? "active" : ""}`} onClick={() => setAreaNumber(area.number)}>
+                给区域 {area.number}「{area.name}」配图
+              </button>
+            ))}
+          </div>
+          {!canAddArea && wordAreas.length === 0 && <span className="muted">这个场景的 3 个区域都已经有图了</span>}
+          {baseRoom.areas[0].image_url && <img className="library-angle-main" src={baseRoom.areas[0].image_url} alt="场景主图" />}
+        </div>
+      )}
       <div className="field">
         <span>参考图类型</span>
         <div className="tabs">
@@ -295,7 +358,7 @@ function NewRoom({ styles, initialStyle, initialRequest, briefId, onCreated }: {
       </label>
       <div className="library-actions">
         <span className="muted">上传后先给你看模糊后的参考图和 AI 写的布局，不出图。</span>
-        <button className="btn btn-primary" disabled={busy || !styleId || !file} onClick={submit}>
+        <button className="btn btn-primary" disabled={busy || !styleId || !file || !angleReady} onClick={submit}>
           {busy ? "正在识别人物、写布局…" : "上传参考图"}
         </button>
       </div>
@@ -393,6 +456,8 @@ function ItemDetail({ item, styles, allStyles, imageOptions, onChange }: {
         {draft && item.kind === "outfit" ? <StyleChips styles={styles} value={styleIds} onChange={setStyleIds} /> : <span>{styleNames}</span>}
       </div>
 
+      {item.room?.base_room && <AngleInfo item={item} styles={allStyles} />}
+
       {item.kind === "room" && item.room && (
         <ReferenceEditor item={item} disabled={!draft || running || busy !== null} onBoxes={(boxes) => run("boxes", () => api.setLibraryBoxes(item.id, boxes))} />
       )}
@@ -486,6 +551,20 @@ function ItemDetail({ item, styles, allStyles, imageOptions, onChange }: {
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+/** V7.279: which room an angle belongs to, with the room's main picture to compare against. */
+function AngleInfo({ item, styles }: { item: LibraryItem; styles: Style[] }) {
+  const room = styles.find((style) => style.id === item.style_ids[0])?.rooms.find((other) => other.id === item.room?.base_room);
+  const number = item.room?.base_area ?? null;
+  const target = number === null ? "新区域" : `区域 ${number}「${room?.areas[number - 1]?.name ?? "?"}」配图`;
+  return (
+    <div className="field">
+      <span>角度</span>
+      <span>场景「{room?.name ?? item.room?.base_room}」的{target}；生成时先发这张主图，再发参考图。</span>
+      {room?.areas[0].image_url && <img className="library-angle-main" src={room.areas[0].image_url} alt="场景主图" />}
     </div>
   );
 }

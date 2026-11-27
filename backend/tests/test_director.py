@@ -150,6 +150,18 @@ def test_validation_allows_eight_moments_with_the_same_shot_size():
     assert validate_moments(moments, count=8) == []
 
 
+def test_city_story_plans_half_full_body_and_looks_into_the_lens():
+    """V7.281 (user: 总结下参考照\\街拍 的规律 … 优化我们的ai导演): the 38 single references are about half full-body,
+    a quarter 七分身, a quarter half or close, and mostly look into the lens."""
+    from app.director import LENS_GAZE
+    style = STYLE_BY_ID['city_story']
+    requirement = _shot_requirement(8, lens_gaze=style['lens_gaze'], full_share=style['full_share'], unbounded=True)
+    assert '景别分配：全身 4 张、七分身 2 张、半身 1 张、近景 1 张（半身和近景至少 2 张）；' in requirement
+    assert LENS_GAZE in requirement
+    assert '全身约占一半' in style['shooting'] and '半身和近景约占四成' not in style['shooting']
+    assert '亲吻' not in style['shooting']
+
+
 def test_shot_requirement_matches_section_7_2():
     assert _shot_requirement(1) == '不限，选择最适合这个场景的景别和机位。'
     doc = (Path(__file__).resolve().parents[2] / 'docs' / 'prompts.md').read_text()
@@ -180,8 +192,74 @@ def test_korean_fresh_does_not_cap_the_flowers_in_front():
     assert '前景最多' not in tuned and '前景的花丛是布景的一部分' in tuned
 
 
+@pytest.mark.parametrize('count, distribution, minimum', [
+    (5, '全身 3 张、七分身 1 张、半身 1 张，不拍近景', 1),
+    (8, '全身 4 张、七分身 2 张、半身 2 张，不拍近景', 2),
+    (12, '全身 6 张、七分身 3 张、半身 3 张，不拍近景', 3),
+])
+def test_minimal_bridal_plans_no_close_shot(count, distribution, minimum):
+    """V7.282 (user: 总结下参考照-按场景\\主纱 的规律 … 优化我们的ai导演): the 31 single references are about half full
+    length and have no close shot; the half-body shots take the whole rest."""
+    style = STYLE_BY_ID['minimal_bridal']
+    requirement = _shot_requirement(count, full_share=style['full_share'], close_share=style['close_share'])
+    assert f'景别分配：{distribution}（半身和近景至少 {minimum} 张）；' in requirement
+    assert '近景 ' not in requirement and close_shot_minimum(requirement) == minimum
+
+
+@pytest.mark.parametrize('count, distribution, minimum', [
+    (4, '全身 3 张、七分身 1 张，不拍半身和近景', 0),
+    (8, '全身 5 张、七分身 2 张、半身 1 张，不拍近景（半身和近景至少 1 张）', 1),
+    (12, '全身 8 张、七分身 3 张、半身 1 张，不拍近景（半身和近景至少 1 张）', 1),
+])
+def test_french_couture_plans_mostly_full_body(count, distribution, minimum):
+    """V7.283 (user: 总结下参考照-按场景\\法式复古 的规律 … 优化我们的ai导演): the 44 single references are about
+    seven tenths full length, a few half-body shots and no close shot."""
+    style = STYLE_BY_ID['french_couture']
+    requirement = _shot_requirement(count, full_share=style['full_share'], close_share=style['close_share'])
+    assert f'景别分配：{distribution}；' in requirement
+    assert '近景 ' not in requirement and close_shot_minimum(requirement) == minimum
+
+
+def test_flower_house_plans_half_full_body_and_looks_into_the_lens():
+    """V7.284 (user: 总结下参考照-按场景\\花房 的规律 … 优化我们的ai导演): about 55 frames of singles and collages are
+    58% full, 27% 七分身 and 15% half or close; two thirds look into the lens; a third have floor flowers in front."""
+    from app.director import LENS_GAZE
+    style = STYLE_BY_ID['flower_house']
+    requirement = _shot_requirement(8, lens_gaze=style['lens_gaze'], full_share=style['full_share'],
+                                    close_share=style['close_share'], foreground_flowers=style['foreground_flowers'])
+    assert '景别分配：全身 4 张、七分身 2 张、半身 2 张，不拍近景（半身和近景至少 2 张）；' in requirement
+    assert LENS_GAZE in requirement and '前景最多' not in requirement
+    assert '新郎坐在木凳或椅子上' in style['shooting'] and '一坐一站的合影也是平视' in style['shooting']
+    assert not [word for word in ('额头相抵', '别上一朵花', '避免两人并排站') if word in style['shooting']]
+
+
+def test_seaside_plans_half_full_body_and_keeps_the_couple_apart():
+    """V7.285 (user: 总结下参考照-按场景\\海岛海岸 的规律 … 优化我们的ai导演): the 46 singles are 85% full, the 18
+    collages about half; a fifth of the singles keep the couple a few steps apart, which the old text never said."""
+    style = STYLE_BY_ID['seaside_sunset']
+    requirement = _shot_requirement(8, full_share=style['full_share'], close_share=style.get('close_share'))
+    assert '景别分配：全身 4 张、七分身 2 张、半身 1 张、近景 1 张（半身和近景至少 2 张）；' in requirement
+    assert '两人拉开一两步到几步的距离' in style['shooting'] and '太阳落在两人之间的空隙里' in style['shooting']
+    assert '全身约占四分之三' not in style['shooting']
+
+
+def test_single_area_rooms_give_the_director_their_plays_except_for_welcome_shots():
+    """V7.286 (user: 单区域房间也把 play 写进去，迎宾照照旧不写): a room of one area, or a set kept to the sample's
+    area, used to leave its plays out of the scene block. V7.288 (user: 依据参考，可以挑也可以给出自己的创意): the
+    plays and the shooting direction's actions are examples the director may use, change or go beyond."""
+    from app.rooms import get_room
+    play = get_room('seaside_sunset', 'rocky_coast').areas[0].play
+    album = director_scene_text('seaside_sunset', single_variant=False, room='rocky_coast')
+    welcome = director_scene_text('seaside_sunset', single_variant=False, room='rocky_coast', welcome=True)
+    assert f'参考互动（可用、可改编，也可以自己设计）：{play}' in album and '参考互动' not in welcome
+    assert '不是清单' in SYSTEM_PROMPT and '也可以按本风格的情绪和所选场景设计新的动作' in SYSTEM_PROMPT
+    first = get_room('french_couture', 'piano_corner').areas
+    single = director_scene_text('french_couture', single_variant=True, room='piano_corner')
+    assert f'参考互动（可用、可改编，也可以自己设计）：{first[0].play}' in single and first[1].play not in single
+
+
 def test_another_style_keeps_the_default_shot_size_plan():
-    requirement = _shot_requirement(8, full_share=STYLE_BY_ID['city_story'].get('full_share'))
+    requirement = _shot_requirement(8, full_share=STYLE_BY_ID['forest_film'].get('full_share'))
     assert '景别分配：全身 3 张、七分身 2 张、半身 2 张、近景 1 张（半身和近景至少 3 张）；' in requirement
     assert close_shot_minimum(requirement) == 3
 
@@ -336,8 +414,8 @@ def test_welcome_scene_text_replaces_the_shooting_direction_and_drops_area_plays
     assert '视觉语言（摄影团队已确定）' not in welcome
     assert '场景（' in welcome
     multi = director_scene_text('french_couture', single_variant=False, room='green_wall', welcome=True)
-    assert '可以做的互动' not in multi
-    assert '可以做的互动' in director_scene_text('french_couture', single_variant=False, room='green_wall')
+    assert '参考互动' not in multi
+    assert '参考互动' in director_scene_text('french_couture', single_variant=False, room='green_wall')
 
 
 def test_room_director_gets_area_lighting_notes_and_prioritizes_the_scene_image():
@@ -427,7 +505,8 @@ def test_lens_gaze_style_lifts_the_both_looking_cap():
     assert '两人一起看镜头的互动不超过一半' in plain and LENS_GAZE not in plain
     assert LENS_GAZE in lens and '不超过一半' not in lens
     assert lens == plain.replace('视线跟着动作走，落在对方、手里的东西或画外，也可以一起看向镜头做出动作，但两人一起看镜头的互动不超过一半；', LENS_GAZE)
-    assert [sid for sid, style in STYLE_BY_ID.items() if style.get('lens_gaze')] == ['korean_fresh']
+    assert [sid for sid, style in STYLE_BY_ID.items() if style.get('lens_gaze')] == ['city_story', 'chinese_celebration',
+                                                                               'flower_house', 'korean_fresh']
 
 
 def test_user_actions_reach_the_director_before_the_requirement():
@@ -441,7 +520,7 @@ def test_user_actions_reach_the_director_before_the_requirement():
     block = actions_text(actions, 8)
     assert posed == plain.replace('需要的镜头数量：8\n', '需要的镜头数量：8\n' + block)
     assert block.startswith('指定动作（摄影团队和新人亲自定的）：\n1. 新郎公主抱新娘\n2. 两人坐在台阶上，新娘靠在新郎肩上\n第 1～2 个镜头依次按上面的动作写')
-    assert '十指相扣少安排、挽手臂只写新娘挽着新郎' in block and '仍要遵守的只有两条：不写禁用词' in block
+    assert '（例如挽手臂只写新娘挽着新郎、不与已拍过的镜头重复）' in block and '十指相扣' not in block and '仍要遵守的只有两条：不写禁用词' in block
     assert '其余 6 个镜头由你按风格设计' in block and '迎宾照' not in block
     assert actions_text([], 8) == '' and _user_prompt('高级光影', scene, 8, '不限。', [], actions=()) == _user_prompt('高级光影', scene, 8, '不限。', [])
     single = actions_text(['新郎单膝跪地递花'], 1)

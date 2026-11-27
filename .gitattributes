@@ -1,0 +1,15 @@
+# Store and check out all text files with LF line endings,
+# regardless of the editor or OS (Windows tools under WSL tend to write CRLF).
+* text=auto eol=lf
+
+# Never touch binary assets.
+*.jpg    binary
+*.jpeg   binary
+*.png    binary
+*.webp   binary
+*.pdf    binary
+*.ttf    binary
+*.onnx   binary
+*.npy    binary
+*.xlsx   binary
+*.lnk    binary

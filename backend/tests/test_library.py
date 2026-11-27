@@ -19,12 +19,16 @@ from app.brief import mock_plan, validate_plan
 from app.director import Api88Director
 from app.generator import GeneratorError, MockGenerator, OutcomeKind
 from app.library_models import LibraryItem, LibraryJob
-from app.library_prompts import OUTFIT_DESIGN_PROMPT, ROOM_AREA_PROMPT, ROOM_LAYOUT_PROMPT, room_image_prompt
+from app.library_prompts import (ANGLE_LAYOUT_PROMPT, OUTFIT_DESIGN_PROMPT, ROOM_AREA_PROMPT, ROOM_LAYOUT_PROMPT,
+                                 angle_image_prompt, room_image_prompt)
 from app.main import create_app
 from app.photo_prep import Face
 from app.prompts import (OUTFIT_BY_ID, OUTFITS, RETIRED_STYLE_IDS, SHORT_BRIDAL_OUTFIT_IDS, STYLE_OUTFITS,
                          style_art_product_prompt, style_art_version)
-from app.rooms import LIBRARY_ROOM_IMAGES, STYLE_ROOMS, main_image
+from app.api import _director_images
+from app.prompts import STYLE_BY_ID, _style_paragraph
+from app.rooms import LIBRARY_AREA_IMAGES, LIBRARY_ROOM_IMAGES, STYLE_ROOMS, area_image, get_room, main_image
+from app.style_art import art_area, art_sources
 from app.style_art import LIBRARY_OUTFIT_IMAGES, outfit_product_image
 
 STYLE = 'french_couture'
@@ -37,7 +41,7 @@ BASE = '/api/library'
 def isolated_catalogue(monkeypatch, tmp_path):
     monkeypatch.setattr(library, 'LIBRARY_DIR', tmp_path / 'library')
     outfits = list(OUTFITS)
-    registries = (OUTFIT_BY_ID, STYLE_OUTFITS, STYLE_ROOMS, LIBRARY_OUTFIT_IMAGES, LIBRARY_ROOM_IMAGES)
+    registries = (OUTFIT_BY_ID, STYLE_OUTFITS, STYLE_ROOMS, LIBRARY_OUTFIT_IMAGES, LIBRARY_ROOM_IMAGES, LIBRARY_AREA_IMAGES)
     before = [registry.copy() for registry in registries]
     yield
     OUTFITS[:] = outfits
@@ -287,6 +291,84 @@ def test_scene_upload_masks_faces_sends_cleaned_image_and_live_room_is_served(cl
     url = style['rooms'][-1]['areas'][0]['image_url']
     assert client.get(url).content == live.read_bytes()
     assert client.post(path(item, '/reference-boxes'), json={'boxes': []}).status_code == 409
+
+
+def test_an_angle_gives_a_word_only_area_its_own_picture_and_art(client_app, monkeypatch):
+    """V7.279: an angle is drawn from the room's main picture and a reference photo, and once approved the area has
+    its own picture: its own art, its own picture for the director, and no walking into the main picture."""
+    client, app = client_app
+    store = app.state.library
+    monkeypatch.setattr(store.person_detector, 'detect', lambda picture: [])
+    monkeypatch.setattr(library_reference, 'detect_photo_faces', lambda _: [])
+    room = 'piano_corner'
+    before = get_room(STYLE, room)
+    layout, area = library.MOCK_ANGLE.model_dump(), library.MOCK_AREA.model_dump()
+    messages = model(app, [layout, area])
+    assert room_upload(client, base_area=2).json()['detail']['code'] == 'library_invalid_area'
+    assert room_upload(client, base_room=room).json()['detail']['code'] == 'library_room_full'
+    assert room_upload(client, style_id='korean_fresh', base_room='fern_arch').json()['detail']['code'] == 'library_placed_room'
+    item = value(room_upload(client, base_room=room, base_area=2), 201)
+    assert item['name'] == layout['name'] and item['room']['base_room'] == room and item['room']['base_area'] == 2
+    assert messages[0][0]['content'] == ANGLE_LAYOUT_PROMPT
+    sent = messages[0][1]['content']
+    assert [part['type'] for part in sent] == ['image_url', 'image_url', 'text']
+    assert f'「要配图的区域」\n{before.areas[1].name}：{before.areas[1].text}' in sent[-1]['text']
+    assert base64.b64decode(sent[1]['image_url']['url'].split(',', 1)[1]) == client.get(item['reference_url']).content
+
+    class RecordingGenerator(MockGenerator):
+        def generate_image(self, images, prompt, model, aspect_ratio, **kwargs):
+            assert images == [main_image(STYLE, room), store.reference_path(LibraryItem.model_validate(item))]
+            assert prompt == angle_image_prompt(layout['layout'], 'scene')
+            return pattern_png()
+
+    store.generator = RecordingGenerator(0)
+    image(client, item)
+    value(client.post(path(item, '/area')))
+    assert approve(client, item, ['city_story']).status_code == 422
+    assert area_image(STYLE, room, 2) is None and art_area(STYLE, room, 2) == 1
+    value(approve(client, item))
+
+    picture = store.image_path(LibraryItem.model_validate(item))
+    after = get_room(STYLE, room)
+    assert len(after.areas) == 3 and after.areas[1].id == before.areas[1].id and after.areas[1].name == area['name']
+    assert area_image(STYLE, room, 2) == picture and area_image(STYLE, room, 3) is None
+    assert (art_area(STYLE, room, 2), art_area(STYLE, room, 3), art_area(STYLE, room, 1)) == (2, 1, 1)
+    assert art_sources(STYLE, room, 2, ('scene-edit', 'product-edit')) == (None, 'product-edit')
+    assert art_sources(STYLE, room, 3, ('scene-edit', 'product-edit')) == ('scene-edit', 'product-edit')
+    labels = [label for label, _ in _director_images(STYLE, room, False)]
+    assert labels == [f'房间「{after.name}」的实景图，场景 1「{after.areas[0].name}」、3「{after.areas[2].name}」 都在这张图里：',
+                      f'场景 2「{area["name"]}」的实景图（同一个地方的另一个角度）：']
+    assert [picture for _, picture in _director_images(STYLE, room, False)][1] == picture
+    styles = value(client.get('/api/styles'))
+    listed = next(entry for entry in next(entry for entry in styles if entry['id'] == STYLE)['rooms'] if entry['id'] == room)
+    assert client.get(listed['areas'][1]['image_url']).content == picture.read_bytes() and listed['areas'][2]['image_url'] is None
+    def place(scene):
+        return _style_paragraph(STYLE_BY_ID[STYLE], scene=scene, styled=True, outfit=STYLE_OUTFITS[STYLE][0], art='第三张', room=room)
+    own, walk = place(2), place(3)
+    assert '参考图拍的是整个房间' not in own and '参考图拍的是整个房间' in walk
+    assert room_upload(client, base_room=room, base_area=2).json()['detail']['code'] == 'library_area_has_image'
+
+    # Loading the library again keeps the area where it is.
+    store.load()
+    assert get_room(STYLE, room) == after
+
+
+def test_an_angle_adds_a_new_area_to_a_room_with_fewer_than_three(client_app, monkeypatch):
+    client, app = client_app
+    store = app.state.library
+    monkeypatch.setattr(store.person_detector, 'detect', lambda picture: [])
+    monkeypatch.setattr(library_reference, 'detect_photo_faces', lambda _: [])
+    room = 'window_hall'
+    model(app, [library.MOCK_ANGLE.model_dump(), library.MOCK_AREA.model_dump()])
+    item = value(room_upload(client, base_room=room), 201)
+    assert item['room']['base_area'] is None
+    image(client, item)
+    value(client.post(path(item, '/area')))
+    value(approve(client, item))
+    areas = get_room(STYLE, room).areas
+    assert len(areas) == 2 and areas[1].id == item['id'] and areas[1].name == library.MOCK_AREA.name
+    assert area_image(STYLE, room, 2) == store.image_path(LibraryItem.model_validate(item))
+    assert art_area(STYLE, room, 2) == 2
 
 
 def test_room_request_is_optional_and_outfit_request_must_be_nonempty(client_app):

@@ -7,7 +7,7 @@ from .facings import facing_phrase
 from .models import require_model
 from .props import PROP_BY_ID, props_for_style
 from .reference_styles import REFERENCE_OUTFIT_DATA, REFERENCE_STYLES
-from .rooms import default_room, get_room, room_area
+from .rooms import area_image, default_room, get_room, room_area
 from .retouch import RetouchSettings, retouch_preset
 
 
@@ -66,8 +66,10 @@ _STYLE_DATA = (
     {
         # V7.72 (2026-11-06, user: 开始做海岛海岸的场景图 参考 参考照\海岛海岸 … 1，可以): rewritten after the reference
         # photos, with five sets (app/rooms.py) and eight outfits; the id stays so earlier pictures keep their style.
+        # V7.285: shooting rewritten after 参考照-按场景/海岛海岸 (docs/prompts.md): the couple a few steps apart, the
+        # groom leading her over the rocks, the sun between them and over-the-shoulder framing were missing.
         'id': 'seaside_sunset',
-        'shooting': '景深：全身照里海面、礁石和天空清楚；长焦时海面波光可以化成柔和的光斑，近景背景略虚。海边的婚纱照，开阔、自由又浪漫，一组照片里几种拍法交替：礁石上的对望，两人站在海边的礁石上面对面，牵着手或新郎扶着新娘的腰，低头相视而笑，新郎牵起新娘的手轻吻手背，身后是浪花和海平线；风里的头纱和裙摆，海风把长头纱或裙摆高高扬起，新娘侧身或回头，新郎在一旁看着她，新娘单人站在礁石上让头纱飘向海面；并肩的合影，两人并肩站在礁石或沙滩上看镜头，新娘挽着新郎；动态的瞬间，两人牵着手在浅浪边走或跳舞转圈，新娘提着裙摆奔跑回头笑，新郎把新娘抱起，两人把捧花高高举起欢呼；亲密的近景，用长焦把海面的波光虚化成光斑，新郎从身后拥抱新娘，额头相抵、脸贴脸，新郎低头亲吻新娘的额角；安静的背影，两人站在礁石、悬崖或沙滩上看海，或背对镜头牵手走向海边。景别：全身约占四分之三，把礁石、海面和天空拍进来；半身和近景少量。两人互相看着的镜头多于看镜头的，露齿大笑和安静对视交替；坐着的照片很少。海平线不穿过头颈。头纱只在服饰有头纱时出现。机位参考（参考照的做法，按每个镜头自己选）：礁石和悬崖上的全身多站在略高处轻轻俯拍，海面铺满两人身后，海平线落在两人头顶上方或出画；也有平视；偶尔贴近水面的低机位。沙滩上的全身常放低机位，海平线落在两人腰部到膝盖，头顶是大片蓝天和云；也有平视。夕阳和暮色里的全身多是平视或略低，海平线在两人腰部到胸口，太阳和海面的反光在两人身旁。七分身多是平视或略高。半身和近景几乎都是平视。坐在礁石或卵石上时，相机平视坐姿的高度，或略高一点。',
+        'shooting': '景深：全身照里海面、礁石和天空清楚；长焦时海面波光可以化成柔和的光斑，近景背景略虚。海边的婚纱照，开阔、自由又浪漫，人和海面、天空一起构成画面。景别：约一半是全身，其余多是膝上的七分身，少量是两人贴近的半身和近景；全身把礁石、海面和天空拍进来，两人约占画面高度的一半到三分之二，头顶上方留出大片海面或天空；半身和近景留给亲密的瞬间，夕阳逆光里最多。构图（参考照的做法）：两人常偏在画面一侧，另一侧留给海面、浪花、礁石或悬崖；略高机位配长焦时，海面铺满整个背景、看不到海平线，两人在画面下半部；夕阳逆光时，太阳落在两人之间的空隙里，或紧挨在一人的肩旁；过肩拍：新郎背对镜头站在画面一侧，只露出肩背和侧脸，新娘面朝他笑；高低错落：新娘坐在低处的礁石上让头纱和裙摆铺开，新郎站在她身后更高的礁石上望向远处；横版多用在两人拉开距离、海平线横贯画面的镜头。姿势（按参考照的占比）：约三分之一是两人挨在一起的互动：在礁石或沙滩上面对面，牵着手或新郎扶着新娘的腰，低头相视而笑；新郎牵起新娘的手轻吻手背；新郎举起新娘的手让她转圈，裙摆扬开；两人凑近对视，新娘弯腰笑；新郎从身后拥抱新娘。约五分之一是两人拉开一两步到几步的距离，这是海边最有特点的拍法：面对面隔着几步相望，新郎看着新娘，新娘抬手按住被海风吹起的头纱笑；新娘走在前面回头笑，新郎在后面跟着看她；两人各站在一块礁石上，一起望向海面；两人从两边走向对方。约六分之一是走动：新郎走在前面，牵着新娘走过礁石或走下草坡，新娘另一只手提着裙摆，低头看脚下，新郎回头看她；两人牵着手沿浪花边慢慢走。约六分之一是看镜头的合影：两人并肩站在礁石或沙滩上，新娘挽着新郎或两人轻轻牵着手；新娘站在前面看镜头，新郎站在她身后半步。其余是：动态的瞬间，新郎把新娘抱起，新娘把捧花高高举起欢呼，或两人举起手臂欢呼；新郎提起新娘的裙摆向空中一扬，裙摆飞起；安静的背影，两人站在礁石、悬崖或沙滩上看海，或背对镜头牵手走向海边；坐着的照片很少：两人坐在礁石或卵石上一起望向海面，或新娘坐着回头看镜头，新郎坐在她身后。也有新娘的单人照：站在礁石上，海风把长头纱拉成长长的一条飘向海面。近景：两人额头和鼻尖靠近，闭眼笑，新娘一只手轻轻搭在新郎胸前；两人脸贴着脸，一起看镜头笑；新郎低头亲吻新娘的额角。手：新娘多拿着捧花；新郎的手扶在新娘腰上、牵着她，或一只手插在裤袋里。视线：两人互相看着的镜头多于看镜头的，露齿大笑和安静对视交替。海平线不穿过头颈。头纱只在服饰有头纱时出现。机位参考（参考照的做法，按每个镜头自己选）：礁石和悬崖上的全身多站在略高处轻轻俯拍，海面铺满两人身后，海平线落在两人头顶上方或出画；也有平视；偶尔贴近水面的低机位，近处是虚化的海水，两人站在远一点的礁石上。沙滩上的全身常放低机位，海平线落在两人腰部到膝盖，头顶是大片蓝天和云；也有平视。夕阳和暮色里的全身多是平视或略低，海平线在两人腰部到胸口，太阳和海面的反光在两人身旁。七分身多是平视或略高。半身和近景几乎都是平视。坐在礁石或卵石上时，相机平视坐姿的高度，或略高一点。',
         'preview': '镜头：135mm 长焦镜头，机位略高于两人、轻微俯拍，七分身。两人在所选海岸场景里两人并肩站着，新娘在左，新郎在右，身体正对镜头，站姿自然端正，肩膀轻轻相靠；新娘挽着新郎的手臂，另一只手把捧花拿在腰前，新郎另一只手自然垂在身侧；画面下缘在两人大腿处，头顶上方留出一些空间。身后铺满海面，海面上有波光时，长焦把它虚化成一颗颗柔和的大光斑；机位略高，海平线落在两人头顶上方，不穿过头颈。人物的受光与所选场景的光一致，面部保留自然明暗。两人的脸正对镜头，开心地露齿笑。',
         'name': '海岸海岛',
         'description': '礁石波光、阴天礁石浪花、金色海岛悬崖、晴天沙滩、蜜桃色夕阳',
@@ -79,7 +81,10 @@ _STYLE_DATA = (
             ('夕阳沙滩', '平整细软的沙滩，浅浪一层层涌上来，夕阳低挂在海平线上方，天空是淡淡的蜜桃粉和金色，空气里有薄薄的暖色雾气；明亮柔和的逆光，反差低，面部受光清楚。'),
         ),
         'avoid': '剪影、逆光下脸部发黑、正面平光、海水发灰发白、画面过亮发白、浓重的橙红色夕阳、发灰发褐的暗黄、海边的垃圾和杂乱海草、海平线穿过头颈、所有照片并排站立',
-       
+        # V7.285 (2026-11-27, user: 总结下参考照-按场景\海岛海岸 的规律 … 优化我们的ai导演): 46 single references are
+        # 85% full length, but the 18 collages, closer to a delivered set, are about half full, three tenths 七分身 and a
+        # fifth half or close; without it the default plan gave 3 full shots of 8 against the text's three quarters.
+        'full_share': 0.5,
     },
     {
         'id': 'chinese_traditional',
@@ -1359,6 +1364,12 @@ for _outfit in ('forest_knot_mermaid', 'forest_letter_veil', 'forest_lace_crown'
 # V7.268 (2026-11-25, user: 做1，2): forest_letter_veil's bouquet redrawn as a loose cascade of ferns and ivy to the knee
 # (gpt-image-2.6-sunburst edit of the picture, data/style-review/forest-outfits/v11); the round bouquet was copied into every shot.
 _OUTFIT_ART_VERSIONS['forest_letter_veil'] += 1
+# V7.287 (2026-11-27, user: 所有带这种头冠的都改成无头冠的): the crystal crown edited out of these outfit pictures
+# (three by gpt-image-2.5 on PPTOKEN, two by gemini-3-pro-image on 88API, only the crown area pasted back,
+# data/style-review/no-crown-outfits/v1); each art of them is made again.
+for _outfit in ('bridal_puff_train', 'french_halter_mermaid', 'korean_fresh_petal_square', 'korean_fresh_satin_peplum',
+                'night_sparkle_train'):
+    _OUTFIT_ART_VERSIONS[_outfit] = _OUTFIT_ART_VERSIONS.get(_outfit, 3) + 1
 # V7.248's 4K outfit picture of celebration_jacquard_top is not used (user: 4k的都停用): the 2K picture and version 3 are back
 # (the 4K one is data/style-review/xijia2-outfits/v3-4k).
 
@@ -1403,18 +1414,18 @@ def veil_sentence(outfit_id: str | None) -> str:
 # outfit's words are not sent, so a headpiece other than a veil or a hat (crowns, flower crowns, hairpins, flowers) was
 # only in the picture, where it floats small above an empty head, and nothing in the words said she wears it. Each
 # live outfit with one names it here; veils keep VEIL_NEAT and hats HAT_RULE.
+# V7.287 (2026-11-27, user: 所有带这种头冠的都改成无头冠的，因为头冠很容易有问题，还不如去掉): the six crystal crowns
+# (champagne_couture, french_halter_mermaid, bridal_puff_train, korean_fresh_petal_square, korean_fresh_satin_peplum,
+# night_sparkle_train) are gone from the outfits, so they are not named here either.
 OUTFIT_HEADPIECES = {
     'forest_lace_veil': '发髻旁别的两朵小型白花',
     'forest_lace': '细小的白色小花和绿叶花环，戴在头顶发线之后',
     'xiuhe': '小型金色花叶发梳，别在后脑',
     'mamian': '玉簪，别在发型侧边',
     'new_chinese_gown': '玉簪，别在发型侧边',
-    'champagne_couture': '细窄的小型水晶发冠',
-    'french_halter_mermaid': '小巧的珍珠水晶发冠，戴在头顶前方',
     'french_lace_offshoulder': '小巧的珍珠水晶发饰，戴在发髻前方',
     'french_illusion_satin': '白色小花和绿叶组成的细花冠，戴在头顶发线之后',
     'french_offshoulder_flowers': '三四朵白色和浅橙色的小花，别在发髻一侧',  # V7.157
-    'bridal_puff_train': '小巧的水晶发冠，戴在发髻上方',
     'bridal_satin_pleat': '小巧的珍珠发夹，别在发髻一侧',
     'forest_satin_gloves': '白色缎面细发箍',
     'celebration_xiuhe_crane': '簪头是一朵小花的小巧金色发簪，别在发髻一侧',
@@ -1435,12 +1446,9 @@ OUTFIT_HEADPIECES = {
     'seaside_bateau_satin': '几只白色立体薄纱蝴蝶头饰，别在头纱固定处',
     'korean_fresh_slip_satin': '一朵白色小花，别在发髻一侧',
     'korean_fresh_lace_tiered_tulle': '一朵白色小花，别在发髻一侧',  # V7.218
-    'korean_fresh_petal_square': '一顶细窄的小巧水晶发冠',
     'korean_fresh_lace_gloves': '几朵白色小花和细小的绿叶，别在发间',
     'korean_fresh_satin_column': '一朵白色小花，别在发髻一侧',
-    'korean_fresh_satin_peplum': '一顶细窄的小型水晶发冠',
     'night_champagne_lace': '一枚小巧的珍珠细枝发饰，别在发髻一侧耳后',  # V7.156
-    'night_sparkle_train': '一顶细窄的小型水晶发冠',
     # V7.217 (user: 照参考戴花冠)
     'forest_lace_crown': '黄色、橙色和浅紫色小野花与细绿叶编成的细花冠，戴在头顶前方，一缕细长的常春藤从发髻后垂到背后',
     'forest_knot_mermaid': '一小簇白色小花和细绿叶，别在发髻一侧',
@@ -1593,9 +1601,10 @@ STYLE_ART_COMBINE_EXPOSURE: dict[str, tuple[str, str]] = {
 _NANO_COMBINE_FRAMING = '服饰整体在画面中大小适中。'
 
 
-def style_art_spatial_brief(style_id: str, room: str | None = None) -> str:
+def style_art_spatial_brief(style_id: str, room: str | None = None, area: int | None = None) -> str:
+    """area: the room area whose picture is the empty scene (V7.279: an angle with its own picture); the main one when None."""
     the_room = get_room(style_id, room or default_room(style_id))
-    area = the_room.areas[0] if the_room is not None else None
+    area = the_room.areas[(area or 1) - 1] if the_room is not None else None
     lines = []
     if area is not None:
         lines.append(f'场景布局参考：{area.text}具体陈设位置以空场景图为准。')
@@ -1638,9 +1647,9 @@ def placed_art_combine_prompt(staging: str, outfit_id: str | None = None) -> str
 
 
 def style_art_combine_prompt(style_id: str, *, model_id: str | None = None, room: str | None = None,
-                             props=(), outfit_id: str | None = None) -> str:
+                             props=(), outfit_id: str | None = None, area: int | None = None) -> str:
     prompt = STYLE_ART_COMBINE_PROMPT + combine_headpiece_sentence(outfit_id, english=False)
-    spatial_brief = style_art_spatial_brief(style_id, room)
+    spatial_brief = style_art_spatial_brief(style_id, room, area)
     if spatial_brief:
         prompt = f'{prompt}\n{spatial_brief}'
     exposure = STYLE_ART_COMBINE_EXPOSURE.get(style_id)
@@ -2068,7 +2077,8 @@ def compose_bride_makeup_prompt(level: str, style_id: str, retouch_settings: Ret
     if family:
         return _compose_gentle_makeup_prompt('bride', level, family, style_id, retouch_settings, remove_glasses, color_id)
     identity = _RETOUCH_IDENTITY if retouch_settings is not None else _IDENTITY_INVARIANTS
-    opening = ('把这张照片修成新娘婚礼当天化好妆后的样子：这一步只化妆、修整皮肤、' + _MAKEUP_STEP + _MAKEUP_POSE +
+    # V7.278 (user: 把这张照片修成新娘婚礼当天化好妆后的样子：这种提示词去掉吧): the step says what to do, no goal picture.
+    opening = ('这一步只化妆、修整皮肤、' + _MAKEUP_STEP + _MAKEUP_POSE +
                '原照片用来确定这个人的长相：' + identity)
     avoid = ('避免：改变发型和发色、改变脸和五官、浓重的舞台妆、磨皮、文字和水印。' if retouch_settings is None else
              '避免：改变发型和发色、重塑五官或骨相、超出精细调整的轮廓改动、浓重的舞台妆、磨皮、文字和水印。')
@@ -2342,10 +2352,9 @@ def compose_groom_retouch_prompt(level: str, retouch_settings: RetouchSettings |
         return _compose_gentle_makeup_prompt('groom', level, family, None, retouch_settings, remove_glasses)
     identity = _RETOUCH_IDENTITY if retouch_settings is not None else _IDENTITY_INVARIANTS
     # V7.91: with makeup (natural, refined, fine settings) "只修整皮肤" made the brow and makeup look out of scope.
-    step = ('修整好皮肤、化好男士妆后的样子：这一步只修整皮肤、化妆和画眉、按下面的档位精修、'
-            if retouch_settings is not None and level != 'light' else
-            '修整好皮肤后的样子：这一步只修整皮肤、按下面的档位精修、')
-    opening = ('把这张照片修成新郎婚礼当天' + step + _MAKEUP_STEP + _MAKEUP_POSE + '原照片用来确定这个人的长相：' + identity)
+    step = ('这一步只修整皮肤、化妆和画眉、按下面的档位精修、' if retouch_settings is not None and level != 'light' else
+            '这一步只修整皮肤、按下面的档位精修、')
+    opening = step + _MAKEUP_STEP + _MAKEUP_POSE + '原照片用来确定这个人的长相：' + identity
     avoid = ('避免：改变发型和发色、改变脸和五官、浓妆、磨皮、文字和水印。' if retouch_settings is None else
              '避免：改变发型和发色、重塑五官或骨相、超出精细调整的轮廓改动、浓妆、磨皮、文字和水印。')
     return '\n\n'.join((_MAKEUP_EXPRESSION, opening, _groom_retouch(level, retouch_settings), *_glasses(remove_glasses),
@@ -2578,7 +2587,8 @@ def _style_paragraph(style: dict, *, scene: int | None, hair: Hair | None = None
             place = f'图中的场景，这一张拍在{get_room(style["id"], room).name}的{area.name}；'
             if not director_lighting:
                 light = area.light
-            if scene != 1:
+            # V7.279: an angle with its own picture has its own art, so the shot is already in that area.
+            if scene != 1 and area_image(style['id'], room, scene) is None:
                 place += (f'参考图拍的是整个房间，这一张走到图中{area.name}那里拍，机位、角度和取景按镜头描述，不照搬参考图的取景；'
                           '陈设只用图里有的。')
         hair = '不改变造型照的发型（帽子遮住的部分除外）。' + HAT_RULE + HAT_ART_NOTE if has_hat(outfit) else '不改变造型照的发型。'
@@ -2765,7 +2775,8 @@ def director_scene_text(style_id: str, *, single_variant: bool, outfit: str | No
     """Scene block for the director: every variant, or only the preview's variant (docs/prompts.md 7.2).
     room: the set's room (V7.34); its areas are the variants, and single_variant keeps the first (the sample's).
     welcome (V7.122): a welcome-board set; WELCOME_SHOOTING stands for the style's shooting direction, and the room
-    areas' suggested plays (seated, kisses, walks) are left out.
+    areas' suggested plays (seated, kisses, walks) are left out; other sets list them, single-area rooms
+    included (V7.286).
     height: the project's height gap (V7.180), so the shots' kisses, leans and hugs fit it."""
     style = STYLE_BY_ID[style_id]
     # The costume lets the director plan veil, skirt and train moments only where they exist (V3.36).
@@ -2794,11 +2805,14 @@ def director_scene_text(style_id: str, *, single_variant: bool, outfit: str | No
         area = the_room.areas[0]
         staging = area.staging
         scene_text = area.text
-        lines.append('场景（所有镜头都在这个场景里，scene 填 1；光线以实景图为准）：' + scene_text + staging + '布光资料：' + area.light)
+        # V7.286 (2026-11-27, user: 单区域房间也把 play 写进去，迎宾照照旧不写): the area's plays were left out here, so
+        # 72 single-area rooms never gave the director theirs.
+        lines.append('场景（所有镜头都在这个场景里，scene 填 1；光线以实景图为准）：' + scene_text + staging + '布光资料：' + area.light
+                     + (f'参考互动（可用、可改编，也可以自己设计）：{area.play}' if area.play and not welcome else ''))
     elif the_room is not None:
         lines.append(f'场景：整组照片都在「{the_room.name}」这一个房间里拍，下面是房间里的几个区域。每个镜头选其中一个，把编号填在 scene；'
                      '几个区域都要用到，让整组在同一个房间里有变化，空间关系连贯；光线以实景图为准：')
-        lines.extend(f'{index}. {area.name}：{area.text}布光资料：{area.light}' + (f'可以做的互动：{area.play}' if area.play and not welcome else '')
+        lines.extend(f'{index}. {area.name}：{area.text}布光资料：{area.light}' + (f'参考互动（可用、可改编，也可以自己设计）：{area.play}' if area.play and not welcome else '')
                      for index, area in enumerate(the_room.areas, 1))
     elif single_variant:
         lines.append('场景（所有镜头都在这个场景里，scene 填 1）：' + style['variants'][0][1])

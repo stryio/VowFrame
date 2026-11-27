@@ -77,6 +77,15 @@ class RoomLayout(LibraryModel):
     _safe = field_validator('layout')(safe_description)
 
 
+class AngleLayout(LibraryModel):
+    """V7.279: the layout of a new angle of an existing room; its name is the area's (三到六个字)."""
+    name: AreaName
+    layout: Layout
+
+    _name = field_validator('name')(chinese_name)
+    _safe = field_validator('layout')(safe_description)
+
+
 class RoomAreaText(LibraryModel):
     name: AreaName
     text: AreaText
@@ -103,6 +112,10 @@ class RoomText(LibraryModel):
     layout: Layout
     area: RoomAreaText | None = None
     extra_boxes: list[Box] = Field(default_factory=list)
+    # V7.279: an angle of an existing room of the style, not a room of its own. base_area: the number of the room's
+    # area (described only in words) that the angle gives a picture to; None adds a new area.
+    base_room: str | None = None
+    base_area: int | None = Field(default=None, ge=2)
 
     _safe = field_validator('layout')(safe_description)
 
@@ -145,7 +158,12 @@ class LibraryItem(LibraryModel):
                 raise ValueError('服饰设计需求不能为空')
             OutfitDraft(name=self.name, note=self.note, **self.outfit.model_dump())
         elif self.kind == 'room' and self.room is not None and self.outfit is None and len(self.style_ids) == 1:
-            RoomLayout(name=self.name, layout=self.room.layout)
+            if self.room.base_room is not None:
+                AngleLayout(name=self.name, layout=self.room.layout)
+            elif self.room.base_area is not None:
+                raise ValueError('只有角度条目可以指定区域')
+            else:
+                RoomLayout(name=self.name, layout=self.room.layout)
         else:
             raise ValueError('条目的内容和所选风格须符合条目类型')
         return self

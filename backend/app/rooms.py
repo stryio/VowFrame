@@ -6,6 +6,9 @@ V7.50 (2026-11-05, user: 区域 2、3 可以不需要吧?我们的信息已经�
 show the whole room, every area in it, so the other areas have no picture of their own any more. Shots from the
 style art copy the room from its one art (the outfit standing in the main picture); the words say which area of it
 the shot stands in, with that area's light. Shots without the style art describe the area in words.
+V7.279 (2026-11-27, user: 场景新增可选的同一场景多角度照片…AI 导演也能选在哪个场景里；按参考照的情况来定，最多 3 个): an area
+may again have a picture of its own, an angle of the same place made from the main picture and reference photos in the
+library (library.py). Such an area gets its own style art; the other areas keep walking into the main picture.
 """
 
 from pathlib import Path
@@ -13,6 +16,10 @@ from typing import NamedTuple
 
 ROOM_IMAGE_DIR = Path(__file__).resolve().parent / 'room_images'
 LIBRARY_ROOM_IMAGES: dict[tuple[str, str], Path] = {}
+# V7.279: the pictures of areas added as angles in the library, by (style, room, area id).
+LIBRARY_AREA_IMAGES: dict[tuple[str, str, str], Path] = {}
+# A room has its main picture and at most two more angles.
+MAX_ROOM_AREAS = 3
 # V7.38: the main pictures were made again (realistic, cinematic). V7.44: three new rooms from the user's reference
 # shooting sets, 16:9 4K. Area pictures and style arts made from an earlier main picture are not used any more.
 ROOM_IMAGE_VERSION = 3
@@ -138,12 +145,15 @@ _MINIMAL_BRIDAL_ROOMS = (
     ), image_version=5),
     # V7.59 (user: 深灰纯色 我希望是黑色，而不是灰色): pure black, the earlier picture edited by gpt-image-2.5 (2K; the
     # gpt-image-2.6 requests kept passing PPTOKEN's 60-second limit).
+    # V7.282: the plays follow the five 黑棚 references, all quiet and close (the playful ones were from the 极简系列 sheet).
     Room('charcoal', '黑色纯色', (
         RoomArea('backdrop', '背景前',
                  '影棚里一块纯黑色的无缝背景纸，从墙面弧形过渡到同色地面，看不到墙角线和接缝；人站的位置身后有一团柔和的暖色光晕，往四周和上方很快暗回纯黑；背景前一把深棕色的简洁木椅，'
                  '画面里没有其他陈设。',
                  '一盏暖色的大柔光像聚光一样从左侧前方照亮人物，光落在人身上和身后的背景上、往四周很快变暗，人身后的背景有一团柔和的暖色光晕，边缘暗回纯黑，白纱和人物的轮廓从黑色里清楚地分出来，像电影画面；肤色和白纱是温暖干净的颜色，不发黄。',
-                 play='新郎坐在木椅上，新娘倚在他身旁托腮；新娘跪坐在铺开的裙摆里，新郎站在身后握拳逗趣；两人举着花束凑在一起笑；两人额头相抵的亲密半身。'),
+                 play='这块背景的镜头偏安静亲密，两人多不看镜头。新郎坐在木椅上，新娘倚在他身旁托腮看镜头；新郎从身后拥着新娘，低头靠在她发间，'
+                      '新娘低头，双手搭在他环在身前的手臂上；新娘挽着新郎的手臂，新郎低头看她，新娘垂眼浅笑；新娘转过背去露出婚纱的后背，侧过头回望，'
+                      '新郎从正面抱着她，闭眼把下巴靠在她肩上；两人面对面贴得很近，像要亲吻，新娘的手贴在新郎胸口。'),
     ), image_version=4),  # V7.106: a soft warm glow where the couple stands (bridal-scenes/v3)
     # V7.124 (2026-11-16, user: 主纱能新增奶白场景吗？): a plain milk-white backdrop, also for welcome-board sets
     # (V7.122). Made from words (gpt-image-2.5-sunburst, 2K 3:2), then toned down by hand: saturation ×0.72 and
@@ -1715,3 +1725,11 @@ def main_image(style_id: str, room_id: str) -> Path:
     if library_image is not None:
         return library_image
     return ROOM_IMAGE_DIR / style_id / room_id / f'1_{room_area(style_id, room_id, 1).id}.jpg'
+
+
+def area_image(style_id: str, room_id: str, area: int) -> Path | None:
+    """The area's own picture: the main picture for area 1, an angle added in the library (V7.279) for another
+    area; None for an area described only in words inside the main picture (V7.50)."""
+    if area == 1:
+        return main_image(style_id, room_id)
+    return LIBRARY_AREA_IMAGES.get((style_id, room_id, room_area(style_id, room_id, area).id))
