@@ -1743,7 +1743,8 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
           ? { slotIds: targets.map((target) => target.slotId!), model: choice.model }
           : { styleIds, model: choice.model, rooms: Object.keys(rooms).length > 0 ? rooms : undefined },
       );
-      setChosen([]);
+      // The picked styles also filter the cards below, so they stay picked and the new samples show among their own
+      // style's; the rooms go back to each style's next room without a sample.
       setChosenRooms({});
       await refresh();
     } catch (err) {
