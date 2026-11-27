@@ -24,6 +24,7 @@ from .library_api import router as library_router
 from .inspection import ApiInspector, MockInspector
 from .face_swap import FaceSwapper, create_face_swapper
 from .photo_prep import FacePhotoPreparer, PhotoPreparer
+from .style_art import refresh_headpiece_removed
 from .task_manager import TaskManager
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ def create_app(config: Config | None = None, generator: ImageGenerator | None = 
             director.model = db.get_director_model()
         manager.recover()
         library.load()
+        with db.connect() as conn:
+            refresh_headpiece_removed(conn)
         await manager.start()
         try:
             yield

@@ -1203,7 +1203,7 @@ _OUTFIT_DATA = (
     ('forest_lace_veil', '森系蕾丝长纱',
      '新娘穿纯白色修身蕾丝婚纱。微弧抹胸领口，无肩带、无袖，领缘有细小的蕾丝波边；上身和臀部合体，腰线在自然腰部，裙身至大腿中部以下逐渐展开，前摆及地，后摆长约七十厘米。衣身覆细腻的平面小花连枝蕾丝，内有不透底白色里衬；不加亮片、水钻和立体大花。',
      '新郎穿纯白色羊毛礼服上衣，单排一粒扣黑色缎面戗驳领，配黑色直筒西裤；内搭白色翻领长袖衬衫，佩戴黑色领结，配黑色系带皮鞋。左驳领别一小枝白花与绿叶，不配马甲和口袋巾。',
-     '头纱与配饰：新娘配单层纯白色薄纱长头纱，长度约一米八，素净无蕾丝边，从后脑垂落；不戴花环，不另加头饰，不改变造型照的发型。捧花以白色洋桔梗、少量浅粉玫瑰和细叶绿枝组成，轮廓疏朗，绿枝略微垂落，不做圆球花束。'),
+     '头纱与配饰：新娘配单层纯白色薄纱长头纱，长度约一米八，素净无蕾丝边，从后脑垂落；发髻旁别两朵小型白花，不戴花环，不改变造型照的发型。捧花以白色洋桔梗、少量浅粉玫瑰和细叶绿枝组成，轮廓疏朗，绿枝略微垂落，不做圆球花束。'),
     ('city_satin_veil', '街拍缎面长纱',
      '新娘穿纯白色轻缎婚纱。浅方领，两条窄肩带，无袖；上身合体，腰线在自然腰部，裙身沿身体自然垂落，膝下略微展开，前摆及地，后摆形成约三十厘米的短拖尾。面料细腻、光泽柔和；整件无蕾丝、刺绣、珠片和立体花饰。配纯白色细跟鞋。',
      '新郎穿纯白色羊毛礼服上衣，单排一粒扣、同色缎面青果领，配黑色直筒西裤；内搭白色翻领长袖衬衫，佩戴黑色缎面领结，配黑色系带皮鞋。左胸别一枚小型白花胸花，不配马甲和口袋巾。',
@@ -1216,22 +1216,22 @@ _OUTFIT_DATA = (
      _NAVY, _NO_VEIL),
     ('forest_lace', '蕾丝纱裙',
      '新娘穿干净的纯白色蕾丝A字纱裙，底色不偏黄。V领，半透明蕾丝长袖至手腕，袖口平直。上身有纯白色不透底里衬，覆一层平面小叶连枝蕾丝，腰线在自然腰部。裙身是素面的多层柔软薄纱，自然展开，前摆及地，后摆比前摆长约三十厘米。蕾丝只在上身和双袖；不加珠片、水钻和立体花饰。',
-     _LIGHT_GREY, '头纱与头饰：新娘不配头纱和头饰，不改变造型照的发型。'),
+     _LIGHT_GREY, '头纱与头饰：新娘戴一只细小的白色小花和绿叶花环，花朵疏朗，戴在头顶发线之后，不遮挡额头；不配头纱，不改变造型照的发型。'),
     ('flowing_chiffon', '飘逸雪纺婚纱',
      '新娘穿干净的纯白色雪纺轻婚纱，底色不偏黄。浅V领，两条细肩带，无袖。上身合体，高腰线在胸下，不加腰带。裙身是多层薄而柔软的雪纺，自然垂落，没有裙撑，前摆及地，后摆比前摆长约半米。整件无蕾丝、刺绣、珠片和立体花饰。',
      _LINEN, _VEIL_LONG),
     ('xiuhe', '秀禾服',
      '新娘穿正红色两件式秀禾服，上衣和长裙都是有柔和光泽的红色缎面。上衣为低立领、正中对襟盘扣，衣长至髋部，宽直长袖至手腕。长裙腰线在自然腰部，裙身宽松，下摆及地，无拖尾。平面金线牡丹和细枝叶绣纹集中在上衣前片、袖口和裙摆下缘，纹样疏朗，红色底布清楚可见；不加珠串、流苏和立体花饰。',
      '新郎穿黑色长衫，外搭正红色马褂。长衫为低立领、长袖，衣长及踝；马褂为圆领、正中对襟盘扣，衣长至腰部，袖长至手腕。两件都是光泽柔和的缎面，马褂只在领缘和袖口加窄幅金线回纹。配黑色长裤和黑色中式布鞋，不戴帽子，不加胸前大红花。',
-     '头饰：新娘不配头纱和任何头饰，不遮挡额头和脸，不改变造型照的发型。'),
+     '头饰：新娘在后脑别一枚小型金色花叶发梳，无垂坠流苏，不遮挡额头和脸，不改变造型照的发型；不配头纱和其他头饰。'),
     ('mamian', '马面裙',
      '新娘穿两件式新中式礼服。上衣是月白色提花缎立领对襟短衫，一排同色盘扣，衣长至腰下，合体长袖至手腕。下身是浅金色织金马面裙，腰线在自然腰部，裙前后是平整的裙门，两侧是规整的细褶，下摆及地，无拖尾。裙门下缘有一道淡雅的同色团花织纹；不加珠串和流苏。',
      '新郎穿墨黑色新中式套装：低立领、正中对襟盘扣的上衣，衣长至髋部，长袖至手腕，配同色直筒长裤，面料是细腻的哑光提花绸，无刺绣。配黑色光面皮鞋，不戴帽子，不加胸花。',
-     '头饰：新娘不配头纱和任何头饰，不遮挡额头和脸，不改变造型照的发型。'),
+     '头饰：新娘在造型照的发型侧边别一支玉簪，不遮挡额头和脸，不改变造型照的发型；不配头纱和其他头饰。'),
     ('new_chinese_gown', '新中式立领婚纱',
      '新娘穿干净的纯白色缎面新中式婚纱，底色不偏黄。简洁的中式小立领，胸前斜襟有两颗同色盘扣，无袖。上身合体，腰线在自然腰部，不加腰带。裙身是现代修身的窄A字，前摆及地，后摆比前摆长约半米。只在胸前斜襟边缘有一道淡雅的同色暗纹刺绣；不加蕾丝、珠片和立体花饰。',
      '新郎穿纯黑色两件套西装：单排两粒扣平驳领上衣和同色直筒西裤，面料是细腻的哑光精纺羊毛。内搭纯白色立领长袖衬衫，不打领带和领结，配黑色光面系带皮鞋；不配马甲、胸花和口袋巾。',
-     '头饰：新娘不配头纱和任何头饰，不遮挡额头和脸，不改变造型照的发型。'),
+     '头饰：新娘在造型照的发型侧边别一支玉簪，不遮挡额头和脸，不改变造型照的发型；不配头纱和其他头饰。'),
     ('satin_mermaid', '缎面鱼尾婚纱',
      '新娘穿干净的纯白色厚缎鱼尾婚纱，底色不偏黄。平直一字肩领口，无袖。胸、腰、臀合身贴合，裙身沿身体向下，到膝盖附近才展开成鱼尾，前摆及地，后摆比前摆长约半米。缎面光洁、光泽柔和，只有裙身自然的几道大褶；整件无蕾丝、刺绣、珠片和立体花饰。',
      _TUX, _NO_VEIL),
@@ -1370,20 +1370,6 @@ _OUTFIT_ART_VERSIONS['forest_letter_veil'] += 1
 for _outfit in ('bridal_puff_train', 'french_halter_mermaid', 'korean_fresh_petal_square', 'korean_fresh_satin_peplum',
                 'night_sparkle_train'):
     _OUTFIT_ART_VERSIONS[_outfit] = _OUTFIT_ART_VERSIONS.get(_outfit, 3) + 1
-# V7.294 (2026-11-27, user: 所有有头饰的服饰图，都弄一套没有头饰的v2版本): the outfit pictures without headpieces; each art of
-# these outfits is made again the next time a shot needs it.
-for _outfit in ('forest_lace_veil', 'forest_lace', 'xiuhe',
-                'mamian', 'new_chinese_gown', 'french_lace_offshoulder',
-                'french_illusion_satin', 'french_offshoulder_flowers', 'bridal_satin_pleat',
-                'forest_satin_gloves', 'celebration_xiuhe_crane', 'celebration_dragon_phoenix',
-                'celebration_halter_scarf', 'celebration_white_sculpt', 'celebration_jacquard_top',
-                'celebration_frog_tulle', 'celebration_gold_phoenix', 'celebration_slim_qipao',
-                'celebration_ruffle_strapless', 'lawn_crown_lace', 'lawn_pink_tiered',
-                'lawn_pink_ruffle', 'flowerhouse_sculpt_midi', 'flowerhouse_puff_cream',
-                'seaside_puff_offshoulder', 'seaside_bateau_satin', 'korean_fresh_slip_satin',
-                'korean_fresh_lace_tiered_tulle', 'korean_fresh_lace_gloves', 'korean_fresh_satin_column',
-                'night_champagne_lace', 'forest_lace_crown', 'forest_knot_mermaid'):
-    _OUTFIT_ART_VERSIONS[_outfit] = _OUTFIT_ART_VERSIONS.get(_outfit, 3) + 1
 # V7.248's 4K outfit picture of celebration_jacquard_top is not used (user: 4k的都停用): the 2K picture and version 3 are back
 # (the 4K one is data/style-review/xijia2-outfits/v3-4k).
 
@@ -1440,17 +1426,64 @@ def veil_sentence(outfit_id: str | None) -> str:
 # V7.287 (2026-11-27, user: 所有带这种头冠的都改成无头冠的，因为头冠很容易有问题，还不如去掉): the six crystal crowns
 # (champagne_couture, french_halter_mermaid, bridal_puff_train, korean_fresh_petal_square, korean_fresh_satin_peplum,
 # night_sparkle_train) are gone from the outfits, so they are not named here either.
-# V7.294 (2026-11-27, user: 所有有头饰的服饰图，都弄一套没有头饰的v2版本): every outfit with a headpiece (hairpins, flowers, wreaths,
-# combs, ribbons, a few veil ornaments) lost it, in its words and in its outfit picture, so none is named here any more;
-# veils stay. The 28 pictures were edited by gpt-image-2.5 on PPTOKEN with only the head area pasted back
-# (data/style-review/no-headwear-outfits/v1, the old pictures beside them); the five outfits without a picture file
-# (forest_lace_veil, forest_lace, xiuhe, mamian, new_chinese_gown) are made again from their new words.
-OUTFIT_HEADPIECES: dict[str, str] = {}
+OUTFIT_HEADPIECES = {
+    'forest_lace_veil': '发髻旁别的两朵小型白花',
+    'forest_lace': '细小的白色小花和绿叶花环，戴在头顶发线之后',
+    'xiuhe': '小型金色花叶发梳，别在后脑',
+    'mamian': '玉簪，别在发型侧边',
+    'new_chinese_gown': '玉簪，别在发型侧边',
+    'french_lace_offshoulder': '小巧的珍珠水晶发饰，戴在发髻前方',
+    'french_illusion_satin': '白色小花和绿叶组成的细花冠，戴在头顶发线之后',
+    'french_offshoulder_flowers': '三四朵白色和浅橙色的小花，别在发髻一侧',  # V7.157
+    'bridal_satin_pleat': '小巧的珍珠发夹，别在发髻一侧',
+    'forest_satin_gloves': '白色缎面细发箍',
+    'celebration_xiuhe_crane': '簪头是一朵小花的小巧金色发簪，别在发髻一侧',
+    'celebration_dragon_phoenix': '两支垂着短金色流苏的小巧金色发簪，别在发髻两侧',
+    'celebration_halter_scarf': '小小的红玫瑰头花，别在耳后',
+    'celebration_white_sculpt': '红色玫瑰头花，别在头纱边上',
+    'celebration_jacquard_top': '两三朵小小的正红色绢花和几颗红色小果子，别在发髻一侧',  # V7.212
+    'celebration_frog_tulle': '一朵小小的红色绢花，别在发髻一侧',
+    'celebration_gold_phoenix': '两支垂着细金色短流苏的金色花朵发簪，别在发髻两侧',
+    'celebration_slim_qipao': '一小朵正红色绢花，别在耳后',
+    'celebration_ruffle_strapless': '两条细长的正红色缎带系在两侧发间，缎带结上点缀几朵粉色和橙色的小绢花',
+    'lawn_crown_lace': '白色小花和绿叶编成的细花环',
+    'lawn_pink_tiered': '粉色和白色玫瑰编成的花环',
+    'lawn_pink_ruffle': '一朵小小的粉色绢花，别在发髻一侧',  # V7.215
+    'flowerhouse_sculpt_midi': '几朵粉色和浅紫色小花，别在发间',
+    'flowerhouse_puff_cream': '白色小花和绿叶编成的细花环',
+    'seaside_puff_offshoulder': '小巧的珍珠发饰，别在发间',
+    'seaside_bateau_satin': '几只白色立体薄纱蝴蝶头饰，别在头纱固定处',
+    'korean_fresh_slip_satin': '一朵白色小花，别在发髻一侧',
+    'korean_fresh_lace_tiered_tulle': '一朵白色小花，别在发髻一侧',  # V7.218
+    'korean_fresh_lace_gloves': '几朵白色小花和细小的绿叶，别在发间',
+    'korean_fresh_satin_column': '一朵白色小花，别在发髻一侧',
+    'night_champagne_lace': '一枚小巧的珍珠细枝发饰，别在发髻一侧耳后',  # V7.156
+    # V7.217 (user: 照参考戴花冠)
+    'forest_lace_crown': '黄色、橙色和浅紫色小野花与细绿叶编成的细花冠，戴在头顶前方，一缕细长的常春藤从发髻后垂到背后',
+    'forest_knot_mermaid': '一小簇白色小花和细绿叶，别在发髻一侧',
+}
+
+
+# V7.294 (2026-11-27, user: 头饰要有两个版本，接入现有的版本机制): an outfit's picture can be switched to a version without the
+# headpiece (app/style_art.py, NO_HEADWEAR_MARK). Which outfits currently use one is the same for every project (the picture
+# versions are shared), so it is kept here and refreshed whenever a version is selected and when the app starts; an outfit in
+# it does not name its headpiece in the shot and combine prompts, since the picture no longer shows it.
+_HEADPIECE_REMOVED: set[str] = set()
+
+
+def set_headpiece_removed(outfit_ids) -> None:
+    _HEADPIECE_REMOVED.clear()
+    _HEADPIECE_REMOVED.update(outfit_ids)
+
+
+def outfit_headpiece(outfit_id: str | None) -> str | None:
+    """The headpiece the outfit's current picture shows (V7.129), None for an outfit without one or with the headpiece removed."""
+    return None if outfit_id is None or outfit_id in _HEADPIECE_REMOVED else OUTFIT_HEADPIECES.get(outfit_id)
 
 
 def headpiece_sentence(outfit_id: str | None, art: str) -> str:
     """The headpiece a shot with the style art must show (V7.129), or '' when the outfit has none to name."""
-    piece = OUTFIT_HEADPIECES.get(outfit_id) if outfit_id is not None else None
+    piece = outfit_headpiece(outfit_id)
     if piece is None:
         return ''
     return (f'头饰：新娘戴着{art}图中的头饰——{piece}；款式、颜色、大小和佩戴位置都和图中一致，'
@@ -1623,7 +1656,7 @@ def combine_headpiece_sentence(outfit_id: str | None, *, english: bool) -> str:
     picture shows the bride's headpiece floating where her head would be, and a combine that is not told it is hers can
     take it for a stray object and leave it out. '' for an outfit without a named headpiece (veils and hats are part of
     the gown and the hat in the picture)."""
-    piece = OUTFIT_HEADPIECES.get(outfit_id) if outfit_id is not None else None
+    piece = outfit_headpiece(outfit_id)
     if piece is None:
         return ''
     if english:

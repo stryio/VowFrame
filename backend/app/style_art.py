@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw
 
 from .config import Config
 from .db import new_id
-from .prompts import STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, STYLE_OUTFITS, has_style_art, style_art_version
+from .prompts import set_headpiece_removed, STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, STYLE_OUTFITS, has_style_art, style_art_version
 from .rooms import area_image, main_image, room_image_version, room_placed
 from .storage import asset_path
 
@@ -79,10 +79,22 @@ def selected_source(conn, key: str) -> str | None:
     return edited['id'] if edited is not None else None
 
 
+# V7.294: the prompt text of a version made from the outfit picture with its headpiece taken out (a stored version, no paid
+# edit); the outfits whose current picture is one of these do not name the headpiece in their prompts (prompts.outfit_headpiece).
+NO_HEADWEAR_MARK = 'V7.294 no headwear: the outfit picture with the bride\'s headpiece removed'
+
+
+def refresh_headpiece_removed(conn) -> None:
+    rows = conn.execute('SELECT source_key FROM style_source_versions WHERE is_current=1 AND prompt=?', (NO_HEADWEAR_MARK,))
+    keys = (json.loads(row['source_key']) for row in rows)
+    set_headpiece_removed(key[1] for key in keys if key[0] == 'product')
+
+
 def select_source(conn, key: str, version_id: str) -> None:
     conn.execute('UPDATE style_source_versions SET is_current=0 WHERE source_key=? AND is_current=1', (key,))
     if version_id != 'original':
         conn.execute('UPDATE style_source_versions SET is_current=1 WHERE source_key=? AND id=?', (key, version_id))
+    refresh_headpiece_removed(conn)
 
 
 def selected_sources(conn, style_id: str, outfit_id: str, room: str | None) -> tuple[str | None, str | None]:

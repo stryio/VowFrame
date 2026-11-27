@@ -605,14 +605,19 @@ def test_french_couture_arts_keep_the_scene_exposure():
     assert all(room_image_version('french_couture', room.id) >= 4 for room in STYLE_ROOMS['french_couture'] if not room.retired)
 
 
-def test_the_combine_prompts_name_no_headpiece_since_no_outfit_has_one():
-    """V7.294: the headpiece sentences stay available but no outfit has a headpiece to name."""
-    from app.prompts import placed_art_combine_prompt, style_art_combine_prompt
+def test_the_combine_prompts_say_the_headpiece_is_hers_and_stays_when_the_outfit_has_one():
+    from app.prompts import OUTFIT_HEADPIECES, placed_art_combine_prompt, style_art_combine_prompt
 
+    with_piece = 'korean_fresh_satin_column'
+    without_piece = next(outfit for outfit in STYLE_OUTFITS['korean_fresh'] if outfit not in OUTFIT_HEADPIECES)
     placement = get_room('korean_fresh', 'wall_curtain').areas[0].staging
-    for outfit in STYLE_OUTFITS['korean_fresh']:
-        assert 'headpiece' not in placed_art_combine_prompt(placement, outfit)
-        assert style_art_combine_prompt('korean_fresh', outfit_id=outfit) == style_art_combine_prompt('korean_fresh')
+    station = placed_art_combine_prompt(placement, with_piece)
+    assert OUTFIT_HEADPIECES[with_piece] in station and 'do not remove, hide or replace it' in station
+    assert 'headpiece' not in placed_art_combine_prompt(placement, without_piece)
+    assert 'is not part of the outfit' not in station
+    legacy = style_art_combine_prompt('korean_fresh', outfit_id=with_piece)
+    assert OUTFIT_HEADPIECES[with_piece] in legacy and '不省略、不隐藏' in legacy
+    assert style_art_combine_prompt('korean_fresh', outfit_id=without_piece) == style_art_combine_prompt('korean_fresh')
 
 
 def test_the_placed_combine_prompt_names_a_lapel_flower_only_for_a_groom_who_has_one():
@@ -633,3 +638,36 @@ def test_every_outfit_with_a_headpiece_names_it_in_the_shot_prompt():
 
     for outfit_id, piece in OUTFIT_HEADPIECES.items():
         assert piece in headpiece_sentence(outfit_id, '第三张') and '每张照片都戴着' in headpiece_sentence(outfit_id, '第三张')
+
+
+def test_an_outfit_whose_picture_has_no_headwear_version_selected_names_no_headpiece():
+    """V7.294 (user: 头饰要有两个版本，接入现有的版本机制): the headpiece is named in the shot and combine prompts only while
+    the outfit's current picture is not the no-headwear version."""
+    import json
+    import sqlite3
+
+    from app.prompts import (OUTFIT_HEADPIECES, combine_headpiece_sentence, headpiece_sentence, placed_art_combine_prompt,
+                             set_headpiece_removed)
+    from app.style_art import NO_HEADWEAR_MARK, refresh_headpiece_removed, source_key
+
+    outfit = 'bridal_satin_pleat'
+    assert outfit in OUTFIT_HEADPIECES
+    conn = sqlite3.connect(':memory:')
+    conn.row_factory = sqlite3.Row
+    conn.execute('CREATE TABLE style_source_versions (source_key TEXT, prompt TEXT, is_current INTEGER)')
+    try:
+        refresh_headpiece_removed(conn)
+        assert OUTFIT_HEADPIECES[outfit] in headpiece_sentence(outfit, '第三张')
+        conn.execute('INSERT INTO style_source_versions VALUES (?,?,1)', (source_key('', outfit, None, 'product'), NO_HEADWEAR_MARK))
+        conn.execute('INSERT INTO style_source_versions VALUES (?,?,0)', (source_key('', 'forest_knot_mermaid', None, 'product'), NO_HEADWEAR_MARK))
+        conn.execute('INSERT INTO style_source_versions VALUES (?,?,1)', (source_key('', 'celebration_halter_scarf', None, 'product'), 'a hand edit'))
+        refresh_headpiece_removed(conn)
+        assert headpiece_sentence(outfit, '第三张') == '' and combine_headpiece_sentence(outfit, english=True) == ''
+        assert 'headpiece' not in placed_art_combine_prompt('', outfit)
+        # Only a current version counts, and only one of this kind.
+        assert headpiece_sentence('forest_knot_mermaid', '第三张') != '' and headpiece_sentence('celebration_halter_scarf', '第三张') != ''
+        conn.execute('UPDATE style_source_versions SET is_current=0')
+        refresh_headpiece_removed(conn)
+        assert headpiece_sentence(outfit, '第三张') != ''
+    finally:
+        set_headpiece_removed(())
