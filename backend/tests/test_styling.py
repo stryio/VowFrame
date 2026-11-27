@@ -139,8 +139,9 @@ def test_candidates_are_one_edit_each_of_the_uploaded_photo_with_the_project_set
         calls = app.state.stylist.calls
         # V7.5: a bride look is makeup on the uploaded photo, then only the hair on that made-up photo; since V7.8
         # the style's looks share one selected makeup candidate, so two looks are one makeup and two hair edits.
-        assert len(calls) == 3 and all(len(call[0]) == 1 for call in calls)
-        makeup_calls = [call for call in calls if '这一步只化妆、修整皮肤、补光和换背景' in call[1]]
+        makeup_calls = [call for call in calls if '这一步只化妆、修整皮肤、统一光线和换背景' in call[1]]
+        # V7.277: the makeup edit also sends the light reference; a hair edit sends only the made-up photo.
+        assert len(calls) == 3 and all(len(call[0]) == (2 if call in makeup_calls else 1) for call in calls)
         hair_calls = [call for call in calls if 'this step only changes the hair' in call[1]]
         assert len(makeup_calls) == 1 and len(hair_calls) == 2
         assert all(call[0][0].stem == project['person_a']['asset_id'] for call in makeup_calls)

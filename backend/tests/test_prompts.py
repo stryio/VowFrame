@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.prompts import (
-    ARM_NOTE,
+    ARM_NOTE, uses_light_reference,
     GENERAL_AVOID,
     POSES,
     QUALITY_PARAGRAPH,
@@ -141,8 +141,10 @@ def test_look_prompts_cover_every_hairstyle_level_and_style_and_match_docs():
     assert '背景换成干净均匀的浅灰色纯色背景' in uploaded_photo_look
     # V7.5: the bride's front look is makeup first, then only the hair on the made-up photo.
     makeup = compose_bride_makeup_prompt('natural', 'korean_minimal')
-    assert '这一步只化妆、修整皮肤、补光和换背景，必要时调整头部朝向' in makeup
-    assert '头发保持原照片的样子' in makeup and '发型：' not in makeup
+    assert '这一步只化妆、修整皮肤、统一光线和换背景，必要时调整头、颈、肩的朝向和表情' in makeup
+    assert '头发的发型、长度和发色保持原照片的样子' in makeup and '发型：' not in makeup
+    # V7.277: the expression comes first and the light reference sentence last.
+    assert makeup.startswith('表情：放松的自然表情，嘴唇自然闭合') and uses_light_reference(makeup)
     assert '新娘妆面：' + STYLE_MAKEUP_FINISH['korean_minimal'] in makeup and '保留本人固有的骨相与脸部比例' in makeup
     hair = compose_bride_hair_prompt('low_bun')
     # Front hair edits keep only a short task instruction plus the hairstyle description.

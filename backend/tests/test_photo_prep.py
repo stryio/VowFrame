@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import ExifTags, Image, ImageDraw, ImageFilter
 
-from app.photo_prep import (EYES_CLOSED, FACE_TOO_SMALL, FRONT_PHOTO_REQUIRED, MIN_SHARPNESS, MOUTH_OPEN, NO_FACE,
+from app.photo_prep import (DARK_FACE_L, TARGET_FACE_L, face_lightness, lift_dark_face, EYES_CLOSED, FACE_TOO_SMALL, FRONT_PHOTO_REQUIRED, MIN_SHARPNESS, MOUTH_OPEN, NO_FACE,
                             OUTPUT_LONG_SIDE, PAIR_EYES_CLOSED, PAIR_FACE_TOO_SMALL, PAIR_FRONT_PHOTOS_REQUIRED,
                             PAIR_MORE_PEOPLE, PAIR_NOT_TWO, PAIR_OVERLAP, SELFIE, SEVERAL_PEOPLE, Face, FaceLandmarker,
                             FacePhotoPreparer, PassthroughPhotoPreparer, PhotoRejected, PreparedPhoto, _eye_aspect_ratio,
@@ -332,3 +332,24 @@ def test_missing_landmark_model_returns_install_hint(app_factory, tmp_path):
         assert response.status_code == 503
         assert response.json()['detail']['code'] == 'photo_prep_model_unavailable'
         assert 'README' in response.json()['detail']['message']
+
+
+def _grey_photo(face_value: int, rest_value: int = 255) -> tuple[Image.Image, Face]:
+    array = np.full((400, 300, 3), rest_value, np.uint8)
+    array[100:300, 75:225] = face_value
+    return Image.fromarray(array), Face(75, 100, 150, 200)
+
+
+def test_a_dark_face_is_lifted_by_one_curve_that_keeps_white_white():
+    """V7.277: a backlit upload is lifted before the makeup edit, so the edit does not brighten it twice."""
+    image, face = _grey_photo(95)  # L* about 40
+    assert face_lightness(image, face) < DARK_FACE_L
+    lifted = lift_dark_face(image, face)
+    assert lifted is not None and abs(face_lightness(lifted, face) - TARGET_FACE_L) < 1
+    assert np.asarray(lifted)[0, 0].tolist() == [255, 255, 255]  # nothing new is blown out
+    assert lifted.size == image.size
+
+
+def test_a_face_that_is_not_dark_is_left_as_it_is():
+    image, face = _grey_photo(170)  # L* about 69
+    assert lift_dark_face(image, face) is None

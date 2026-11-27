@@ -27,10 +27,10 @@ from .face_swap import (FaceSources, FaceSwapError, FaceSwapper, ScoreItem, crea
                         face_swap_applied_snapshot, face_swap_snapshot, single_person_score, FACE_SWAP_WEIGHT)
 from .api88 import size_problem
 from .models import DEFAULT_MODEL, get_model, provider_for
-from .photo_prep import detect_photo_faces
+from .photo_prep import detect_photo_faces, exposure_corrected
 from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART_COMBINE_ASPECT_RATIO, style_art_combine_prompt,
                       style_art_version,
-                      STYLING_ASPECT_RATIO, compose_look_prompt, is_faceless_shot, style_art_product_prompt,
+                      STYLING_ASPECT_RATIO, compose_look_prompt, uses_light_reference, is_faceless_shot, style_art_product_prompt,
                       style_art_scene_prompt, style_art_spatial_brief, placed_art_combine_prompt)
 from .storage import asset_path, jpeg_copy, save_image, save_room_area_image, save_style_art_image
 from .rooms import get_room, main_image, room_image_version, room_placed
@@ -45,6 +45,8 @@ from .regional_edit import (MARKUP_MODELS, RegionalEdit, annotated_reference, cr
                              merge_crop_edit, png_result, prepare_crop_edit, regional_edit_prompt)
 
 logger = logging.getLogger(__name__)
+# The second picture of a makeup or retouch edit since V7.277 (scripts/build_makeup_light_reference.py).
+LIGHT_REFERENCE = Path(__file__).parent / 'assets' / 'makeup_light_reference.png'
 # Pictures per face-scoring run.
 SCORE_CHUNK = 20
 # How much less alike (ArcFace cosine similarity) an AI face fix may make a person before the original is kept (V7.5):
@@ -1014,7 +1016,7 @@ class TaskManager:
             if makeup['regional_edit_snapshot']:
                 content = await self._edit_candidate_region(makeup, model)
             else:
-                content = await self._look_edit(makeup, [source], makeup['prompt'], model, 'makeup', kind='makeup')
+                content = await self._makeup_edit(makeup, source, model)
             asset_id = await self._save_look_image(makeup, content)
             now = utc_now()
             with self.db.connect(write=True) as conn:
@@ -1035,6 +1037,22 @@ class TaskManager:
         except Exception:
             logger.exception('Unexpected makeup failure for makeup %s', makeup['id'])
             self._fail_look(makeup, 'generation_failed', '妆容生成失败，请稍后重试', table='makeups')
+
+    async def _makeup_edit(self, makeup: dict, source: Path, model: str) -> bytes:
+        """The makeup or retouch edit of the uploaded photo. A prompt of V7.277 on gets the light reference as its
+        second picture and a dark photo lifted first (photo_prep.exposure_corrected); older prompts replay as sent."""
+        if not uses_light_reference(makeup['prompt']):
+            return await self._look_edit(makeup, [source], makeup['prompt'], model, 'makeup', kind='makeup')
+        lifted = await asyncio.to_thread(exposure_corrected, source.read_bytes())
+        temp = self.config.temp_dir / f"{makeup['id']}-exposure.jpg"
+        if lifted is not None:
+            self.config.temp_dir.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(temp.write_bytes, lifted)
+        try:
+            return await self._look_edit(makeup, [temp if lifted is not None else source, LIGHT_REFERENCE],
+                                         makeup['prompt'], model, 'makeup', kind='makeup')
+        finally:
+            temp.unlink(missing_ok=True)
 
     async def _execute_makeup_scoring(self, makeup_ids: list[str]):
         """Likeness of each makeup candidate to the uploaded photo; the scores pick the most similar makeup of its

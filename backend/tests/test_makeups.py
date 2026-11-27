@@ -5,6 +5,7 @@ style is only a hair edit of that made-up photo."""
 import pytest
 
 from app.generator import GeneratorError
+from app.task_manager import LIGHT_REFERENCE
 from conftest import ScriptedGenerator, create_project, wait_until
 from test_face_swap import ScriptedFaceSwapper
 
@@ -82,9 +83,11 @@ def test_makeup_candidates_are_one_makeup_edit_each_of_the_uploaded_photo(app_fa
         assert client.post(url, json={'client_request_id': 'many', 'person': 'a', 'style_id': 'city_story', 'count': 5}).status_code == 422
         ids = make_makeups(client, project['id'], 3)
         calls = app.state.stylist.calls
-        assert len(calls) == 3 and all(len(images) == 1 and images[0].stem == project['person_a']['asset_id'] for images, _p, _a in calls)
-        assert all('这一步只化妆、修整皮肤、补光和换背景' in prompt and '发型：' not in prompt for _i, prompt, _a in calls)
-        assert all('与眼睛同高的正面视角' in prompt and '头部的角度和表情保持' not in prompt for _i, prompt, _a in calls)
+        # V7.277: the uploaded photo, then the light reference every look shares.
+        assert len(calls) == 3 and all(len(images) == 2 and images[0].stem == project['person_a']['asset_id']
+                                       and images[1] == LIGHT_REFERENCE for images, _p, _a in calls)
+        assert all('这一步只化妆、修整皮肤、统一光线和换背景' in prompt and '发型：' not in prompt for _i, prompt, _a in calls)
+        assert all('与眼睛同高的平视正面视角' in prompt and '头部的角度和表情保持' not in prompt for _i, prompt, _a in calls)
         assert '新娘妆色：眼影用玫瑰棕和藕粉色' in calls[0][1]
         state = makeup_state(client, project['id'])
         assert [state[makeup_id]['status'] for makeup_id in ids] == ['ready'] * 3
@@ -114,10 +117,10 @@ def test_off_angle_front_photo_is_adjusted_only_in_makeup(app_factory, monkeypat
         wait_until(lambda: makeup_state(client, project['id']),
                    lambda makeups: len(makeups) == 2 and all(item['status'] == 'ready' for item in makeups.values()))
         assert len(app.state.stylist.calls) == 2
-        assert all('将头部转到自然正面' in prompt and '头部的角度和表情保持' not in prompt
+        assert all('头、颈、肩一起正对镜头' in prompt and '头部的角度和表情保持' not in prompt
                    for _images, prompt, _ratio in app.state.stylist.calls)
         make_bride_looks(client, project['id'], ['keep'])
-        assert '将头部转到自然正面' not in app.state.stylist.calls[-1][1]
+        assert '头、颈、肩一起正对镜头' not in app.state.stylist.calls[-1][1]
 
 
 def test_existing_unusable_front_photo_cannot_start_makeup(app_factory, monkeypatch):
@@ -436,7 +439,7 @@ def test_the_groom_is_retouched_first_and_his_hairstyles_are_hair_edits_of_it(ap
         from app.retouch import retouch_preset
         assert [prompt for _i, prompt, _a in calls] == [compose_groom_retouch_prompt('natural', retouch_preset('natural'))] * 2
         assert all(images[0].stem == project['person_b']['asset_id'] for images, _p, _a in calls)
-        assert '头发保持原照片的样子' in calls[0][1] and '发型：' not in calls[0][1]
+        assert '头发的发型、长度和发色保持原照片的样子' in calls[0][1] and '发型：' not in calls[0][1]
         selected = next(i for i in ids if state[i]['selected'])
         before = len(calls)
         response = client.post(url, json={'client_request_id': 'hair', 'person': 'b',

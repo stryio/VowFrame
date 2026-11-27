@@ -1904,10 +1904,36 @@ def _bride_makeup(level: str, style_id: str, retouch_settings: RetouchSettings |
 # smaller and a drift away from the person shows at the step that caused it. The hair step keeps the face, makeup
 # and skin as they are: the makeup and whitening are never done twice. The groom's look stays one edit.
 _LOOK_BACKGROUND = '背景和光线：背景换成干净均匀的浅灰色纯色背景；柔和均匀的正面光，脸上没有明显的阴影；衣服保持原样。'
-_MAKEUP_BACKGROUND = ('背景改为均匀浅灰色，衣服保持原样。用柔和的正面补光抬亮脸部暗处，让两侧脸颊受光更均匀、五官清楚。'
-                      # V7.208: an indoor or filtered upload's cast became the look's skin and every shot's.
-                      '去掉室内灯光、夕阳或手机滤镜给整张照片带来的偏黄、偏橙或偏绿，白平衡准确，校正后不偏粉；'
-                      '保留本人原本的肤色深浅和底调，以及自然的明暗过渡。')
+# V7.277 (2026-11-27, user: 照片经过化妆阶段，标准化程度还不够 … 同意，开始改吧): the look is the reference every
+# later picture copies, so its pose, expression and light carry into all of them. Tested on one couple with GPT Image
+# 2.6 Sunburst (data/style-review/makeup-standardization-ab/2026-11-27): the old "补光抬亮" was an action, done again on
+# an already bright face; the light is now a target. "保留原表情" kept a toothy grin in every look; the expression now
+# comes first, where the model reads it (in the middle of the prompt it was skipped in 3 of 4 pictures). Head, neck
+# and shoulders turn together, so the neck does not twist. The gentle prompts (Nano Banana, Seedream) are untested
+# and keep their wording.
+_MAKEUP_EXPRESSION = ('表情：放松的自然表情，嘴唇自然闭合，上下唇轻轻合拢，不露牙齿，嘴角不上扬也不下压，眉头放松，'
+                      '眼睛自然睁开、看向镜头；眼型和唇形保持本人原样。')
+_MAKEUP_POSE = ('头、颈、肩一起正对镜头：采用与眼睛同高的平视正面视角，头部端正，不低头、不仰头、不歪头，两侧脸颊对称可见；'
+                '脖子自然伸直，两肩放平、正对镜头，姿态放松自然。原照已是这样时沿用原角度。')
+_MAKEUP_STEP = '统一光线和换背景，必要时调整头、颈、肩的朝向和表情；头发的发型、长度和发色保持原照片的样子。'
+_MAKEUP_LIGHT = ('背景改为均匀浅灰色，衣服保持原样。光线：正面柔光，光从镜头正前方来，柔和均匀，脸部左右受光一致，'
+                 '脸上没有明显的阴影；脸部曝光适中，最亮处不过曝、保留皮肤纹理；皮肤和头发都没有反光点和油亮的高光，'
+                 '头发只有柔和自然的光泽。'
+                 # V7.208: an indoor or filtered upload's cast became the look's skin and every shot's.
+                 '去掉室内灯光、夕阳或手机滤镜给整张照片带来的偏黄、偏橙或偏绿，白平衡准确，校正后不偏粉；'
+                 '保留本人原本的肤色深浅和底调，以及自然的明暗过渡。')
+# The second picture of the edit is a grey ball under the same light (app/assets/makeup_light_reference.png), the
+# same one for both people in every project, so all looks share one studio. In the test it levelled the groom's head
+# (2-3° of tilt down to under 1°) and kept the backdrops alike, at no cost in likeness; a faceless mannequin
+# instead cost likeness, its head and shoulders being copied.
+LIGHT_REFERENCE_SENTENCE = ('第一张图是要修的照片；第二张图只是布光参考：只参考光从正前方来、柔和均匀、左右对称，'
+                            '以及背景的浅灰色和亮度，结果里不出现球。')
+
+
+def uses_light_reference(prompt: str) -> bool:
+    """Whether a makeup or retouch prompt was written for the light reference as its second picture (V7.277).
+    Saved prompts decide it, so a retry of an older candidate sends its photo alone, as it did."""
+    return LIGHT_REFERENCE_SENTENCE in prompt
 # V7.208: the gentle prompts stay short (V7.113, V7.114), so they get the colour cast correction in a few words.
 _GENTLE_MAKEUP_BACKGROUND = ('背景改为均匀浅灰色，衣服保持原样。用柔和的正面补光抬亮脸部暗处，让两侧脸颊受光更均匀、五官清楚。'
                              '去掉灯光偏色，不偏粉；保留肤色深浅和明暗过渡。')
@@ -2042,12 +2068,12 @@ def compose_bride_makeup_prompt(level: str, style_id: str, retouch_settings: Ret
     if family:
         return _compose_gentle_makeup_prompt('bride', level, family, style_id, retouch_settings, remove_glasses, color_id)
     identity = _RETOUCH_IDENTITY if retouch_settings is not None else _IDENTITY_INVARIANTS
-    opening = ('把这张照片修成新娘婚礼当天化好妆后的样子：这一步只化妆、修整皮肤、补光和换背景，必要时调整头部朝向，'
-               '头发保持原照片的样子。' + _MAKEUP_HEAD_POSE + '原照片用来确定这个人的长相：' + identity)
+    opening = ('把这张照片修成新娘婚礼当天化好妆后的样子：这一步只化妆、修整皮肤、' + _MAKEUP_STEP + _MAKEUP_POSE +
+               '原照片用来确定这个人的长相：' + identity)
     avoid = ('避免：改变发型和发色、改变脸和五官、浓重的舞台妆、磨皮、文字和水印。' if retouch_settings is None else
              '避免：改变发型和发色、重塑五官或骨相、超出精细调整的轮廓改动、浓重的舞台妆、磨皮、文字和水印。')
-    return '\n\n'.join((opening, _bride_makeup(level, style_id, retouch_settings, color_id=color_id),
-                        *_glasses(remove_glasses), _MAKEUP_BACKGROUND, avoid))
+    return '\n\n'.join((_MAKEUP_EXPRESSION, opening, _bride_makeup(level, style_id, retouch_settings, color_id=color_id),
+                        *_glasses(remove_glasses), _MAKEUP_LIGHT, avoid, LIGHT_REFERENCE_SENTENCE))
 
 
 def compose_finished_makeup_prompt(role: str, level: str, style_id: str | None,
@@ -2316,15 +2342,14 @@ def compose_groom_retouch_prompt(level: str, retouch_settings: RetouchSettings |
         return _compose_gentle_makeup_prompt('groom', level, family, None, retouch_settings, remove_glasses)
     identity = _RETOUCH_IDENTITY if retouch_settings is not None else _IDENTITY_INVARIANTS
     # V7.91: with makeup (natural, refined, fine settings) "只修整皮肤" made the brow and makeup look out of scope.
-    step = ('修整好皮肤、化好男士妆后的样子：这一步只修整皮肤、化妆和画眉、按下面的档位精修、补光和换背景'
+    step = ('修整好皮肤、化好男士妆后的样子：这一步只修整皮肤、化妆和画眉、按下面的档位精修、'
             if retouch_settings is not None and level != 'light' else
-            '修整好皮肤后的样子：这一步只修整皮肤、按下面的档位精修、补光和换背景')
-    opening = ('把这张照片修成新郎婚礼当天' + step + '，必要时调整头部朝向，头发保持原照片的样子。' +
-               _MAKEUP_HEAD_POSE + '原照片用来确定这个人的长相：' + identity)
+            '修整好皮肤后的样子：这一步只修整皮肤、按下面的档位精修、')
+    opening = ('把这张照片修成新郎婚礼当天' + step + _MAKEUP_STEP + _MAKEUP_POSE + '原照片用来确定这个人的长相：' + identity)
     avoid = ('避免：改变发型和发色、改变脸和五官、浓妆、磨皮、文字和水印。' if retouch_settings is None else
              '避免：改变发型和发色、重塑五官或骨相、超出精细调整的轮廓改动、浓妆、磨皮、文字和水印。')
-    return '\n\n'.join((opening, _groom_retouch(level, retouch_settings), *_glasses(remove_glasses),
-                        _MAKEUP_BACKGROUND, avoid))
+    return '\n\n'.join((_MAKEUP_EXPRESSION, opening, _groom_retouch(level, retouch_settings), *_glasses(remove_glasses),
+                        _MAKEUP_LIGHT, avoid, LIGHT_REFERENCE_SENTENCE))
 
 
 def compose_groom_hair_prompt(hairstyle_id: str, *, change_background: bool = False) -> str:

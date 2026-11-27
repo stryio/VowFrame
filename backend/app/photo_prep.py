@@ -426,3 +426,50 @@ def _crop_reference(image: Image.Image, face: Face, other: Face | None = None, *
         rotated = cv2.warpAffine(np.asarray(image), matrix, size, borderMode=cv2.BORDER_REPLICATE)
         image = Image.fromarray(rotated)
     return image.crop(box)
+
+
+# V7.277: a dark upload is lifted before the makeup or retouch edit, not left to the model. That edit asks for a
+# well-exposed face and also for brightening by a shade or two of the photo; on a backlit bride (face L* 45) the model
+# did both, one on top of the other, and drew a pale face (L* 68-70 against 61-64 for the others) that was also the
+# least like her. One tone curve for the whole picture changes no shape, and the stored upload stays as it is. The
+# curve is k*x / (1 + (k - 1)*x) on linear light: shadows and mid-tones gain about k, white stays white. A plain gain
+# blew out 38% of the backlit photo (backdrop and white T-shirt), a high-key hint to an edit already making her pale.
+DARK_FACE_L = 55.0  # mean L* inside the face box; the bright uploads measured 68, the backlit one 45
+TARGET_FACE_L = 60.0
+
+
+def _relative_luminance(l_star: float) -> float:
+    return ((l_star + 16) / 116) ** 3 if l_star > 8 else l_star / 903.3
+
+
+def face_lightness(image: Image.Image, face: Face) -> float:
+    """Mean CIE L* inside the face box."""
+    left, top = max(0, round(face.x)), max(0, round(face.y))
+    box = np.asarray(image.convert('RGB'))[top:round(face.y + face.height), left:round(face.x + face.width)]
+    return float(cv2.cvtColor(box, cv2.COLOR_RGB2LAB)[:, :, 0].mean() * 100 / 255)
+
+
+def lift_dark_face(image: Image.Image, face: Face) -> Image.Image | None:
+    """The picture with its face lifted to about TARGET_FACE_L by one tone curve; None when it is not dark."""
+    lightness = face_lightness(image, face)
+    if lightness >= DARK_FACE_L:
+        return None
+    now, target = _relative_luminance(lightness), _relative_luminance(TARGET_FACE_L)
+    k = target * (1 - now) / (now * (1 - target))  # the curve takes the face's luminance to the target's
+    srgb = np.asarray(image.convert('RGB'), dtype=np.float32) / 255
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    linear = k * linear / (1 + (k - 1) * linear)
+    lifted = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
+    return Image.fromarray((lifted * 255 + 0.5).astype(np.uint8))
+
+
+def exposure_corrected(content: bytes, detect: Callable[[Image.Image], list[Face]] | None = None) -> bytes | None:
+    """The photo for a makeup or retouch edit (V7.277): lifted when its face is dark; None to send it as it is,
+    also when no face is found."""
+    image, icc_profile = _open(content)
+    image = image.convert('RGB')
+    faces = detect_photo_faces(image, detect) or detect_photo_faces(image, detect, long_side=REFERENCE_DETECT_LONG_SIDE)
+    if not faces:
+        return None
+    lifted = lift_dark_face(image, faces[0])
+    return None if lifted is None else _encode(lifted, icc_profile)

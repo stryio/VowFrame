@@ -68,14 +68,22 @@ def test_front_makeup_prompt_sets_head_pose_and_fills_facial_shadows(model_id):
                    compose_groom_retouch_prompt('natural', model_id=model_id)):
         if model_id == SEEDREAM:
             assert '平视正脸，偏头或俯仰时转正，表情照原片' in prompt
-        else:
+        elif model_id == NANO:
             assert '与眼睛同高的正面视角' in prompt
             assert '原照已是平视正脸时沿用原角度' in prompt
             assert '轻微侧转、歪头、低头或仰头时，将头部转到自然正面' in prompt
+        else:
+            # V7.277: head, neck and shoulders together, a relaxed closed mouth first, the light as a target.
+            assert '头、颈、肩一起正对镜头：采用与眼睛同高的平视正面视角' in prompt
+            assert '原照已是这样时沿用原角度' in prompt
+            assert prompt.startswith('表情：放松的自然表情，嘴唇自然闭合')
         assert '头部的角度和表情保持' not in prompt
         assert '表情和头部角度保持原样' not in prompt
         assert '表情与角度不变' not in prompt
-        assert '正面补光抬亮脸部暗处' in prompt
+        if model_id is None:
+            assert '正面柔光，光从镜头正前方来' in prompt and '补光抬亮' not in prompt
+        else:
+            assert '正面补光抬亮脸部暗处' in prompt
         assert '不偏粉；保留' in prompt
 
 
