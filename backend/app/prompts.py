@@ -1614,7 +1614,7 @@ def style_art_spatial_brief(style_id: str, room: str | None = None, area: int | 
 PLACED_ART_COMBINE_PROMPT = """Image 1 is an empty room. Image 2 shows a bridal gown and a groom's suit, each worn by no one, on a gray background.
 Create one photo of the room in image 1 with the gown and the suit from image 2 placed in it as if worn by two people standing close side by side. Where they stand, in Chinese (follow it): {placement}
 Choose the exact spot and size yourself so that it looks natural: the gown and the suit at real human scale, feet on the floor with soft contact shadows. Plants and flowers that stand in front of the outfits stay in front of them. Chairs, tables, stands and screens are solid objects: the outfits stand on empty floor beside or in front of them, never overlapping them, never inside a chair seat or behind a table top. If the described spot is taken by furniture, use the nearest empty floor instead.
-Keep the room exactly as in image 1: same walls, windows, floor, plants and flowers, camera angle and framing; do not move, resize, add or remove anything in the room, and keep its brightness and colour. Keep the gown, bouquet, suit, tie, flower on the lapel and shoes as in image 2; white fabric stays pure white.{headpiece}
+Keep the room exactly as in image 1: same walls, windows, floor, plants and flowers, camera angle and framing; do not move, resize, add or remove anything in the room, and keep its brightness and colour. Keep the gown, bouquet, suit, tie{lapel_flower} and shoes as in image 2; white fabric stays pure white.{lapel_rule}{headpiece}
 Invisible-person effect: the outfits are shaped as if worn, but no person, mannequin, stand, hanger, head or body is visible; the neckline, cuffs and trouser legs are empty inside. Blend the outfits into the room's light. No text, watermark or markers. Photorealistic."""
 
 
@@ -1634,8 +1634,23 @@ def combine_headpiece_sentence(outfit_id: str | None, *, english: bool) -> str:
             '不省略、不隐藏、不换成别的头饰。')
 
 
+def groom_has_lapel_flower(outfit_id: str) -> bool:
+    """Whether the groom's outfit words give him a flower on the lapel or chest (not just 不配胸花 / 不加胸前大红花)."""
+    groom = re.sub(r'不(配|加)[^。；]*', '', OUTFIT_BY_ID[outfit_id].groom)
+    return re.search(r'胸花|别[^。；，]{0,8}花|胸前[^。；]{0,6}花', groom) is not None
+
+
+# V7.295 (2026-11-27, user: 传统的服饰，Seedream 5.5 老是会给新郎服饰加胸花): the combine prompt told the model to keep the
+# "flower on the lapel" for every outfit, so a groom without one (the traditional outfits) was given one. The flower is named
+# only for a groom who has it; for the others the prompt says there is none and none is to be added.
+NO_LAPEL_FLOWER_RULE = (" The groom's jacket in image 2 has no flower, boutonniere, pin or other ornament on the lapel or chest: "
+                        'leave it plain and add none.')
+
+
 def placed_art_combine_prompt(staging: str, outfit_id: str | None = None) -> str:
-    return PLACED_ART_COMBINE_PROMPT.format(placement=staging,
+    has_flower = outfit_id is not None and groom_has_lapel_flower(outfit_id)
+    return PLACED_ART_COMBINE_PROMPT.format(placement=staging, lapel_flower=', flower on the lapel' if has_flower else '',
+                                             lapel_rule='' if has_flower or outfit_id is None else NO_LAPEL_FLOWER_RULE,
                                              headpiece=combine_headpiece_sentence(outfit_id, english=True))
 
 

@@ -615,6 +615,19 @@ def test_the_combine_prompts_name_no_headpiece_since_no_outfit_has_one():
         assert style_art_combine_prompt('korean_fresh', outfit_id=outfit) == style_art_combine_prompt('korean_fresh')
 
 
+def test_the_placed_combine_prompt_names_a_lapel_flower_only_for_a_groom_who_has_one():
+    """V7.295 (user: 传统的服饰，Seedream 5.5 老是会给新郎服饰加胸花)."""
+    from app.prompts import placed_art_combine_prompt
+
+    placement = get_room('korean_fresh', 'wall_curtain').areas[0].staging
+    with_flower = placed_art_combine_prompt(placement, 'korean_fresh_satin_column')
+    assert 'tie, flower on the lapel and shoes' in with_flower and 'has no flower' not in with_flower
+    for plain in ('xiuhe', 'celebration_dragon_phoenix', 'celebration_white_sculpt'):
+        prompt = placed_art_combine_prompt(placement, plain)
+        assert 'flower on the lapel' not in prompt and 'has no flower, boutonniere, pin' in prompt
+    assert 'has no flower' not in placed_art_combine_prompt(placement)
+
+
 def test_every_outfit_with_a_headpiece_names_it_in_the_shot_prompt():
     from app.prompts import OUTFIT_HEADPIECES, headpiece_sentence
 
