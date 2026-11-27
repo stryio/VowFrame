@@ -16,11 +16,11 @@ export function ImageZoomControls({ viewport, disabled = false }: {
 }
 
 /** Both regular viewing entry points use the same navigation behavior. */
-export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
-  return <ImageViewport key={src} src={src} alt={alt} />;
+export function ZoomableImage(props: { src: string; alt: string; showOriginal?: boolean }) {
+  return <ImageViewport key={props.src} {...props} />;
 }
 
-function ImageViewport({ src, alt }: { src: string; alt: string }) {
+function ImageViewport({ src, alt, showOriginal }: { src: string; alt: string; showOriginal?: boolean }) {
   const [size, setSize] = useState<ImagePoint | null>(null);
   const [error, setError] = useState(false);
   const viewport = useImageViewport(size, { pan: true });
@@ -35,7 +35,14 @@ function ImageViewport({ src, alt }: { src: string; alt: string }) {
         {!size && <span className="image-view-loading">{error ? "图片加载失败，请重新打开" : "正在加载图片…"}</span>}
       </div>
       <ImageZoomControls viewport={viewport} disabled={!size} />
-      <span className="image-zoom-hint">滚轮或双指缩放 · 放大后拖动 · 双击放大或还原</span>
+      {showOriginal ? (
+        <span className="image-zoom-hint">
+          {size && <>{size.x} × {size.y} 像素 · </>}
+          <a href={src} target="_blank" rel="noreferrer">打开原图</a>
+        </span>
+      ) : (
+        <span className="image-zoom-hint">滚轮或双指缩放 · 放大后拖动 · 双击放大或还原</span>
+      )}
     </div>
   );
 }

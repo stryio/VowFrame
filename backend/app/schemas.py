@@ -220,6 +220,7 @@ class ExportCreate(InputModel):
 
 class ProofExportCreate(InputModel):
     slot_ids: list[str]
+    collection_id: str | None = None
     # 2026-11-17 (user: 我希望导出可以选择原图导出，也可以选择带不带水印，编号): full size instead of 1600 px, the
     # watermark text of the settings, and the number drawn on the picture (the file is named by it either way).
     original: bool = False
@@ -361,6 +362,24 @@ class Settings(BaseModel):
     styling_prompt_language: Literal['zh', 'en']
 
 
+class StyleSource(BaseModel):
+    image_url: str
+    versions_url: str
+    current_version_id: str
+
+
+class StyleSourceVersion(BaseModel):
+    id: str
+    version_number: int
+    status: Literal['waiting', 'running', 'ready', 'failed', 'interrupted']
+    is_current: bool
+    image_url: str | None = None
+    source_version_id: str | None = None
+    model: str | None = None
+    error_message: str | None = None
+    created_at: str | None = None
+
+
 class StyleArt(BaseModel):
     """A live style's art (V7.33): its outfit, worn by no one, standing in its main scene."""
     style_id: str
@@ -384,6 +403,8 @@ class StyleArt(BaseModel):
     # URLs of the three pictures (outfit on white, empty scene, the two together); null until made.
     product_url: str | None = None
     scene_url: str | None = None
+    scene_source: StyleSource | None = None
+    product_source: StyleSource | None = None
     image_url: str | None = None
     # What new shots use when the latest attempt failed: the earlier ready art, if any.
     in_use_id: str | None = None
@@ -408,11 +429,20 @@ class RoomAreaBrief(BaseModel):
     image_url: str | None = None
 
 
+class StyleArtSourcePreview(BaseModel):
+    scene_url: str
+    product_url: str
+    scene_source: StyleSource | None = None
+    product_source: StyleSource | None = None
+
+
 class RoomBrief(BaseModel):
     """A room a style is shot in (V7.34): its areas, the first being the room's main picture."""
     id: str
     name: str
     areas: list[RoomAreaBrief]
+    source_previews: dict[str, StyleArtSourcePreview] = Field(default_factory=dict)
+    scene_source: StyleSource | None = None
 
 
 class Style(BaseModel):
@@ -423,6 +453,7 @@ class Style(BaseModel):
     retired: bool
     # V7.34: the rooms a sample of this style can be shot in; empty for a style without rooms.
     rooms: list[RoomBrief] = []
+    outfit_sources: dict[str, StyleSource] = Field(default_factory=dict)
 
 
 class SlotOutfit(BaseModel):

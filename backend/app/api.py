@@ -38,13 +38,14 @@ from .prompts import HAND_FIX_PRESERVE_SOURCE, STYLING_ASPECT_RATIO
 from .prompts import pair_looks, style_makeup_colors, compose_look_prompt, OUTFIT_BY_ID, OUTFITS, STYLE_OUTFITS, DEFAULT_PREVIEW_STYLE_IDS, DETAIL_SHOT, HAIRSTYLES, HAIRSTYLE_BY_KEY, MAKEUP_COLORS, RETIRED_STYLE_IDS, POSES, POSE_BY_ID, STYLES, STYLE_BY_ID, STYLE_MAKEUP_COLORS, STYLING_VERSION, UPDO_STYLES, compose_identity_boost_moment_prompt, compose_bride_hair_prompt, JEWELRY, JEWELRY_BY_ID, STYLE_JEWELRY_SUGGESTION, compose_bride_makeup_prompt, compose_finished_makeup_prompt, compose_groom_hair_prompt, compose_groom_retouch_prompt, compose_identity_boost_prompt, compose_moment_prompt, compose_photo_prompt, compose_preview_prompt, director_scene_count, director_scene_text, has_style_art, is_faceless_shot, scene_from_prompt, shot_text_from_prompt, uses_style_art, WASH_REPAIR_PROMPT
 from .director import director_key_problem, DirectorFailed, DirectorInvalidOutput, MAX_ACTION_LENGTH, Moment, SHOT_NAMES, SHOT_SIZES, _shot_requirement, FRONT_FACES_SHOT, front_faces_facings, kept_shot_requirement, moment_dict, validate_moment, validate_moments, welcome_shot_requirement
 from .schemas import SideLook, StyleArt, Batch, BatchActionCreate, CandidateAgain, ChangePoseCreate, ChangeShotCreate, ExportCreate, ProofExportCreate, FaceFixCreate, FinishedMakeupCreate, FaceSwapCreate, GradeCreate, GradeOption, Look, LookCreate, LookOptions, Makeup, OutfitChoice, MakeupCreate, MakeupReuse, StepSkip, Model, PhotoChoice, MomentDraft, MomentDraftCreate, MomentPatch, MomentRewrite, PhotoBatchCreate, PhotoSet, PreviewCreate, ProjectCreate, ProjectDetail, ProjectPatch, ProjectSummary, RegenerateCreate, RestoreCreate, ProofExport, Settings, SettingsPatch, Slot, Style, Task, TaskStatus, VersionDetail, PropChoice
-from .schemas import FaceFixTarget, PictureEditCreate, RegeneratePrompt
+from .schemas import FaceFixTarget, PictureEditCreate, RegeneratePrompt, StyleSource, StyleSourceVersion
 from .schemas import PhotoCollection, PhotoCollectionCreate, PhotoCollectionMembers, PhotoCollectionName
 from .photo_prep import FRONT_PHOTO_REQUIRED, FrontPose, LandmarkModelUnavailable, PhotoRejected
-from .storage import asset_path, image_format, save_image
+from .storage import asset_path, image_format, save_image, save_style_art_image
 from .rooms import default_room, get_room, has_rooms, main_image, room_placed, style_rooms
-from .style_art import (LIBRARY_OUTFIT_IMAGES, canonical_props, current_style_art, default_outfit, latest_style_art, outfit_product_image, ready_art_asset, shared_product,
-                        style_art_applies, style_art_snapshot)
+from .style_art import (LIBRARY_OUTFIT_IMAGES, canonical_props, current_style_art, default_outfit, latest_style_art,
+                        outfit_product_image, ready_art_asset, select_source, selected_source, selected_sources, shared_product,
+                        source_key, source_original, style_art_applies, style_art_master_resolution, style_art_snapshot)
 from .styling import (LOOK_PROBLEM_MESSAGES, MAKEUP_PROBLEM_MESSAGES, auto_select_makeup, bride_look_color, current_side_looks, default_look_items,
                       discard_side_look, latest_side_look,
                       fits_style, hair_length_of, look_problem, look_response, look_snapshot, makeup_level_of, makeup_problem,
@@ -567,7 +568,7 @@ def _validate_reference_capacity(model_id: str, references: list[str], needed: i
         invalid_model()
 
 
-def _fresh_snapshot(request: Request, provider: str, model_id: str, aspect_ratio: str, looks=None,
+def _fresh_snapshot(conn, request: Request, provider: str, model_id: str, aspect_ratio: str, looks=None,
                     side_references: list[tuple[str, str]] = (), with_preview: bool = False, outfit: str | None = None,
                     art_style: str | None = None, room: str | None = None, area: int | None = None,
                     resolution_kind: str | None = None, props=()) -> str:
@@ -603,7 +604,8 @@ def _fresh_snapshot(request: Request, provider: str, model_id: str, aspect_ratio
     if room is not None:
         snapshot['room'] = {'id': room, 'area': area}
     if art_style is not None:
-        snapshot['style_art'] = style_art_snapshot(art_style, outfit, room, area, props)
+        snapshot['style_art'] = style_art_snapshot(art_style, outfit, room, area, props,
+                                                   sources=selected_sources(conn, art_style, outfit, room))
         snapshot['style_art_prompt_language'] = request.app.state.db.get_prompt_language('style_art_prompt_language')
     return json.dumps(snapshot, ensure_ascii=False)
 
@@ -1008,7 +1010,7 @@ def _prepare_slot_action(conn, slot, project, action: str, explicit_model: str |
         'moment_title': locals().get('moment_title', source['moment_title']),
         'moment_shot_size': locals().get('moment_shot_size', source['moment_shot_size']),
         'references': json.dumps(references, ensure_ascii=False), 'prompt': pair_looks(prompt),
-        'snapshot': _fresh_snapshot(request, provider, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
+        'snapshot': _fresh_snapshot(conn, request, provider, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
                                     style_id if art else None, room, area, slot['kind'], props),
         'regenerate_mode': regenerate_mode,
     }
@@ -1360,8 +1362,37 @@ def _room_image_url(style_id: str, room_id: str) -> str:
     return f'/api/styles/{style_id}/rooms/{room_id}/areas/1/image'
 
 
+def _style_source_base(style_id: str, room: str | None, outfit_id: str, kind: str) -> str:
+    return f'/api/style-arts/sources/{style_id}/{room or "-"}/{outfit_id}/{kind}'
+
+
+def _style_source(conn, config, style_id: str, room: str | None, outfit_id: str, kind: str) -> dict | None:
+    base = _style_source_base(style_id, room, outfit_id, kind)
+    current = selected_source(conn, source_key(style_id, outfit_id, room, kind))
+    if current is None and source_original(conn, config, style_id, outfit_id, room, kind) is None:
+        return None
+    version = current or 'original'
+    return {'versions_url': f'{base}/versions', 'current_version_id': version,
+            'image_url': f'{base}/versions/{version}/image' if current else base}
+
+
+def _style_art_source_preview(conn, config, style_id: str, room: str, outfit_id: str) -> dict:
+    result = {}
+    for kind in ('scene', 'product'):
+        source = _style_source(conn, config, style_id, room, outfit_id, kind)
+        result[f'{kind}_source'] = source
+        result[f'{kind}_url'] = source['image_url'] if source else _style_source_base(style_id, room, outfit_id, kind)
+    return result
+
+
 def _rooms_response(conn, config, style_id: str) -> list[dict]:
     return [{'id': room.id, 'name': room.name,
+             'scene_source': next((_style_source(conn, config, style_id, room.id, outfit, 'scene')
+                                   for outfit in STYLE_OUTFITS.get(style_id, ())
+                                   if not style_art_master_resolution(style_id, outfit, room.id)), None),
+             'source_previews': {outfit: _style_art_source_preview(conn, config, style_id, room.id, outfit)
+                                 for outfit in STYLE_OUTFITS.get(style_id, ())
+                                 if style_art_master_resolution(style_id, outfit, room.id)},
              # V7.50: only the main picture (area 1) has one; it shows the whole room.
              'areas': [{'name': area.name, 'image_url': _room_image_url(style_id, room.id) if number == 1 else None}
                        for number, area in enumerate(room.areas, 1)]}
@@ -1371,8 +1402,11 @@ def _rooms_response(conn, config, style_id: str) -> list[dict]:
 @router.get('/styles', response_model=list[Style])
 def styles(request: Request):
     with request.app.state.db.connect() as conn:
+        config = request.app.state.config
         return [{**style, 'default_preview': style['id'] in DEFAULT_PREVIEW_STYLE_IDS, 'retired': style['id'] in RETIRED_STYLE_IDS,
-                 'rooms': _rooms_response(conn, request.app.state.config, style['id'])}
+                 'rooms': _rooms_response(conn, config, style['id']),
+                 'outfit_sources': {outfit: source for outfit in STYLE_OUTFITS.get(style['id'], ())
+                                    if (source := _style_source(conn, config, style['id'], None, outfit, 'product'))}}
                 for style in STYLES]
 
 
@@ -1400,21 +1434,29 @@ def _style_art_response(conn, config, style_id: str, room: str | None = None, ar
         area = 1
         result.update(room_id=room, room_name=the_room.name, area=area, area_name=the_room.areas[0].name,
                       area_image_url=_room_image_url(style_id, room))
-    latest = latest_style_art(conn, style_id, outfit_id, room, area, props)
-    current = current_style_art(conn, style_id, outfit_id, room, area, props)
+    sources = selected_sources(conn, style_id, outfit_id, room)
+    latest = latest_style_art(conn, style_id, outfit_id, room, area, props, sources=sources)
+    current = current_style_art(conn, style_id, outfit_id, room, area, props, sources=sources)
     if latest is not None:
         result.update({key: latest[key] for key in ('id', 'status', 'model', 'error_message', 'created_at', 'finished_at')})
     result['in_use_id'] = current['id'] if current is not None else None
-    has_product = outfit_product_image(outfit_id) is not None or (
+    has_product = sources[1] is not None or outfit_product_image(outfit_id) is not None or (
         room is not None and shared_product(conn, config, outfit_id) is not None
     )
-    result['cost'] = 1 + int(room is None) + int(not has_product)
+    result['cost'] = 1 + int(room is None and sources[0] is None) + int(not has_product)
     # The pictures shown: the art shots use; while there is none, whatever the latest attempt made.
     shown = current or latest
     if shown is not None:
         for kind, column in STYLE_ART_FILES.items():
             if shown[column]:
                 result[f'{kind}_url'] = f"/api/style-arts/{shown['id']}/files/{kind}"
+    for kind in ('scene', 'product'):
+        source = _style_source(conn, config, style_id, room, outfit_id, kind)
+        if source is not None:
+            result[f'{kind}_source'] = source
+            result[f'{kind}_url'] = source['image_url']
+    if room is not None and result.get('scene_url'):
+        result['area_image_url'] = result['scene_url']
     return result
 
 
@@ -1529,12 +1571,73 @@ def generate_style_art(style_id: str, request: Request, room: str | None = None,
         error(422, 'invalid_room', '这个风格没有可选的场景')
     db = request.app.state.db
     with db.connect() as conn:
-        latest = latest_style_art(conn, style_id, outfit, room, area, props)
+        sources = selected_sources(conn, style_id, outfit, room)
+        latest = latest_style_art(conn, style_id, outfit, room, area, props, sources=sources)
         if latest is not None and latest['status'] == 'running':
             error(409, 'style_art_busy', f'「{STYLE_BY_ID[style_id]["name"]}」的这张服饰场景图正在生成，请等它完成')
-    request.app.state.task_manager.request_style_art(style_id, outfit, room, area, props)
+    request.app.state.task_manager.request_style_art(style_id, outfit, room, area, props, sources=sources)
     with db.connect() as conn:
         return _style_art_response(conn, request.app.state.config, style_id, room, area, outfit, props)
+
+
+def _style_source_context(style_id: str, room_id: str, outfit_id: str, kind: str) -> tuple[str | None, str]:
+    room = None if room_id == '-' else room_id
+    if (kind not in ('scene', 'product') or outfit_id not in STYLE_OUTFITS.get(style_id, ())
+            or (room is not None and get_room(style_id, room) is None)
+            or (room is None and kind == 'scene' and has_rooms(style_id))):
+        error(404, 'asset_not_found', '图片不存在')
+    return room, source_key(style_id, outfit_id, room, kind)
+
+
+@router.get('/style-arts/sources/{style_id}/{room_id}/{outfit_id}/{kind}')
+def get_style_art_source(style_id: str, room_id: str, outfit_id: str, kind: str, request: Request):
+    return get_style_source_version(style_id, room_id, outfit_id, kind, 'original', request)
+
+
+@router.get('/style-arts/sources/{style_id}/{room_id}/{outfit_id}/{kind}/versions/{version_id}/image')
+def get_style_source_version(style_id: str, room_id: str, outfit_id: str, kind: str, version_id: str, request: Request):
+    room, key = _style_source_context(style_id, room_id, outfit_id, kind)
+    config = request.app.state.config
+    with request.app.state.db.connect() as conn:
+        path = _style_source_version_path(conn, config, style_id, room, outfit_id, kind, key, version_id)
+    return FileResponse(path)
+
+
+def _style_source_version_path(conn, config, style_id, room, outfit_id, kind, key, version_id) -> Path:
+    if version_id == 'original':
+        path = source_original(conn, config, style_id, outfit_id, room, kind)
+    else:
+        row = conn.execute("SELECT image_path FROM style_source_versions WHERE source_key=? AND id=? AND status='ready'",
+                           (key, version_id)).fetchone()
+        path = asset_path(config, row['image_path']) if row else None
+    if path is None or not path.is_file():
+        error(404, 'asset_missing', '素材版本不存在或文件缺失')
+    return path
+
+
+@router.get('/style-arts/sources/{style_id}/{room_id}/{outfit_id}/{kind}/versions', response_model=list[StyleSourceVersion])
+def style_source_versions(style_id: str, room_id: str, outfit_id: str, kind: str, request: Request):
+    room, key = _style_source_context(style_id, room_id, outfit_id, kind)
+    base = _style_source_base(style_id, room, outfit_id, kind)
+    with request.app.state.db.connect() as conn:
+        rows = conn.execute('SELECT * FROM style_source_versions WHERE source_key=? ORDER BY created_at,rowid', (key,)).fetchall()
+        current = selected_source(conn, key)
+        original = source_original(conn, request.app.state.config, style_id, outfit_id, room, kind)
+    versions = [{'id': 'original', 'version_number': 1, 'status': 'ready', 'is_current': not current, 'image_url': base}] if original else []
+    return [*versions, *({**dict(row), 'version_number': number,
+                          'image_url': f'{base}/versions/{row["id"]}/image' if row['status'] == 'ready' else None}
+                         for number, row in enumerate(rows, 2))]
+
+
+@router.put('/style-arts/sources/{style_id}/{room_id}/{outfit_id}/{kind}/versions/{version_id}/current',
+            response_model=StyleSource)
+def select_style_source_version(style_id: str, room_id: str, outfit_id: str, kind: str, version_id: str, request: Request):
+    room, key = _style_source_context(style_id, room_id, outfit_id, kind)
+    config = request.app.state.config
+    with request.app.state.db.connect(write=True) as conn:
+        _style_source_version_path(conn, config, style_id, room, outfit_id, kind, key, version_id)
+        select_source(conn, key, version_id)
+        return _style_source(conn, config, style_id, room, outfit_id, kind)
 
 
 @router.get('/style-arts/{art_id}/files/{kind}')
@@ -2142,9 +2245,11 @@ def project_detail(project_id: str, request: Request):
 
 
 def _require_photo_collection(conn, project_id: str, collection_id: str):
-    if conn.execute('SELECT 1 FROM photo_collections WHERE id=? AND project_id=?',
-                    (collection_id, project_id)).fetchone() is None:
+    collection = conn.execute('SELECT name FROM photo_collections WHERE id=? AND project_id=?',
+                              (collection_id, project_id)).fetchone()
+    if collection is None:
         error(404, 'collection_not_found', '找不到这个收藏夹')
+    return collection
 
 
 def _check_collection_name(conn, project_id: str, name: str, collection_id: str):
@@ -2488,7 +2593,7 @@ def create_previews(project_id: str, body: PreviewCreate, request: Request, resp
             placed = art and room_placed(style_id, room)
             if needed > model.max_reference_images:
                 error(422, 'invalid_model', '所选模型支持的参考照片数量不足')
-            snapshot = _fresh_snapshot(request, provider, model_id, preview_ratio, looks, outfit=outfit,
+            snapshot = _fresh_snapshot(conn, request, provider, model_id, preview_ratio, looks, outfit=outfit,
                                        art_style=style_id if art else None, room=room, area=area,
                                        resolution_kind='preview', props=props)
             slot = conn.execute("SELECT id FROM photo_slots WHERE project_id=? AND kind='preview' AND style_id=? AND room_id IS ? "
@@ -2934,7 +3039,7 @@ def create_photo_batch(project_id: str, body: PhotoBatchCreate, request: Request
         for moment, (references, side_references, _needed) in zip(moments, prepared_references):
             aspect_ratio = _shot_ratio(request, moment.orientation)
             area = moment.scene if room is not None else None
-            snapshot = _fresh_snapshot(request, provider, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
+            snapshot = _fresh_snapshot(conn, request, provider, model_id, aspect_ratio, looks, side_references, with_preview, outfit,
                                        preview['style_id'] if art else None, room, area, 'photo', props)
             slot_id, task_id = new_id(), new_id()
             conn.execute('INSERT INTO photo_slots (id,project_id,batch_id,kind,style_id,pose_id,pose_name,shot_size,created_at) VALUES (?,?,?,?,?,?,?,?,?)', (slot_id, project_id, batch_id, 'photo', preview['style_id'], None, moment.title, moment.shot_size, utc_now()))
@@ -3291,6 +3396,58 @@ def _regional_edit_inputs(request: Request, prompt: str, model: str, provider: s
         if not content or len(content) > MAX_ANNOTATION_BYTES:
             error(422, 'invalid_annotation', '标记图不能为空，且不能超过 50 MB')
     return prompt, kind, content
+
+
+@router.post('/style-arts/sources/{style_id}/{room_id}/{outfit_id}/{kind}/versions', status_code=201)
+def edit_style_source(style_id: str, room_id: str, outfit_id: str, kind: str, request: Request, response: Response,
+                      client_request_id: str = Form(..., min_length=1, max_length=128),
+                      source_version_id: str = Form(..., min_length=1),
+                      prompt: str = Form(..., min_length=1, max_length=2000),
+                      model: str = Form(...), provider: Literal['88api', 'pptoken', 'ark'] = Form(...),
+                      method: Literal['crop'] = Form('crop'), markup: UploadFile = File(...)):
+    room, key = _style_source_context(style_id, room_id, outfit_id, kind)
+    prompt, _, content = _regional_edit_inputs(request, prompt, model, provider, method, markup, None)
+    fingerprint = hashlib.sha256(json.dumps([key, source_version_id, prompt, model, provider,
+                                             hashlib.sha256(content).hexdigest()]).encode()).hexdigest()
+    config = request.app.state.config
+    db = request.app.state.db
+    with db.connect() as conn:
+        existing = conn.execute('SELECT id,request_fingerprint FROM style_source_versions WHERE client_request_id=?',
+                                (client_request_id,)).fetchone()
+        if existing:
+            if existing['request_fingerprint'] != fingerprint:
+                error(409, 'request_conflict', '这个请求编号已经用于其他编辑，请重新提交')
+            response.status_code = 200
+            return {'id': existing['id']}
+        source = _style_source_version_path(conn, config, style_id, room, outfit_id, kind, key, source_version_id)
+    try:
+        annotation = validate_annotation(content, oriented_size(source), 'crop', max_pixels=20_000_000)
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        error(422, 'invalid_annotation', str(exc))
+    version_id, annotation_path, committed = new_id(), None, False
+    try:
+        with db.connect(write=True) as conn:
+            existing = conn.execute('SELECT id,request_fingerprint FROM style_source_versions WHERE client_request_id=?',
+                                    (client_request_id,)).fetchone()
+            if existing:
+                if existing['request_fingerprint'] != fingerprint:
+                    error(409, 'request_conflict', '这个请求编号已经用于其他编辑，请重新提交')
+                response.status_code = 200
+                return {'id': existing['id']}
+            if conn.execute("SELECT 1 FROM style_source_versions WHERE source_key=? AND status IN ('waiting','running')", (key,)).fetchone():
+                error(409, 'source_busy', '这张素材已有局部编辑在进行，请等待完成后再试')
+            annotation_path = save_style_art_image(config, version_id, 'annotation', annotation)
+            conn.execute("INSERT INTO style_source_versions (id,source_key,source_version_id,source_path,annotation_path,"
+                         "client_request_id,request_fingerprint,prompt,model,provider,status,created_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,'waiting',?)",
+                         (version_id, key, source_version_id, str(source.resolve()), annotation_path,
+                          client_request_id, fingerprint, prompt, model, provider, utc_now()))
+        committed = True
+    finally:
+        if annotation_path and not committed:
+            asset_path(config, annotation_path).unlink(missing_ok=True)
+    request.app.state.task_manager.notify()
+    return {'id': version_id}
 
 
 @router.post('/styling/{table}/{candidate_id}/regional-edit', response_model=Look | Makeup, status_code=201)
@@ -3731,6 +3888,15 @@ def _export_proofs(project_id: str, request: Request, body: ProofExportCreate):
     # on the database while thirty pictures are shrunk.
     with db.connect(write=True) as conn:
         project = get_project(conn, project_id)
+        picked = set(body.slot_ids)
+        collection_folder = None
+        if body.collection_id is not None:
+            collection = _require_photo_collection(conn, project_id, body.collection_id)
+            members = {row['slot_id'] for row in conn.execute(
+                'SELECT slot_id FROM photo_collection_slots WHERE collection_id=?', (body.collection_id,))}
+            if not picked.issubset(members):
+                error(422, 'invalid_slots', '部分照片不在该收藏夹里，请刷新后重新选择')
+            collection_folder = _safe_filename(collection['name'], '收藏夹')
         # Samples go in too (2026-11-16, the user: 所有的都可以选中); only samples of live styles, the ones the
         # workspace shows.
         live = {style['id'] for style in STYLES}
@@ -3741,7 +3907,6 @@ def _export_proofs(project_id: str, request: Request, body: ProofExportCreate):
             if row['kind'] == 'photo' or row['style_id'] in live}
         if any(slot_id not in rows for slot_id in body.slot_ids):
             error(422, 'invalid_slots', '选择的照片不属于该项目，或者还没有生成完成')
-        picked = set(body.slot_ids)
         counter = project['proof_counter']
         numbered = []
         for row in rows.values():
@@ -3752,8 +3917,8 @@ def _export_proofs(project_id: str, request: Request, body: ProofExportCreate):
                 counter += 1
                 number = counter
                 conn.execute('UPDATE photo_slots SET proof_number=? WHERE id=?', (number, row['id']))
-            numbered.append((row['id'], number, _export_style_folder(row['style_id']),
-                             asset_path(config, row['file_path'])))
+            subfolder = collection_folder or _export_style_folder(row['style_id'])
+            numbered.append((row['id'], number, subfolder, asset_path(config, row['file_path'])))
         conn.execute('UPDATE projects SET proof_counter=? WHERE id=?', (counter, project_id))
     missing = [number for _, number, _, path in numbered if not path.is_file()]
     if missing:
@@ -3767,15 +3932,15 @@ def _export_proofs(project_id: str, request: Request, body: ProofExportCreate):
         if folder.is_symlink():
             raise OSError(f'项目文件夹不能是符号链接：{folder}')
         folder.mkdir(exist_ok=True)
-        target_folders = {folder / style for _, _, style, _ in numbered}
+        target_folders = {folder / subfolder for _, _, subfolder, _ in numbered}
         for directory in target_folders:
             if directory.is_symlink():
-                raise OSError(f'风格文件夹不能是符号链接：{directory}')
+                raise OSError(f'选片子文件夹不能是符号链接：{directory}')
             directory.mkdir(exist_ok=True)
-        for slot_id, number, style, path in numbered:
+        for slot_id, number, subfolder, path in numbered:
             file_name, content = proof_image(path, number, original=body.original, show_number=body.number,
                                              watermark=watermark, grade=body.grade)
-            target = folder / style / file_name
+            target = folder / subfolder / file_name
             written += write_if_changed(target, content)
             exported.append((slot_id,))
             old_file = remove_replaced_proof(target)
@@ -3789,7 +3954,10 @@ def _export_proofs(project_id: str, request: Request, body: ProofExportCreate):
             with db.connect(write=True) as conn:
                 conn.executemany('UPDATE photo_slots SET proof_shown=1 WHERE id=?', exported)
     separator = '\\' if '\\' in root else '/'
-    return {'folder': root.rstrip('\\/') + separator + name, 'count': len(numbered), 'written': written,
+    export_parts = [root.rstrip('\\/'), name]
+    if collection_folder is not None:
+        export_parts.append(collection_folder)
+    return {'folder': separator.join(export_parts), 'count': len(numbered), 'written': written,
             'removed': sorted(removed)}
 
 

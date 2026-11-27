@@ -143,11 +143,34 @@ export interface ShotRoom {
 }
 
 /** A room a style is shot in (V7.34): the user picks it for a sample; its set is spread over the room's areas. */
+export interface StyleSource {
+  image_url: string;
+  versions_url: string;
+  current_version_id: string;
+}
+
+export interface StyleSourceVersion {
+  id: string;
+  version_number: number;
+  status: "waiting" | "running" | "ready" | "failed" | "interrupted";
+  is_current: boolean;
+  image_url: string | null;
+  source_version_id: string | null;
+  model: string | null;
+  error_message: string | null;
+  created_at: string | null;
+}
+
 export interface Room {
   id: string;
   name: string;
   /** image_url is null while an area other than the main one is not made yet (V7.38). */
   areas: { name: string; image_url: string | null }[];
+  scene_source?: StyleSource | null;
+  source_previews?: Record<string, {
+    scene_url: string; product_url: string;
+    scene_source?: StyleSource | null; product_source?: StyleSource | null;
+  }>;
 }
 
 export interface LookPair {
@@ -578,6 +601,7 @@ export interface Style {
   retired: boolean;
   /** V7.34: the rooms a sample can be shot in; empty for styles without rooms. */
   rooms: Room[];
+  outfit_sources?: Record<string, StyleSource>;
 }
 
 export interface Model {
@@ -707,6 +731,8 @@ export interface StyleArt {
   /** The pictures of the art shots use, or of the latest attempt while there is none. */
   product_url: string | null;
   scene_url: string | null;
+  scene_source?: StyleSource | null;
+  product_source?: StyleSource | null;
   image_url: string | null;
   /** The art new shots use; differs from id while a new one is made or after one failed. */
   in_use_id: string | null;
@@ -822,6 +848,11 @@ export const api = {
   settings: () => request<Settings>("/settings"),
   updateSettings: (patch: Partial<Settings>) => request<Settings>("/settings", json("PATCH", patch)),
   styleArts: () => request<StyleArt[]>("/style-arts"),
+  styleSourceVersions: (source: StyleSource) => request<StyleSourceVersion[]>(source.versions_url.replace(/^\/api\//, "/")),
+  editStyleSource: (source: StyleSource, data: FormData) =>
+    request<{ id: string }>(source.versions_url.replace(/^\/api\//, "/"), { method: "POST", body: data }),
+  selectStyleSource: (source: StyleSource, versionId: string) =>
+    request<StyleSource>(`${source.versions_url.replace(/^\/api\//, "/")}/${encodeURIComponent(versionId)}/current`, json("PUT")),
   /** Make a room area's picture again from the room's main picture: one paid edit (V7.38). */
   /** The arts a set can use in the sample's room and outfit. */
   slotStyleArts: (slotId: string) => request<StyleArt[]>(`/slots/${slotId}/style-arts`),
@@ -1070,10 +1101,8 @@ export const api = {
     request<void>(`/projects/${projectId}/photo-collections/${collectionId}`, { method: "DELETE" }),
   patchPhotoCollectionMembers: (projectId: string, collectionId: string, action: "add" | "remove", slotIds: string[]) =>
     request<void>(`/projects/${projectId}/photo-collections/${collectionId}/members`, json("PATCH", { action, slot_ids: slotIds })),
-  /** Writes the picked samples and photos as numbered proof pictures into the proof folder, which then holds exactly
-   * them (2026-11-16; picked since 2026-11-17). */
-  exportProofs: (projectId: string, slotIds: string[], options: ProofOptions) =>
-    request<ProofExport>(`/projects/${projectId}/proofs`, json("POST", { slot_ids: slotIds, ...options })),
+  exportProofs: (projectId: string, slotIds: string[], options: ProofOptions, collectionId?: string) =>
+    request<ProofExport>(`/projects/${projectId}/proofs`, json("POST", { slot_ids: slotIds, collection_id: collectionId, ...options })),
   /** Downloads a ZIP of current versions; resolves after the browser save starts. */
   exportZip: async (projectId: string, slotIds?: string[], grade?: GradeId) => {
     let res: Response;

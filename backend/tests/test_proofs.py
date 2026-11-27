@@ -128,6 +128,43 @@ def test_proof_export_numbers_stay_with_samples_and_photos(app_factory, tmp_path
         assert client.patch('/api/settings', json={'proof_dir': ''}).json()['proof_dir'] is None
 
 
+def test_proof_export_groups_different_styles_in_collection_folder(app_factory, tmp_path):
+    with app_factory(generator=ScriptedGenerator(), concurrency=1) as (client, _):
+        project_id = create_project(client)['id']
+        project_url = f'/api/projects/{project_id}'
+        assert client.patch(project_url, json={'name': '婚纱照'}).status_code == 200
+        assert client.patch('/api/settings', json={'proof_dir': str(tmp_path)}).status_code == 200
+        first = ready_preview(client, project_id, 'city_story')['id']
+        second = ready_preview(client, project_id, 'chinese_celebration')['id']
+
+        proofs_url = f'{project_url}/proofs'
+        assert client.post(proofs_url, json={'slot_ids': [first]}).status_code == 200
+        project_folder = tmp_path / '婚纱照'
+        style_file = project_folder / '街拍故事' / '01.jpg'
+        previous_content = style_file.read_bytes()
+
+        collection_url = f'{project_url}/photo-collections'
+        created = client.post(collection_url, json={'name': '客片初选', 'slot_ids': [first]})
+        assert created.status_code == 201, created.text
+        collection_id = created.json()['id']
+        selection = {'collection_id': collection_id, 'slot_ids': [first, second]}
+        refused = client.post(proofs_url, json=selection)
+        assert refused.status_code == 422 and refused.json()['detail']['code'] == 'invalid_slots'
+        assert not (project_folder / '客片初选').exists()
+
+        assert client.patch(f'{collection_url}/{collection_id}/members',
+                            json={'action': 'add', 'slot_ids': [second]}).status_code == 204
+        assert client.patch(f'{collection_url}/{collection_id}', json={'name': '客片精选'}).status_code == 204
+        result = client.post(proofs_url, json=selection)
+        assert result.status_code == 200, result.text
+        folder = project_folder / '客片精选'
+        assert result.json() == {'folder': str(folder), 'count': 2, 'written': 2, 'removed': []}
+        assert sorted(path.name for path in folder.iterdir()) == ['01.jpg', '02.jpg']
+        assert sorted(path.name for path in project_folder.iterdir()) == ['客片精选', '街拍故事']
+        assert style_file.read_bytes() == previous_content
+        assert client.post(proofs_url, json=selection).json()['written'] == 0
+
+
 def test_proof_export_options_original_watermark_and_number(app_factory, tmp_path):
     """2026-11-17 (user: 我希望导出可以选择原图导出，也可以选择带不带水印，编号)."""
     with app_factory(generator=ScriptedGenerator(), concurrency=1) as (client, app):

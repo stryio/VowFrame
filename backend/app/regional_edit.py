@@ -46,14 +46,14 @@ def oriented_size(path: Path) -> tuple[int, int]:
         return (height, width) if source.getexif().get(274) in (5, 6, 7, 8) else (width, height)
 
 
-def validate_annotation(content: bytes, size: tuple[int, int], kind: AnnotationKind) -> bytes:
+def validate_annotation(content: bytes, size: tuple[int, int], kind: AnnotationKind, *, max_pixels: int = MAX_EDIT_PIXELS) -> bytes:
     """Validate before billing, preserving alpha while stripping annotation metadata."""
     if kind not in ('reference', 'markup', 'mask', 'crop'):
         raise ValueError('请选择圈选标记或蒙版编辑')
     if not content or len(content) > MAX_ANNOTATION_BYTES:
         raise ValueError('标记图不能为空，且不能超过 50 MB')
-    if size[0] * size[1] > MAX_EDIT_PIXELS:
-        raise ValueError('原图超过局部编辑的像素限制（16777216 像素）')
+    if size[0] * size[1] > max_pixels:
+        raise ValueError(f'原图超过局部编辑的像素限制（{max_pixels} 像素）')
     try:
         with Image.open(io.BytesIO(content)) as source:
             if source.format != 'PNG':

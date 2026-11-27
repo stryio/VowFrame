@@ -304,13 +304,19 @@ def test_korean_fresh_uses_placed_arts_for_samples_and_directed_shots(app_factor
     style_id, room_id = 'korean_fresh', 'wildflower_gray'
     staging = get_room(style_id, room_id).areas[0].staging
     outfit = STYLE_OUTFITS[style_id][0]
+    source_choice = ('88api', 'gemini-nano-banana-2.1')
+    combine_choice = ('pptoken', 'gpt-image-2.6-sunburst')
     generator = ScriptedGenerator()
     with app_factory(generator=generator, style_art='on') as (client, app):
         def no_point_selection(*args):
             raise AssertionError('Station arts must not ask the director for coordinates')
 
         monkeypatch.setattr(app.state.director, 'plan_style_art', no_point_selection)
-        assert client.patch('/api/settings', json={'gpt_quality': 'high'}).status_code == 200
+        settings = client.patch('/api/settings', json={
+            'gpt_quality': 'high', 'style_art_provider': source_choice[0], 'style_art_model': source_choice[1],
+            'style_art_combine_provider': combine_choice[0], 'style_art_combine_model': combine_choice[1],
+        })
+        assert settings.status_code == 200, settings.text
         project_id = create_project(client)['id']
         ensure_looks(client, project_id, [style_id])
         # A ready cache entry created before stations belongs to the old flow.
@@ -342,17 +348,16 @@ def test_korean_fresh_uses_placed_arts_for_samples_and_directed_shots(app_factor
         assert batch.status_code == 201, batch.text
         wait_batch(client, batch.json()['id'])
         stylist = app.state.stylist
-        prompts = {placed_art_combine_prompt(staging, outfit)}
-        calls = [i for i, (_, prompt, _) in enumerate(stylist.calls) if prompt in prompts]
+        combine_prompt = placed_art_combine_prompt(staging, outfit)
+        calls = [index for index, (_, prompt, _) in enumerate(stylist.calls) if prompt == combine_prompt]
         assert len(calls) == 1
-        for i in calls:
-            scene, product = stylist.calls[i][0]
-            # V7.256: the room's picture and the outfit picture go in as they are, to Seedream 5.5, at 2K, 3:2.
-            with Image.open(scene) as image, Image.open(main_image(style_id, room_id)) as room_picture:
-                assert image.size == room_picture.size
-            assert product.is_file()
-            assert (stylist.providers[i], stylist.models[i]) == ('ark', 'doubao-seedream-5-5-261028')
-            assert stylist.aspect_ratios[i] == '3:2' and stylist.resolutions[i] == '2K'
+        combine_index = calls[0]
+        scene, product = stylist.calls[combine_index][0]
+        with Image.open(scene) as image, Image.open(main_image(style_id, room_id)) as room_picture:
+            assert image.size == room_picture.size
+        assert product.is_file()
+        assert (stylist.providers[combine_index], stylist.models[combine_index]) == combine_choice
+        assert stylist.aspect_ratios[combine_index] == '3:2' and stylist.resolutions[combine_index] == '2K'
         tasks = tasks_of(app, project_id)
         assert len(tasks) == len(generator.calls)
         for task in tasks:
@@ -372,6 +377,21 @@ def test_korean_fresh_uses_placed_arts_for_samples_and_directed_shots(app_factor
         with app.state.db.connect() as conn:
             rows = conn.execute('SELECT * FROM style_arts').fetchall()
         assert {(row['aspect_ratio'], row['status']) for row in rows} == {('4:3', 'ready'), ('3:2', 'ready')}
+
+        def current_art():
+            return next(item for item in client.get('/api/style-arts').json()
+                        if item['style_id'] == style_id and item['room_id'] == room_id)
+
+        first = current_art()
+        assert first['model'] == combine_choice[1]
+        settings = client.patch('/api/settings', json={'style_art_combine_provider': None, 'style_art_combine_model': None})
+        assert settings.status_code == 200, settings.text
+        assert current_art()['id'] == first['id']
+        assert client.post(f'/api/style-arts/{style_id}/generate', params={'room': room_id}).status_code == 202
+        second = wait_until(current_art, lambda item: item['status'] == 'ready' and item['id'] != first['id'])
+        assert second['model'] == source_choice[1]
+        assert (stylist.providers[-1], stylist.models[-1]) == source_choice
+        assert stylist.calls[-1][1] == combine_prompt
 
     scene = director_scene_text(style_id, single_variant=False, room=room_id)
     assert get_room(style_id, room_id).areas[0].staging in scene  # the original staging text is kept

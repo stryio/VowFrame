@@ -1,6 +1,7 @@
 """Database-driven scheduling with explicit recovery and durable version commits."""
 
 import asyncio
+import io
 import json
 import logging
 import math
@@ -33,9 +34,10 @@ from .prompts import (DETAIL_SHOT, POSE_BY_ID, STYLE_ART_ASPECT_RATIO, STYLE_ART
                       style_art_scene_prompt, style_art_spatial_brief, placed_art_combine_prompt)
 from .storage import asset_path, jpeg_copy, save_image, save_room_area_image, save_style_art_image
 from .rooms import get_room, main_image, room_image_version, room_placed
-from .style_art import (PLACED_ART_ASPECT_RATIO, art_area, art_files_present, art_pending, canonical_props,
-                        current_style_art, failed_style_art, marked_style_art_scene, outfit_product_image,
-                        project_art_asset, shared_product)
+from .style_art import (PLACED_ART_ASPECT_RATIO, STYLE_ART_4K_MIN_PIXELS, STYLE_ART_SHOT_LONG_EDGE, art_area,
+                        art_files_present, art_pending, canonical_props, current_style_art, failed_style_art,
+                        marked_style_art_scene, master_source, outfit_product_image, project_art_asset, shared_product,
+                        source_key, style_art_master_resolution)
 from .styling import (side_by_side, auto_select, auto_select_makeup, backfill_shared_looks, find_side_look, side_look_key,
                       makeup_style_of, sync_makeup_looks, task_face_swap_reference_ids, uploaded_asset_id)
 from .retouch import candidate_retouch_settings
@@ -45,8 +47,6 @@ from .regional_edit import (MARKUP_MODELS, RegionalEdit, annotated_reference, cr
 logger = logging.getLogger(__name__)
 # Pictures per face-scoring run.
 SCORE_CHUNK = 20
-# V7.256: the art of a placed room (rooms.RoomArea.placed) is always put together by Seedream 5.5 (Ark), whatever combine model the settings choose.
-PLACED_ART_CHOICE = ('ark', 'doubao-seedream-5-5-261028')
 # How much less alike (ArcFace cosine similarity) an AI face fix may make a person before the original is kept (V7.5):
 # small differences are measurement noise, not a worse face.
 FACE_FIX_TOLERANCE = 0.02
@@ -108,6 +108,10 @@ class TaskManager:
                              "WHERE status='waiting'", (f'后端重启时这张{noun}还在排队，没有开始生成，可以直接重试', utc_now()))
             conn.execute("UPDATE style_arts SET status='interrupted',error_code='interrupted_by_restart',error_message=?,finished_at=? "
                          "WHERE status='running'", ('后端重启时这张服饰场景图还在生成，结果无法确认，可能已经扣费', utc_now()))
+            conn.execute("UPDATE style_source_versions SET status='interrupted',error_message=?,finished_at=? WHERE status='running'",
+                         ('后端重启时编辑仍在进行，可能已扣费。原版本未改变', utc_now()))
+            conn.execute("UPDATE style_source_versions SET status='failed',error_message=?,finished_at=? WHERE status='waiting'",
+                         ('后端重启时编辑尚未开始，可以重新提交', utc_now()))
         self.config.temp_dir.mkdir(parents=True, exist_ok=True)
         for path in self.config.temp_dir.iterdir():
             if path.is_dir() and not path.is_symlink():
@@ -174,8 +178,7 @@ class TaskManager:
             await asyncio.gather(*self._jobs, *self._face_jobs)
 
     def _claim_candidate(self, table: str, blocked=frozenset()):
-        """The oldest waiting look or makeup candidate (table 'looks' or 'makeups') whose service and model have room,
-        now marked running."""
+        """Mark the oldest waiting candidate or source edit with room in its service/model lane as running."""
         with self.db.connect(write=True) as conn:
             for waiting in conn.execute(f"SELECT * FROM {table} WHERE status='waiting' ORDER BY created_at,rowid").fetchall():
                 row = dict(waiting)
@@ -219,6 +222,8 @@ class TaskManager:
         if table in ('looks', 'makeups'):
             service, default_model = self.db.get_edit_choice('look' if table == 'looks' else 'makeup')
             return row.get('provider') or service, row.get('model') or default_model
+        if table == 'style_source_versions':
+            return row['provider'], row['model']
         if row.get('regenerate_mode') == 'grade':
             return 'local', 'grade'  # a colour grade by lookup table calls no service
         snapshot = self._snapshot(row)
@@ -269,6 +274,11 @@ class TaskManager:
                     if look is not None:
                         self._spawn(self._execute_look(look), f"look-{look['id']}", self._jobs, self._lane_key('looks', look))
                         continue
+                    source_edit = self._claim_candidate('style_source_versions', blocked)
+                    if source_edit is not None:
+                        self._spawn(self._execute_source_edit(source_edit), f"source-edit-{source_edit['id']}", self._jobs,
+                                    self._lane_key('style_source_versions', source_edit))
+                        continue
                     task = self._claim('generation', blocked)
                     if task is None:
                         break
@@ -309,6 +319,29 @@ class TaskManager:
         if not job.cancelled() and job.exception() is not None:
             logger.error('Task persistence failed', exc_info=job.exception())
         self._wake.set()
+
+    async def _execute_source_edit(self, version: dict):
+        version_id = version['id']
+        try:
+            source = Path(version['source_path'])
+            annotation = asset_path(self.config, version['annotation_path'])
+            content = await self._crop_edit(version['prompt'], source, annotation, version['model'], version['provider'])
+            path = await asyncio.to_thread(save_style_art_image, self.config, version_id, 'source', content)
+        except GeneratorError as exc:
+            if exc.kind == OutcomeKind.RATE_LIMITED:
+                self._back_off((version['provider'], version['model']), exc.retry_after)
+            message = exc.message
+        except Exception:
+            logger.exception('Style source edit failed version=%s', version_id)
+            message = '局部编辑失败，原版本未改变'
+        else:
+            with self.db.connect(write=True) as conn:
+                conn.execute("UPDATE style_source_versions SET status='ready',image_path=?,finished_at=? WHERE id=?",
+                             (path, utc_now(), version_id))
+            return
+        with self.db.connect(write=True) as conn:
+            conn.execute("UPDATE style_source_versions SET status='failed',error_message=?,finished_at=? WHERE id=?",
+                         (message, utc_now(), version_id))
 
     async def _execute(self, task: dict):
         if task['regenerate_mode'] in ('face_fix', 'hand_fix', 'wash', 'regional_edit', 'makeup'):
@@ -562,6 +595,8 @@ class TaskManager:
         art = await self.ensure_style_art(wanted['style'], wanted['outfit'],
                                           room=wanted.get('room'), area=wanted.get('area'),
                                           props=wanted.get('props', ''), requested_at=task['created_at'],
+                                          use_master=bool(wanted.get('master_resolution')),
+                                          sources=(wanted.get('scene_source_version_id'), wanted.get('product_source_version_id')),
                                           prompt_language=snapshot.get('style_art_prompt_language',
                                                                        snapshot.get('photo_prompt_language', 'zh')))
         # V7.238 (user: 只按画幅裁 能不不裁；不裁): the fused art goes to the shot whole (3:2), not cut to the
@@ -574,60 +609,78 @@ class TaskManager:
 
     async def ensure_style_art(self, style_id: str, outfit_id: str, *, room: str | None = None,
                                area: int | None = None, props=(), fresh: bool = False,
-                               prompt_language: str, requested_at: str | None = None) -> dict:
+                               prompt_language: str, requested_at: str | None = None, use_master: bool = True,
+                               sources=(None, None)) -> dict:
         """Combine the outfit picture and empty scene, generating missing inputs if needed.
 
         Waiting shots share one result, and retries reuse inputs saved before the failure.
         A room uses its main picture and shares the outfit picture with other rooms even on a fresh combine.
         """
         area = art_area(room, area)  # V7.50: one art per room, of its main picture
-        placed = room_placed(style_id, room)  # V7.256: Seedream puts the outfits where the room's staging says
+        placed = room_placed(style_id, room)
         props = '' if placed else canonical_props(props)
+        master_resolution = style_art_master_resolution(style_id, outfit_id, room) if use_master else None
         what = f'{style_id} {room}' if room is not None else style_id
-        lock = self._styling_locks.setdefault(('style_art', style_id, outfit_id, room, area, props), asyncio.Lock())
+        lock = self._styling_locks.setdefault(('style_art', style_id, outfit_id, room, area, props, master_resolution, sources), asyncio.Lock())
         requested_at = requested_at or utc_now()
         async with lock:
             with self.db.connect(write=True) as conn:
-                art = None if fresh else current_style_art(conn, style_id, outfit_id, room, area, props)
+                art = None if fresh else current_style_art(conn, style_id, outfit_id, room, area, props,
+                                                           use_master=use_master, sources=sources)
                 if art is not None and art_files_present(self.config, art):
                     return dict(art)
                 if art is not None:
                     logger.warning('Style art files missing, making it again style_id=%s art_id=%s', style_id, art['id'])
                     conn.execute('UPDATE style_arts SET discarded_at=? WHERE id=?', (utc_now(), art['id']))
                 # Steps a failed attempt finished are reused, unless the user asked for a new art.
-                earlier = None if fresh else failed_style_art(conn, style_id, outfit_id, room, area, props)
+                earlier = None if fresh else failed_style_art(conn, style_id, outfit_id, room, area, props,
+                                                              use_master=use_master, sources=sources)
                 if placed and earlier and earlier['finished_at'] and earlier['finished_at'] >= requested_at:
                     # Shots already queued for a failed combine share that failure. Explicit retries have a new timestamp.
                     raise GeneratorError(OutcomeKind.REJECTED, earlier['error_message'], error_code=earlier['error_code'])
                 art_id = new_id()
                 kept = {column: earlier[column] if earlier and earlier[column] and asset_path(self.config, earlier[column]).is_file() else None
                         for column in ('product_path', 'scene_path')}
-                if room is not None:
+                if room is not None and not master_resolution and sources[1] is None:
                     kept['product_path'] = shared_product(conn, self.config, outfit_id)
+                for kind, version_id in zip(('scene', 'product'), sources, strict=True):
+                    if version_id is None:
+                        continue
+                    key = source_key(style_id, outfit_id, room, kind, use_master)
+                    version = conn.execute("SELECT image_path FROM style_source_versions WHERE id=? AND source_key=? AND status='ready'",
+                                           (version_id, key)).fetchone()
+                    if version is None or not asset_path(self.config, version['image_path']).is_file():
+                        raise GeneratorError(OutcomeKind.REJECTED, '已记录的素材版本文件缺失，请检查素材版本',
+                                             error_code='style_source_missing')
+                    kept[f'{kind}_path'] = version['image_path']
                 source_choice = self.db.get_edit_choice('style_art')
-                combine_choice = PLACED_ART_CHOICE if placed else self.db.get_edit_choice('style_art_combine')
+                combine_choice = self.db.get_edit_choice('style_art_combine')
                 aspect = PLACED_ART_ASPECT_RATIO if placed else STYLE_ART_COMBINE_ASPECT_RATIO
                 conn.execute("INSERT INTO style_arts (id,style_id,outfit_id,art_version,status,model,product_path,scene_path,created_at,"
-                             "room_id,area,scene_version,aspect_ratio,props) VALUES (?,?,?,?,'running',?,?,?,?,?,?,?,?,?)",
+                             "room_id,area,scene_version,aspect_ratio,props,master_resolution,scene_source_version_id,product_source_version_id) "
+                             "VALUES (?,?,?,?,'running',?,?,?,?,?,?,?,?,?,?,?,?)",
                              (art_id, style_id, outfit_id, style_art_version(outfit_id), combine_choice[1], kept['product_path'], kept['scene_path'], utc_now(),
-                              room, area, room_image_version(style_id, room) if room is not None else None, aspect, props))
+                              room, area, room_image_version(style_id, room) if room is not None else None, aspect, props,
+                              master_resolution, *sources))
             try:
                 paths = {}
                 if room is not None and not kept['scene_path']:
                     # The room's main picture is the empty scene: copied into the art's folder.
-                    content = await asyncio.to_thread(main_image(style_id, room).read_bytes)
+                    scene = main_image(style_id, room)
+                    content = await asyncio.to_thread(scene.read_bytes)
                     kept['scene_path'] = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'scene', content)
                     with self.db.connect(write=True) as conn:
                         conn.execute('UPDATE style_arts SET scene_path=? WHERE id=?', (kept['scene_path'], art_id))
                 if not kept['product_path']:
                     # The first art of an outfit makes its outfit picture; arts of the outfit's other rooms made at the
                     # same time wait for it and take it, rather than each making clothes of their own.
-                    async with self._styling_locks.setdefault(('style_art_product', outfit_id), asyncio.Lock()):
-                        if room is not None:
+                    async with self._styling_locks.setdefault(('style_art_product', outfit_id, master_resolution), asyncio.Lock()):
+                        if room is not None and not master_resolution:
                             with self.db.connect() as conn:
                                 kept['product_path'] = shared_product(conn, self.config, outfit_id)
                         if not kept['product_path']:
-                            content = await self._outfit_picture(outfit_id, source_choice, what, prompt_language)
+                            content = await self._outfit_picture(outfit_id, source_choice, what, prompt_language,
+                                                                 use_master=bool(master_resolution))
                             kept['product_path'] = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'product', content)
                         with self.db.connect(write=True) as conn:
                             conn.execute('UPDATE style_arts SET product_path=? WHERE id=?', (kept['product_path'], art_id))
@@ -641,12 +694,17 @@ class TaskManager:
                     with self.db.connect(write=True) as conn:
                         conn.execute('UPDATE style_arts SET scene_path=? WHERE id=?', (paths['scene_path'], art_id))
                 if placed:
-                    combined = await self._combine_placed_art(art_id, outfit_id, paths, what, style_id, room)
+                    combined = await self._combine_placed_art(outfit_id, paths, combine_choice, what, style_id, room,
+                                                              resolution=master_resolution or '2K')
                 else:
                     combined = await self._combine_legacy_art(art_id, style_id, room, outfit_id, props, paths, combine_choice,
                                                               what, aspect, prompt_language)
+                shot_reference_path = None
+                if master_resolution:
+                    reference = await asyncio.to_thread(self._master_shot_reference, combined)
+                    shot_reference_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'art_2k', reference)
                 image_path = await asyncio.to_thread(save_style_art_image, self.config, art_id, 'art',
-                                                     await asyncio.to_thread(jpeg_copy, combined))
+                                                     combined if master_resolution else await asyncio.to_thread(jpeg_copy, combined))
             except GeneratorError as error:
                 self._style_art_failed(art_id, error.error_code, error.message)
                 if placed and error.kind in (OutcomeKind.NOT_SENT, OutcomeKind.RATE_LIMITED):
@@ -656,12 +714,13 @@ class TaskManager:
                 self._style_art_failed(art_id, 'generation_failed', '服饰场景图生成失败，请稍后重试')
                 raise
             with self.db.connect(write=True) as conn:
-                conn.execute("UPDATE style_arts SET status='ready',image_path=?,finished_at=? WHERE id=?",
-                             (image_path, utc_now(), art_id))
+                conn.execute("UPDATE style_arts SET status='ready',image_path=?,shot_reference_path=?,finished_at=? WHERE id=?",
+                             (image_path, shot_reference_path, utc_now(), art_id))
                 if fresh:
                     conn.execute('UPDATE style_arts SET discarded_at=? WHERE style_id=? AND outfit_id=? AND room_id IS ? AND area IS ? '
-                                 'AND props=? AND id<>? AND discarded_at IS NULL',
-                                 (utc_now(), style_id, outfit_id, room, area, props, art_id))
+                                 'AND props=? AND master_resolution IS ? AND scene_source_version_id IS ? '
+                                 'AND product_source_version_id IS ? AND id<>? AND discarded_at IS NULL',
+                                 (utc_now(), style_id, outfit_id, room, area, props, master_resolution, *sources, art_id))
                 return dict(conn.execute('SELECT * FROM style_arts WHERE id=?', (art_id,)).fetchone())
 
     async def _combine_legacy_art(self, art_id, style_id, room, outfit_id, props, paths, combine_choice, what, aspect,
@@ -688,19 +747,33 @@ class TaskManager:
         return await self._style_art_request(inputs, combine_prompt, combine_choice, f'{what} combine',
                                              aspect, prompt_language=prompt_language)
 
-    async def _combine_placed_art(self, art_id: str, outfit_id: str, paths: dict, what: str, style_id: str, room: str) -> bytes:
-        """V7.256 (2026-11-25, user: 合成场景服饰图用 Seedream5.5，提示词写清楚放置的位置): the room's picture and the outfit
-        picture go to Seedream 5.5 as they are; the room's staging says where the outfits stand."""
+    async def _combine_placed_art(self, outfit_id: str, paths: dict, combine_choice: tuple[str, str], what: str,
+                                  style_id: str, room: str, *, resolution: str) -> bytes:
+        """Send both pictures as they are, using the room's staging to place the outfits."""
         product = asset_path(self.config, paths['product_path'])
         scene = asset_path(self.config, paths['scene_path'])
         staging = get_room(style_id, room).areas[0].staging
         return await self._style_art_request(
-            [scene, product], placed_art_combine_prompt(staging, outfit_id), PLACED_ART_CHOICE, f'{what} placed',
-            PLACED_ART_ASPECT_RATIO, prompt_language='default', resolution='2K',
+            [scene, product], placed_art_combine_prompt(staging, outfit_id), combine_choice, f'{what} placed',
+            PLACED_ART_ASPECT_RATIO, prompt_language='default', resolution=resolution,
         )
 
-    async def _outfit_picture(self, outfit_id: str, choice: tuple[str, str], what: str, prompt_language: str) -> bytes:
+    @staticmethod
+    def _master_shot_reference(content: bytes) -> bytes:
+        with Image.open(io.BytesIO(content)) as picture:
+            if picture.width * picture.height < STYLE_ART_4K_MIN_PIXELS:
+                raise GeneratorError(OutcomeKind.REJECTED, f'服饰场景合成未返回 4K 图片（{picture.width}×{picture.height}）',
+                                     error_code='style_art_master_too_small')
+            scale = STYLE_ART_SHOT_LONG_EDGE / max(picture.size)
+        return jpeg_copy(content, quality=95, scale=scale)
+
+    async def _outfit_picture(self, outfit_id: str, choice: tuple[str, str], what: str, prompt_language: str,
+                              *, use_master: bool = False) -> bytes:
         checked = outfit_product_image(outfit_id)
+        if use_master:
+            if checked is None:
+                raise FileNotFoundError(outfit_id)
+            checked = master_source(checked)
         if checked is not None:
             return await asyncio.to_thread(checked.read_bytes)
         return await self._style_art_request([], style_art_product_prompt(outfit_id), choice, f'{what} product',
@@ -725,7 +798,7 @@ class TaskManager:
                          (code, message, utc_now(), art_id))
 
     def request_style_art(self, style_id: str, outfit_id: str, room: str | None = None, area: int | None = None,
-                          props=()):
+                          props=(), *, sources=(None, None)):
         """Make the style's art (of a room area, V7.34) again in the background (the user asked for it); a failure
         stays on its row."""
         prompt_language = self.db.get_prompt_language('style_art_prompt_language')
@@ -733,7 +806,7 @@ class TaskManager:
         async def run():
             try:
                 await self.ensure_style_art(style_id, outfit_id, room=room, area=area, props=props, fresh=True,
-                                            prompt_language=prompt_language)
+                                            prompt_language=prompt_language, sources=sources)
             except Exception:
                 logger.warning('Style art failed style_id=%s', style_id, exc_info=True)
         future = asyncio.run_coroutine_threadsafe(run(), self._loop)

@@ -45,7 +45,7 @@ export function AlbumPage() {
   const [zipPicks, setZipPicks] = useState<Slot[] | "all" | null>(null);
   const [proofing, setProofing] = useState(false);
   // 2026-11-17: the export options dialog is open for these picked slots.
-  const [proofPicks, setProofPicks] = useState<Slot[] | null>(null);
+  const [proofPicks, setProofPicks] = useState<{ slots: Slot[]; collectionId?: string } | null>(null);
   const [pickedNumbers, setPickedNumbers] = useState("");
   const [sourceCompare, setSourceCompare] = useState<Slot | null>(null);
   const [comparing, setComparing] = useState(false);
@@ -216,14 +216,16 @@ export function AlbumPage() {
       toast.info("请先勾选要给客人看的照片");
       return;
     }
-    setProofPicks(chosenViewable);
+    setProofPicks({ slots: chosenViewable, collectionId: activeCollection?.id });
   };
 
-  const runProofExport = async (picked: Slot[], options: ProofOptions) => {
+  const runProofExport = async (options: ProofOptions) => {
+    if (!proofPicks) return;
+    const { slots, collectionId } = proofPicks;
     setProofPicks(null);
     setProofing(true);
     try {
-      const result = await api.exportProofs(project.id, picked.map((p) => p.id), options);
+      const result = await api.exportProofs(project.id, slots.map((p) => p.id), options, collectionId);
       await refresh();
       const parts = [`本次选中 ${result.count} 张，新增或更新 ${result.written} 张`];
       if (result.removed.length > 0) parts.push(`已替换同编号的旧格式文件 ${result.removed.join("、")}`);
@@ -680,9 +682,9 @@ export function AlbumPage() {
       )}
       {proofPicks && (
         <ProofExportDialog
-          count={proofPicks.length}
+          count={proofPicks.slots.length}
           onCancel={() => setProofPicks(null)}
-          onConfirm={(options) => runProofExport(proofPicks, options)}
+          onConfirm={runProofExport}
         />
       )}
       {sourceCompare && (

@@ -29,9 +29,7 @@ class RoomArea(NamedTuple):
     # V7.39: what the couple can do here with the room's furniture and things; only the director reads it.
     play: str | None = None
     staging: str = ''
-    # V7.256 (2026-11-25, user: 站位并进房间；用 Seedream5.5 合成，提示词写清楚放置的位置): True when this room's style art is
-    # put together by Seedream 5.5 from the room's picture and the outfit picture, with `staging` (where the couple
-    # stands, and what stands in front of or beside them) in the prompt; False keeps the director's points flow.
+    # True uses `staging` in the style art prompt; False keeps the director's points flow.
     placed: bool = False
     # V7.272 (2026-11-26, user: 其他户外场景 你就根本不要显示 … 背靠身后的墙 … 直接不用): an outdoor place. The shot of a placed
     # outdoor room never gets the studio wording (stand where the outfits stand, at their size, backs to the wall); it
@@ -1575,7 +1573,7 @@ _KOREAN_FRESH_ROOMS = (
                  staging='两人紧挨着站在两丛绿植后面，落脚在两丛之间、比青苔再靠后一点的背景纸上；'
                          '两丛绿植和青苔在两人身前，挡住裙摆和裤腿的下半部分和双脚，花枝高过两人的腰部。',
                  placed=True),
-    ), image_version=13),  # after reference 43  # V7.232: outfits 15% larger (v15 test)  # V7.233: outfits further back  # V7.234: narrower, sharp  # V7.240: outfits 15% larger again  # V7.243: backdrop text near-white  # V7.245: front row  # V7.246: right clump moved in  # V7.248: clumps 1.3x, gap narrower, 4K
+    ), image_version=14),  # after reference 43  # V7.232: outfits 15% larger (v15 test)  # V7.233: outfits further back  # V7.234: narrower, sharp  # V7.240: outfits 15% larger again  # V7.243: backdrop text near-white  # V7.245: front row  # V7.246: right clump moved in  # V7.248: clumps 1.3x, gap narrower, 4K
     Room('molding_petals', '法式白墙落地花', (
         RoomArea('wall', '白墙前',
                  '韩式实景影棚：一面白色法式墙面，墙上是三格优雅的白色石膏线方框，方框上方有卷草浮雕装饰，下面是一排矮一些的护墙板方框；'
@@ -1700,7 +1698,7 @@ def room_area(style_id: str, room_id: str, area: int) -> RoomArea:
 
 
 def room_placed(style_id: str, room_id: str | None) -> bool:
-    """Whether the room's style art is put together by Seedream 5.5 from its staging text (RoomArea.placed)."""
+    """Whether the room's style art uses its staging text (RoomArea.placed)."""
     room = get_room(style_id, room_id)
     return room is not None and room.areas[0].placed
 

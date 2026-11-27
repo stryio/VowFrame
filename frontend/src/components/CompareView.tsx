@@ -10,15 +10,16 @@ export interface CompareAction {
   disabled?: boolean;
 }
 
-export interface CompareItem {
+export type CompareItem = {
   key: string;
-  assetId: string;
   title: string;
   subtitle?: string;
   scores?: FaceScores | null;
   lvfaceScores?: FaceScores | null;
   actions?: CompareAction[];
-}
+} & ({ assetId: string; imageUrl?: never } | { assetId?: never; imageUrl: string });
+
+const compareImage = (item: CompareItem) => item.imageUrl ?? assetUrl(item.assetId);
 
 type Mode = "flip" | "side";
 
@@ -35,12 +36,14 @@ export function CompareView({
   title,
   items,
   aligned,
+  withReferences = true,
   onClose,
 }: {
   title: string;
   items: CompareItem[];
   /** True when the items share one composition, so flipping in place makes sense. */
   aligned: boolean;
+  withReferences?: boolean;
   onClose: () => void;
 }) {
   const canFlip = items.length === 2;
@@ -84,7 +87,7 @@ export function CompareView({
             className={`shot-pill ${mode === "flip" ? "active" : ""}`}
             onClick={() => setMode("flip")}
             disabled={!canFlip}
-            title={canFlip ? "同一位置切换，适合只有脸不同的两张" : "切换只能对比两张"}
+            title={canFlip ? "同一位置切换两张图" : "切换只能对比两张"}
           >
             切换
           </button>
@@ -93,9 +96,9 @@ export function CompareView({
           </button>
         </div>
         <span className="selection-spacer" />
-        <button className="btn btn-sm compare-ghost" onClick={() => setShowRefs((v) => !v)}>
+        {withReferences && <button className="btn btn-sm compare-ghost" onClick={() => setShowRefs((v) => !v)}>
           {showRefs ? "收起原照" : "显示原照"}
-        </button>
+        </button>}
         <button className="btn btn-sm compare-ghost" onClick={onClose}>
           关闭
         </button>
@@ -104,7 +107,7 @@ export function CompareView({
       <div className="compare-body">
         {mode === "flip" && canFlip ? (
           <div className="compare-flip">
-            <ZoomPane layers={items.map((i) => i.assetId)} shown={shown} />
+            <ZoomPane layers={items.map(compareImage)} shown={shown} />
             <div className="compare-shown">
               正在显示：<strong>{items[shown].title}</strong>
               {!aligned && <span className="compare-warn">两张构图不同，切换对比可能不准确</span>}
@@ -139,14 +142,14 @@ export function CompareView({
                   {item.subtitle && <span className="compare-sub">{item.subtitle}</span>}
                   <FaceScore scores={item.scores} lvfaceScores={item.lvfaceScores} />
                 </div>
-                <ZoomPane layers={[item.assetId]} shown={0} />
+                <ZoomPane layers={[compareImage(item)]} shown={0} />
                 <Actions actions={item.actions} />
               </div>
             ))}
           </div>
         )}
 
-        {showRefs && references.length > 0 && (
+        {withReferences && showRefs && references.length > 0 && (
           <aside className="compare-refs">
             <span className="compare-sub">原照</span>
             {references.map((ref) => (
@@ -261,10 +264,10 @@ function ZoomPane({ layers, shown }: { layers: string[]; shown: number }) {
       onDoubleClick={(e) => zoomAt(e.clientX, e.clientY, (s) => (s > MIN_SCALE ? MIN_SCALE : 2.5))}
     >
       <div className="zoom-content" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}>
-        {layers.map((assetId, index) => (
+        {layers.map((src, index) => (
           <img
-            key={assetId}
-            src={assetUrl(assetId)}
+            key={src}
+            src={src}
             alt=""
             draggable={false}
             style={{ opacity: index === shown ? 1 : 0 }}

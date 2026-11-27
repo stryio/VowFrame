@@ -259,9 +259,21 @@ CREATE TABLE IF NOT EXISTS style_arts (
     status TEXT NOT NULL CHECK(status IN ('running','ready','failed','interrupted')),
     model TEXT NOT NULL, product_path TEXT, scene_path TEXT, image_path TEXT,
     error_code TEXT, error_message TEXT, created_at TEXT NOT NULL, finished_at TEXT, discarded_at TEXT,
-    room_id TEXT, area INTEGER, scene_version INTEGER, aspect_ratio TEXT, props TEXT NOT NULL DEFAULT '', station TEXT
+    room_id TEXT, area INTEGER, scene_version INTEGER, aspect_ratio TEXT, props TEXT NOT NULL DEFAULT '', station TEXT,
+    master_resolution TEXT, shot_reference_path TEXT
 );
 CREATE INDEX IF NOT EXISTS style_art_key ON style_arts(style_id,outfit_id,art_version,created_at);
+CREATE TABLE IF NOT EXISTS style_source_versions (
+    id TEXT PRIMARY KEY, source_key TEXT NOT NULL, source_version_id TEXT NOT NULL,
+    source_path TEXT NOT NULL, annotation_path TEXT NOT NULL, image_path TEXT,
+    client_request_id TEXT NOT NULL UNIQUE, request_fingerprint TEXT NOT NULL,
+    prompt TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('waiting','running','ready','failed','interrupted')),
+    is_current INTEGER NOT NULL DEFAULT 0, error_message TEXT, created_at TEXT NOT NULL, finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS style_source_history ON style_source_versions(source_key, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS style_source_current ON style_source_versions(source_key) WHERE is_current=1;
+CREATE UNIQUE INDEX IF NOT EXISTS style_source_active ON style_source_versions(source_key) WHERE status IN ('waiting','running');
 -- V7.38: the picture of a room area other than the main one, made from the main picture when a shot first needs it
 -- and shared by every project; files live under data/room_area/<id>/. V7.50: no longer made or read (a room has only
 -- its main picture); kept for the rows already there.
@@ -352,6 +364,10 @@ class Database:
             add_column('style_arts', 'aspect_ratio TEXT')  # V7.49: the scene's shape
             add_column('style_arts', "props TEXT NOT NULL DEFAULT ''")  # V7.214: selected props distinguish combined arts
             add_column('style_arts', 'station TEXT')  # V7.227; unused since V7.256 (the room says whether its art is placed), kept so old rows load
+            add_column('style_arts', 'master_resolution TEXT')
+            add_column('style_arts', 'shot_reference_path TEXT')
+            add_column('style_arts', 'scene_source_version_id TEXT')
+            add_column('style_arts', 'product_source_version_id TEXT')
             add_column('generation_batches', 'style_id TEXT REFERENCES style_presets(id)')
             add_column('generation_batches', 'paused_at TEXT')
             add_column('looks', 'style_id TEXT')

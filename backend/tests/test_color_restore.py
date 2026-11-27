@@ -53,5 +53,5 @@ def test_the_size_and_format_of_the_edit_stay(tmp_path):
 
 
 def test_only_edits_that_keep_the_whole_picture_are_restored():
-    assert COLOR_RESTORE_MODES == {'wash', 'face_fix', 'hand_fix', 'retouch'}
+    assert COLOR_RESTORE_MODES == {'face_fix', 'hand_fix', 'retouch'}
     assert 'regional_edit' not in COLOR_RESTORE_MODES

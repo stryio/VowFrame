@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { api, ApiError, assetUrl, TASK_STATUS_LABEL, type HandAnalysis, type ImageProvider, type ImageProviderId, type Model, type Slot } from "../api";
+import { api, ApiError, assetUrl, TASK_STATUS_LABEL, type HandAnalysis, type ImageProvider, type ImageProviderId, type Model, type Slot, type StyleSource } from "../api";
 import { usePolledResource } from "../hooks";
 import { useToast } from "./feedback";
 import { ImageZoomControls } from "./ZoomableImage";
@@ -89,9 +89,10 @@ function annotationBlob(size: Point, strokes: Stroke[], kind: Kind): Promise<Blo
 
 export type RegionalEditCandidate = { kind: "looks" | "makeups"; id: string; assetId: string };
 
-export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChanged }: (
-  { slot: Slot; candidate?: never; purpose?: "hands" } |
-  { slot?: never; candidate: RegionalEditCandidate; purpose?: never }
+export function RegionalEditDialog({ slot, candidate, material, purpose, onClose, onChanged }: (
+  { slot: Slot; candidate?: never; material?: never; purpose?: "hands" } |
+  { slot?: never; candidate: RegionalEditCandidate; material?: never; purpose?: never } |
+  { slot?: never; candidate?: never; material: { source: StyleSource; title: string }; purpose?: never }
 ) & {
   onClose: () => void;
   onChanged: () => Promise<void> | void;
@@ -192,6 +193,7 @@ export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChange
     api.regionalEditOptions(provider).then(({ models: list, methods: choices }) => {
       if (!alive) return;
       setModels(list);
+      if (material) choices = choices.filter((choice) => choice.id === "crop");
       setMethods(choices);
       const chosen = list.some((m) => m.id === preferred.current) ? preferred.current : (list[0]?.id ?? "");
       // Nano Banana 2.1 and Seedream 5.5 have no native markup or mask, so a kept method must be one the chosen model can do.
@@ -370,7 +372,10 @@ export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChange
         const blob = await annotationBlob(size, strokes, kind);
         data.set(kind === "reference" || kind === "crop" ? "markup" : kind, blob, `${kind}.png`);
       }
-      if (candidate) {
+      if (material) {
+        data.set("source_version_id", material.source.current_version_id);
+        await api.editStyleSource(material.source, data);
+      } else if (candidate) {
         data.set("source_asset_id", candidate.assetId);
         await api.regionalEditCandidate(candidate.kind, candidate.id, data);
       } else if (slotId && source) {
@@ -386,7 +391,7 @@ export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChange
       if (err instanceof ApiError && err.code === "slot_busy") await blockers.refresh();
       return;
     }
-    toast.info(candidate ? "已提交局部编辑，结果将另存为候选" : "已提交局部编辑任务，原图保留在历史版本中");
+    toast.info(material ? "已提交局部编辑，完成后另存为新版本" : candidate ? "已提交局部编辑，结果将另存为候选" : "已提交局部编辑任务，原图保留在历史版本中");
     onClose();
     try { await onChanged(); } catch (err) { toast.error(err); }
   };
@@ -413,7 +418,7 @@ export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChange
       <div ref={panel} className="card modal regional-edit-modal" role="dialog" aria-modal="true"
         aria-labelledby="regional-edit-title" tabIndex={-1} onClick={(event) => event.stopPropagation()}>
         <div className="regional-edit-heading">
-          <div><h2 id="regional-edit-title">{purpose === "hands" ? "修手" : "局部编辑"}</h2>
+          <div><h2 id="regional-edit-title">{material ? `局部编辑 · ${material.title}` : purpose === "hands" ? "修手" : "局部编辑"}</h2>
             <p>{purpose === "hands" ? "圈选后分析具体问题，或让 AI 先找出疑似问题手；检查修复要求后再提交。" : "标出需要修改的位置，再描述修改内容。"}</p></div>
           <button className="btn btn-ghost" onClick={onClose} disabled={submitting} aria-label="关闭局部编辑">关闭</button>
         </div>
@@ -453,7 +458,8 @@ export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChange
             <div ref={viewport.stage} className={`regional-edit-stage ${tool === "pan" ? "is-move-tool" : ""} ${viewport.navigating ? "is-panning" : ""}`}
               {...viewport.handlers}>
               <div className="regional-edit-image" style={{ width: size ? frame.x : "100%", height: size ? frame.y : "100%", transform: viewport.transform }}>
-                <img src={sourceAssetId ? assetUrl(sourceAssetId) : undefined} alt="待编辑的原照片" draggable={false}
+                <img src={material?.source.image_url ?? (sourceAssetId ? assetUrl(sourceAssetId) : undefined)}
+                  alt={material?.title ?? "待编辑的原照片"} draggable={false}
                   onLoad={(event) => setSize({ x: event.currentTarget.naturalWidth, y: event.currentTarget.naturalHeight })}
                   onError={() => setImageError(true)} />
                 {size && <canvas ref={canvas} width={canvasWidth}
@@ -507,18 +513,18 @@ export function RegionalEditDialog({ slot, candidate, purpose, onClose, onChange
               {analysisNotice && <p className="field-hint" role="status">{analysisNotice}</p>}
             </section>
             <label className="field"><span className="field-label">编辑方式</span>
-              <select className="input" value={kind} disabled={submitting || !methods.length} onChange={(event) => {
+              <select className="input" value={kind} disabled={Boolean(material) || submitting || !methods.length} onChange={(event) => {
                 cancelInteraction(); history.current = []; setKind(event.target.value as Kind); setStrokes([]); invalidateSelection(); changed();
               }}>{!methods.length && <option value="crop">正在加载…</option>}
                 {methods.map((choice) => <option key={choice.id} value={choice.id}
                   disabled={!choice.available || (!!model && !choice.models.includes(model))}>{choice.name}</option>)}
               </select>
               <span className="field-hint">{methods.find((choice) => choice.id === kind)?.description}</span>
-              <span className="field-hint">切换方式会清空当前标记。</span>
+              {!material && <span className="field-hint">切换方式会清空当前标记。</span>}
             </label>
             <label className="field"><span className="field-label">修改要求</span>
               <textarea className="input textarea" rows={5} maxLength={2000} value={prompt} disabled={submitting}
-                placeholder="例如：修正圈内粘连的手指，保持牵手动作和戒指。"
+                placeholder={material ? "描述圈选区域要修改的细节" : "例如：修正圈内粘连的手指，保持牵手动作和戒指。"}
                 onChange={(event) => { setPrompt(event.target.value); changed(); }} />
             </label>
             <button className="btn btn-sm" disabled={submitting} onClick={() => {

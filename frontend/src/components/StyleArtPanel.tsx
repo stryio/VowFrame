@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type StyleArt } from "../api";
 import { useConfirm, useToast } from "./feedback";
+import { StyleSourceActions } from "./StyleSourceActions";
 
 const STATUS_TEXT: Record<NonNullable<StyleArt["status"]>, string> = {
   running: "生成中",
@@ -20,7 +21,7 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
   const [failed, setFailed] = useState(false);
 
   const load = useCallback(() => {
-    (slotId ? api.slotStyleArts(slotId) : api.styleArts())
+    return (slotId ? api.slotStyleArts(slotId) : api.styleArts())
       .then((list) => {
         setArts(list);
         setFailed(false);
@@ -28,7 +29,7 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
       .catch(() => setFailed(true));
   }, [slotId]);
 
-  useEffect(load, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const running = arts?.some((art) => art.status === "running") ?? false;
   useEffect(() => {
@@ -47,7 +48,7 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
     const hasRoom = Boolean(art.room_id);
     const steps = [
       ...(art.cost > (hasRoom ? 1 : 2) ? ["生成服饰图"] : []),
-      ...(!hasRoom ? ["生成空场景图"] : []),
+      ...(!hasRoom && (!art.scene_source || art.scene_source.current_version_id === "original") ? ["生成空场景图"] : []),
       "合成服饰与场景",
     ].join("、");
     const ok = await confirm({
@@ -91,14 +92,20 @@ export function StyleArtPanel({ enabled, slotId }: { enabled: boolean; slotId?: 
             </div>
             <div className="style-art-steps">
               {art.product_url && (
-                <a href={art.product_url} target="_blank" rel="noreferrer" title="服饰图">
-                  <img src={art.product_url} alt="服饰图" loading="lazy" />
-                </a>
+                <div>
+                  <a href={art.product_url} target="_blank" rel="noreferrer" title="服饰图">
+                    <img src={art.product_url} alt="服饰图" loading="lazy" />
+                  </a>
+                  {art.product_source && <StyleSourceActions source={art.product_source} title={`${art.outfit_name} · ${label(art)}`} onChanged={load} />}
+                </div>
               )}
               {(art.scene_url ?? art.area_image_url) && (
-                <a href={(art.scene_url ?? art.area_image_url)!} target="_blank" rel="noreferrer" title={art.room_id ? "场景主图" : "空场景图"}>
-                  <img src={(art.scene_url ?? art.area_image_url)!} alt={art.room_id ? "场景主图" : "空场景图"} loading="lazy" />
-                </a>
+                <div>
+                  <a href={(art.scene_url ?? art.area_image_url)!} target="_blank" rel="noreferrer" title={art.room_id ? "场景主图" : "空场景图"}>
+                    <img src={(art.scene_url ?? art.area_image_url)!} alt={art.room_id ? "场景主图" : "空场景图"} loading="lazy" />
+                  </a>
+                  {art.scene_source && <StyleSourceActions source={art.scene_source} title={label(art)} onChanged={load} />}
+                </div>
               )}
             </div>
             <div className="style-art-meta">

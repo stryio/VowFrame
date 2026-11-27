@@ -3028,8 +3028,17 @@ WASH_REPAIR_PROMPT = '\n\n'.join((
     '保留衣料褶皱、蕾丝和发丝的自然纹理，不把衣料或背景抹成平滑色块，不增加人工颗粒或过度锐化。',
     '光影和色调：保留原图的白平衡、主色、整体明暗和对比度，不加滤镜或重新调色。'
     '光源的位置、方向和色温不变，只修复衣料和背景已有的明暗断层，不重新打光或提亮整张照片。',
+    '严格保留原图的：RGB 色彩关系、色相、饱和度和色彩分布；原始白平衡、色温和色调；曝光、亮度、对比度和阴影层次；'
+    '光照方向、光照强度和原始氛围；构图、人物、物体、材质和画面比例。'
+    '禁止增加任何黄色、橙色、暖色、红色或洋红色色偏。'
+    '禁止自动白平衡、自动调色、电影滤镜、美颜、HDR 增强、重新打光和风格化处理。'
+    '原图是唯一的色彩参考标准：原图中的白色、灰色、黑色及其他颜色必须保持原有色调，不得人为美化或中和原图本身的颜色。'
+    '色彩保真度优先于细节增强；如果增强细节会导致色彩变化，则优先保留原图色彩。',
     '不改变人物身份、服装款式或背景的整体布局。输出干净自然的原照片，不做美颜。',
 ))
+# V7.2xx (2026-11-26, the user: 洗图存在很明显的色彩漂移，不能代码补偿，试这段提示词): the user's colour-fidelity
+# paragraph is added before the closing line. It repeats and tightens paragraph 6 (colour is the only reference,
+# colour beats detail). The code compensation in color_restore.py is untouched by this change.
 
 # V7.32: the AI face fix also fixes the hands and washes the picture, in the same 4K edit (the user: 修脸、修手和洗图
 #放在一个步骤，提示词放一起). The two paragraphs go before the face fix's closing paragraph (same frame, no text);

@@ -150,10 +150,12 @@ export function EmptyState({
 export function Lightbox({
   src,
   caption,
+  showOriginal,
   onClose,
 }: {
   src: string;
   caption?: string;
+  showOriginal?: boolean;
   onClose: () => void;
 }) {
   return (
@@ -162,7 +164,7 @@ export function Lightbox({
         ×
       </button>
       <div className="lightbox-inner" onClick={(e) => e.stopPropagation()}>
-        <ZoomableImage src={src} alt={caption ?? ""} />
+        <ZoomableImage src={src} alt={caption ?? ""} showOriginal={showOriginal} />
         {caption && <div className="lightbox-caption">{caption}</div>}
       </div>
     </div>

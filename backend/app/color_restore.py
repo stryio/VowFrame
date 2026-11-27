@@ -13,7 +13,9 @@ import numpy as np
 from PIL import Image
 
 # Picture modes whose edits keep the whole picture as it is (regional edits change content on purpose).
-COLOR_RESTORE_MODES = frozenset({'wash', 'face_fix', 'hand_fix', 'retouch'})
+# 2026-11-26: 'wash' is left out on purpose, to test the wash prompt's own colour-fidelity paragraph without the
+# code correction (the user: 不能代码补偿). Add it back to restore the V7.135 behaviour.
+COLOR_RESTORE_MODES = frozenset({'face_fix', 'hand_fix', 'retouch'})
 _SAMPLE_SIDE = 1024
 # A larger correction than this means the content changed, not the cast; the result is then left alone.
 _MAX_GAIN_STEP = 0.08

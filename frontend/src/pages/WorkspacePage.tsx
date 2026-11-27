@@ -24,6 +24,7 @@ import { EmptyState, Lightbox, useToast } from "../components/feedback";
 import { useGenerateDialog } from "../components/GenerateDialog";
 import { useCurrentProject } from "../components/Layout";
 import { RegionalEditDialog, type RegionalEditCandidate } from "../components/RegionalEditDialog";
+import { StyleSourceActions } from "../components/StyleSourceActions";
 import { ShootPlanner } from "../components/ShootPlanner";
 import { BriefPanel } from "../components/BriefPanel";
 import {
@@ -1497,7 +1498,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
   const [viewingId, setViewingId] = useState<string | null>(null);
   const viewing = project.previews.find((slot) => slot.id === viewingId) ?? null;
   const [viewingLook, setViewingLook] = useState<{ assetId: string; caption: string } | null>(null);
-  const [zoom, setZoom] = useState<{ src: string; caption: string } | null>(null);
+  const [zoom, setZoom] = useState<{ src: string; caption: string; showOriginal?: boolean } | null>(null);
   const [chosen, setChosen] = useState<string[] | null>(null);
   /** V7.56: the rooms picked for each chosen style with rooms; a style left out takes its first room without a sample. */
   const [chosenRooms, setChosenRooms] = useState<Record<string, string[]>>({});
@@ -1774,21 +1775,28 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
             const style = styles.data!.find((s) => s.id === styleId)!;
             const outfitIds = lookOptions.data?.style_outfits[style.id] ?? [];
             const picked = roomsOf(style);
+            const activeOutfit = project.style_outfits[style.id] ?? outfitIds[0];
             const sampled = roomsWithSample(style.id);
             return (
               <Fragment key={`choice-${style.id}`}>
-                {outfitIds.length > 1 && (
+                {outfitIds.length > 0 && (
                   <div className="field">
                     <span className="field-label">「{style.name}」穿哪套服饰（下面选的场景都穿它；换一套服饰拍同一个场景会新开一张样片，原来的样片和组照保持原样）</span>
                     <div className="room-options">
                       {outfitIds.map((id) => {
                         const outfit = lookOptions.data!.outfits.find((item) => item.id === id);
-                        const src = outfit?.image_url ?? `/examples/outfits/${id}.webp`;
+                        const masterRoom = style.rooms.find((room) => picked.includes(room.id) && room.source_previews?.[id]?.product_source);
+                        const master = masterRoom?.source_previews?.[id]?.product_source;
+                        const source = master ?? style.outfit_sources?.[id];
+                        const title = [outfit?.name ?? id, masterRoom?.name].filter(Boolean).join(" · ");
+                        const src = master?.image_url ?? (source?.current_version_id !== "original" ? source?.image_url : undefined)
+                          ?? outfit?.image_url ?? `/examples/outfits/${id}.webp`;
                         return (
-                          <div className="room-option-wrap" key={id}>
+                          <div key={id}>
+                          <div className="room-option-wrap">
                             <button
                               type="button"
-                              className={`room-option outfit-option ${project.style_outfits[style.id] === id ? "active" : ""}`}
+                              className={`room-option outfit-option ${activeOutfit === id ? "active" : ""}`}
                               onClick={() => void chooseOutfit(style.id, id)}
                               title={outfit ? `${outfit.bride}${outfit.groom}` : id}
                             >
@@ -1800,10 +1808,12 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
                               className="example-zoom"
                               aria-label="看大图"
                               title="看大图"
-                              onClick={() => setZoom({ src, caption: outfit ? `${outfit.name}：${outfit.bride}${outfit.groom}${outfit.headwear}` : id })}
+                              onClick={() => setZoom({ src: source?.image_url ?? src, caption: outfit ? `${title}：${outfit.bride}${outfit.groom}${outfit.headwear}` : title, showOriginal: Boolean(source) })}
                             >
                               ⤢
                             </button>
+                          </div>
+                          {source && <StyleSourceActions key={source.versions_url} source={source} title={title} onChanged={styles.refresh} />}
                           </div>
                         );
                       })}
@@ -1814,30 +1824,37 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
                   <div className="field">
                     <span className="field-label">「{style.name}」在哪些场景拍（可多选，每个场景一张样片）</span>
                     <div className="room-options">
-                      {style.rooms.map((room) => (
-                        <div className="room-option-wrap" key={room.id}>
+                      {style.rooms.map((room) => {
+                        const preview = room.source_previews?.[activeOutfit ?? ""];
+                        const source = preview?.scene_source ?? room.scene_source;
+                        const src = source?.image_url ?? room.areas[0].image_url;
+                        const title = `${style.name} · ${room.name}`;
+                        return <div key={room.id}>
+                          <div className="room-option-wrap">
                           <button
                             type="button"
                             className={`room-option ${picked.includes(room.id) ? "active" : ""}`}
                             onClick={() => toggleRoom(style, room.id)}
                             title={room.areas.map((area) => area.name).join("、")}
                           >
-                            <img src={room.areas[0].image_url ?? undefined} alt={room.name} loading="lazy" />
+                            <img src={src ?? undefined} alt={room.name} loading="lazy" />
                             <span>{room.name}{sampled.includes(room.id) ? "（已有样片）" : ""}</span>
                           </button>
-                          {room.areas[0].image_url && (
+                          {src && (
                             <button
                               type="button"
                               className="example-zoom"
                               aria-label="看大图"
                               title="看大图"
-                              onClick={() => setZoom({ src: room.areas[0].image_url!, caption: `${style.name} · ${room.name}` })}
+                              onClick={() => setZoom({ src, caption: title, showOriginal: Boolean(source) })}
                             >
                               ⤢
                             </button>
                           )}
-                        </div>
-                      ))}
+                          </div>
+                          {source && <StyleSourceActions key={source.versions_url} source={source} title={title} onChanged={styles.refresh} />}
+                        </div>;
+                      })}
                     </div>
                   </div>
                 )}
@@ -1942,7 +1959,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
           onClose={() => setViewingId(null)}
         />
       )}
-      {zoom && <Lightbox src={zoom.src} caption={zoom.caption} onClose={() => setZoom(null)} />}
+      {zoom && <Lightbox src={zoom.src} caption={zoom.caption} showOriginal={zoom.showOriginal} onClose={() => setZoom(null)} />}
       {viewingLook && (
         <Lightbox src={assetUrl(viewingLook.assetId)} caption={viewingLook.caption} onClose={() => setViewingLook(null)} />
       )}

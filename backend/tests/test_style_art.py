@@ -17,8 +17,8 @@ from app.prompts import (HAT_RULE, OUTFIT_BY_ID, STYLE_ART_COMBINE_PROMPT, STYLE
                          compose_moment_prompt, compose_preview_prompt, has_style_art, outfit_text, scene_from_prompt,
                          style_art_product_prompt, style_art_scene_prompt, style_art_version, uses_style_art)
 from app.rooms import get_room
-from conftest import (ScriptedGenerator, create_director_photo_batch, create_project, preview_batch, wait_batch,
-                      wait_until)
+from conftest import (ScriptedGenerator, create_director_photo_batch, create_project, ensure_looks, preview_batch,
+                      wait_batch, wait_until)
 
 STYLE = 'city_story'
 OUTFIT = STYLE_OUTFITS[STYLE][0]
@@ -74,13 +74,18 @@ def test_old_style_art_rows_load_after_the_station_column_went_unused(tmp_path):
         assert row['id'] == 'old' and row['station'] is None
 
 
-def test_placed_art_sends_the_room_and_the_outfit_to_seedream_with_the_placement_in_words(app_factory):
+def test_placed_art_sends_the_room_and_the_outfit_to_seedream_when_configured(app_factory):
     from app.prompts import placed_art_combine_prompt
     from app.rooms import default_room, main_image
 
     style_id = 'korean_fresh'
     staging = get_room(style_id, default_room(style_id)).areas[0].staging
+    combine_choice = ('ark', 'doubao-seedream-5-5-261028')
     with app_factory(generator=ScriptedGenerator(), style_art='on') as (client, app):
+        settings = client.patch('/api/settings', json={
+            'style_art_combine_provider': combine_choice[0], 'style_art_combine_model': combine_choice[1],
+        })
+        assert settings.status_code == 200, settings.text
         project = create_project(client)
         wait_batch(client, preview_batch(client, project['id'], style_ids=[style_id])['id'], timeout=30)
         stylist = app.state.stylist
@@ -89,12 +94,192 @@ def test_placed_art_sends_the_room_and_the_outfit_to_seedream_with_the_placement
         with Image.open(scene) as picture, Image.open(main_image(style_id, default_room(style_id))) as room_picture:
             assert picture.size == room_picture.size
         assert product.is_file()
-        assert (stylist.providers[index], stylist.models[index]) == ('ark', 'doubao-seedream-5-5-261028')
+        assert (stylist.providers[index], stylist.models[index]) == combine_choice
         assert stylist.aspect_ratios[index] == '3:2' and stylist.resolutions[index] == '2K'
         assert staging in stylist.calls[index][1]
         with app.state.db.connect() as conn:
             art = conn.execute('SELECT * FROM style_arts').fetchone()
-        assert art['aspect_ratio'] == '3:2' and art['model'] == 'doubao-seedream-5-5-261028'
+        assert art['aspect_ratio'] == '3:2' and art['model'] == combine_choice[1]
+
+
+@pytest.fixture
+def master_stylist(monkeypatch):
+    stylist = ScriptedGenerator()
+    generate = stylist.generate_image
+    master = io.BytesIO()
+    Image.new('RGB', (5056, 3392)).save(master, 'JPEG')
+
+    def generate_image(*args, **kwargs):
+        content = generate(*args, **kwargs)
+        return master.getvalue() if kwargs.get('resolution') == '4K' else content
+
+    monkeypatch.setattr(stylist, 'generate_image', generate_image)
+    return stylist
+
+
+def test_4k_group_keeps_the_master_but_sends_only_the_2k_reference_to_shots(app_factory, monkeypatch, master_stylist):
+    from app import style_art
+    from app.rooms import main_image
+
+    style_id, outfit_id, room = 'korean_fresh', 'korean_fresh_satin_column', 'wildflower_gray'
+    monkeypatch.setattr(style_art, 'OUTFIT_IMAGE_DIR', Path(style_art.__file__).parent / 'outfit_images')
+
+    with app_factory(generator=ScriptedGenerator(), stylist=master_stylist, style_art='on') as (client, app):
+        project = create_project(client)
+        ensure_looks(client, project['id'], [style_id])
+
+        def sample(room_id, outfit, request_id=None):
+            response = client.post(f"/api/projects/{project['id']}/previews", json={
+                'client_request_id': request_id or room_id + outfit, 'style_ids': [style_id], 'rooms': {style_id: room_id},
+                'outfits': {style_id: outfit},
+            })
+            assert response.status_code == 201, response.text
+            wait_batch(client, response.json()['id'], timeout=30)
+
+        with monkeypatch.context() as legacy_settings:
+            legacy_settings.setattr(style_art, 'PLACED_STYLE_ART_4K_GROUPS', set())
+            sample(room, outfit_id, 'before-4k')
+        old_task = shot_tasks(app, project['id'])[0]
+        assert app.state.generator.calls[0][0][-1].name == 'art.jpg'
+
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        [pending] = client.get(f"/api/slots/{slot['id']}/style-arts").json()
+        assert pending['image_url'] is None
+        style = next(item for item in client.get('/api/styles').json() if item['id'] == style_id)
+        picked_room = next(item for item in style['rooms'] if item['id'] == room)
+        assert set(picked_room['source_previews']) == {outfit_id}
+        for kind, size in [('scene_url', (2328, 1552)), ('product_url', (4800, 3584))]:
+            assert pending[kind] == picked_room['source_previews'][outfit_id][kind]
+            preview = client.get(pending[kind])
+            assert preview.status_code == 200
+            with Image.open(io.BytesIO(preview.content)) as source:
+                assert source.size == size
+        assert next(item for item in style['rooms'] if item['id'] == 'wall_curtain')['source_previews'] == {}
+
+        sample(room, outfit_id)
+        shot = shot_tasks(app, project['id'])[-1]
+        assert json.loads(shot['model_config_snapshot'])['style_art']['master_resolution'] == '4K'
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        photos = create_director_photo_batch(client, project['id'], slot['id'], request_id='photos')
+        assert photos.status_code == 201, photos.text
+        wait_batch(client, photos.json()['id'], timeout=30)
+
+        stylist = app.state.stylist
+        [combine_index] = [index for index, size in enumerate(stylist.resolutions) if size == '4K']
+        scene, product = stylist.calls[combine_index][0]
+        with Image.open(scene) as scene_image, Image.open(product) as product_image:
+            assert scene_image.size == (2328, 1552)
+            assert product_image.size == (4800, 3584)
+        with app.state.db.connect() as conn:
+            art = conn.execute("SELECT * FROM style_arts WHERE master_resolution='4K'").fetchone()
+        served = client.get(f"/api/style-arts/{art['id']}/files/image")
+        assert served.status_code == 200
+        with Image.open(io.BytesIO(served.content)) as master:
+            assert master.size == (5056, 3392)
+        sent = app.state.generator.calls[1][0][-1]
+        assert sent.name == 'art_2k.jpg'
+        with Image.open(sent) as reference:
+            assert reference.size == (2048, round(3392 * 2048 / 5056))
+        assert all(sent in images for images, _, _ in app.state.generator.calls[1:])
+        assert shot_tasks(app, project['id'])[0]['reference_image_ids'] == old_task['reference_image_ids']
+
+        other_room = 'wall_curtain'
+        sample(other_room, outfit_id)
+        sample(room, 'korean_fresh_satin_peplum')
+        with app.state.db.connect() as conn:
+            legacy = conn.execute('SELECT * FROM style_arts WHERE master_resolution IS NULL ORDER BY created_at').fetchall()
+        assert [(art['room_id'], art['outfit_id']) for art in legacy] == [
+            (room, outfit_id), (other_room, outfit_id), (room, 'korean_fresh_satin_peplum'),
+        ]
+        assert all(art['shot_reference_path'] is None and art['discarded_at'] is None for art in legacy)
+        with Image.open(app.state.config.data_dir / legacy[1]['product_path']) as product_image:
+            assert product_image.size == (2048, 1536)
+        assert stylist.resolutions.count('4K') == 1 and stylist.resolutions.count('2K') == 3
+        assert main_image(style_id, room).name == '1_backdrop.jpg'
+
+
+def test_source_edits_preserve_resolution_and_change_only_future_compositions(app_factory, monkeypatch, master_stylist):
+    from app import style_art
+    from app.storage import asset_path
+
+    style_id, room, outfit_id = 'korean_fresh', 'wildflower_gray', 'korean_fresh_satin_column'
+    monkeypatch.setattr(style_art, 'OUTFIT_IMAGE_DIR', Path(style_art.__file__).parent / 'outfit_images')
+    base = f'/api/style-arts/sources/{style_id}/{room}/{outfit_id}'
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator, stylist=master_stylist, style_art='on') as (client, app):
+        project = create_project(client)
+        ensure_looks(client, project['id'], [style_id])
+
+        def sample(request_id, target_room=room):
+            response = client.post(f"/api/projects/{project['id']}/previews", json={
+                'client_request_id': request_id, 'style_ids': [style_id], 'rooms': {style_id: target_room},
+                'outfits': {style_id: outfit_id},
+            })
+            assert response.status_code == 201, response.text
+            wait_batch(client, response.json()['id'], timeout=30)
+            return shot_tasks(app, project['id'])[-1]
+
+        old = sample('before-edit')
+        fixed = {}
+        for kind, size in [('scene', (2328, 1552)), ('product', (4800, 3584))]:
+            versions_url = f'{base}/{kind}/versions'
+            original = client.get(f'{base}/{kind}').content
+            mask = Image.new('RGBA', size)
+            ImageDraw.Draw(mask).rectangle((100, 100, 220, 220), fill='red')
+            markup = io.BytesIO()
+            mask.save(markup, 'PNG')
+            data = {'client_request_id': kind, 'source_version_id': 'original', 'prompt': '修正标记内的细节',
+                    'model': 'gpt-image-2.6-flare', 'provider': '88api'}
+            files = {'markup': ('crop.png', markup.getvalue(), 'image/png')}
+            response = client.post(versions_url, data=data, files=files)
+            assert response.status_code == 201, response.text
+            version_id = response.json()['id']
+            duplicate = client.post(versions_url, data=data, files=files)
+            assert duplicate.status_code == 200 and duplicate.json()['id'] == version_id
+            rows = wait_until(lambda: client.get(versions_url).json(),
+                              lambda rows: rows[-1]['status'] not in ('waiting', 'running'), timeout=30)
+            assert rows[-1]['status'] == 'ready', rows[-1]
+            assert len(rows) == 2 and rows[0]['is_current'] and not rows[-1]['is_current']
+            assert client.get(f'{base}/{kind}').content == original
+            image = client.get(rows[-1]['image_url'])
+            assert image.status_code == 200
+            with Image.open(io.BytesIO(original)) as before, Image.open(io.BytesIO(image.content)) as after:
+                assert after.size == size
+                assert before.convert('RGB').crop((0, 0, 64, 64)).tobytes() == after.crop((0, 0, 64, 64)).tobytes()
+            ordinary = f'/api/style-arts/sources/{style_id}/wall_curtain/{outfit_id}/{kind}/versions'
+            assert client.put(f'{ordinary}/{version_id}/current').status_code == 404
+            selected = client.put(f'{versions_url}/{version_id}/current')
+            assert selected.status_code == 200 and selected.json()['image_url'] == rows[-1]['image_url']
+            fixed[kind] = version_id
+
+        new = sample('after-edit')
+        snapshot = json.loads(new['model_config_snapshot'])['style_art']
+        assert {kind: snapshot[f'{kind}_source_version_id'] for kind in fixed} == fixed
+        with app.state.db.connect() as conn:
+            art = conn.execute('SELECT * FROM style_arts WHERE scene_source_version_id=? AND product_source_version_id=?',
+                               (fixed['scene'], fixed['product'])).fetchone()
+            scene, product = (asset_path(app.state.config, art[f'{kind}_path']) for kind in ('scene', 'product'))
+            assert [scene, product] in [paths for paths, _, _ in app.state.stylist.calls]
+            assert scene.parent.name == fixed['scene'] and product.parent.name == fixed['product']
+            with Image.open(asset_path(app.state.config, art['shot_reference_path'])) as reference:
+                assert max(reference.size) == 2048
+        other = sample('other-combination', 'wall_curtain')
+        assert not any(key.endswith('_source_version_id') for key in json.loads(other['model_config_snapshot'])['style_art'])
+        for kind in fixed:
+            assert client.put(f'{base}/{kind}/versions/original/current').status_code == 200
+        restored = sample('restored')
+        assert restored['reference_image_ids'] == old['reference_image_ids']
+        assert shot_tasks(app, project['id'])[0]['reference_image_ids'] == old['reference_image_ids']
+        assert generator.resolutions.count('1K') == 2
+
+def test_4k_group_rejects_a_smaller_model_result_instead_of_publishing_it():
+    from app.task_manager import TaskManager
+
+    output = io.BytesIO()
+    Image.new('RGB', (2528, 1696)).save(output, 'JPEG')
+    with pytest.raises(GeneratorError) as failure:
+        TaskManager._master_shot_reference(output.getvalue())
+    assert failure.value.error_code == 'style_art_master_too_small'
 
 
 @pytest.fixture(autouse=True)
