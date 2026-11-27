@@ -91,3 +91,31 @@ def test_stopping_a_batch_cancels_the_queue_and_the_running_task(app_factory):
         wait_until(lambda: client.get(f"/api/projects/{project['id']}").json(), lambda detail: detail['active_task_count'] == 0)
         assert len(generator.calls) == 1
         assert {task['error_code'] for task in tasks(client, batch['id'])} == {'stopped', None}
+
+
+def test_a_task_the_user_stopped_or_cancelled_can_be_made_again(app_factory):
+    generator = BlockingGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project = create_project(client)
+        batch = preview_batch(client, project['id'], style_ids=STYLES)
+        assert generator.started.wait(5)
+        state = by_status(client, batch['id'])
+        running, waiting = state['running'][0], state['waiting'][0]
+        client.post(f"/api/tasks/{running['id']}/cancel").raise_for_status()
+        client.post(f"/api/tasks/{waiting['id']}/cancel").raise_for_status()
+        generator.release.set()
+        wait_until(lambda: client.get(f"/api/projects/{project['id']}").json(), lambda detail: detail['active_task_count'] == 0)
+        retries = []
+        for original in (running, waiting):
+            retry = client.post(f"/api/tasks/{original['id']}/retry")
+            assert retry.status_code == 201 and retry.json()['retry_of_task_id'] == original['id']
+            assert client.post(f"/api/tasks/{original['id']}/retry").json()['detail']['code'] == 'task_already_retried'
+            retries.append(retry.json())
+        wait_batch(client, batch['id'])
+        previews = client.get(f"/api/projects/{project['id']}").json()['previews']
+        assert all(slot['current_version'] is not None for slot in previews)
+        # One the system cancelled (its picture moved to another version) stays cancelled.
+        with app.state.db.connect(write=True) as conn:
+            conn.execute("UPDATE generation_tasks SET status='cancelled',error_code='source_changed' WHERE id=?",
+                         (retries[0]['id'],))
+        assert client.post(f"/api/tasks/{retries[0]['id']}/retry").json()['detail']['code'] == 'task_not_retryable'

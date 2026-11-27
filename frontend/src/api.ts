@@ -1225,3 +1225,7 @@ export const isGenerating = (slot: Slot) =>
 
 export const isBroken = (slot: Slot) =>
   slot.latest_task?.status === "failed" || slot.latest_task?.status === "interrupted";
+
+/** Cancelled or stopped by the user, so it can be made again (paid); a task the system cancelled cannot. */
+export const isUserCancelled = (task: Pick<TaskBrief, "status" | "error_code"> | null | undefined) =>
+  task?.status === "cancelled" && (task.error_code === null || task.error_code === "stopped");

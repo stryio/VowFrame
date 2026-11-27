@@ -4159,8 +4159,11 @@ def retry_task(task_id: str, request: Request):
         ).fetchone()
         if superseded:
             error(409, 'task_already_retried', '该任务已经重试过，请查看最新的任务')
-        if original['status'] not in ('failed', 'interrupted'):
-            error(409, 'task_not_retryable', '只有失败或已中断的任务可以重试')
+        # A task the user cancelled or stopped can be made again too; one the system cancelled (source_changed: the
+        # picture moved to another version) cannot, since its source is no longer the picture's.
+        user_cancelled = original['status'] == 'cancelled' and original['error_code'] in (None, 'stopped')
+        if original['status'] not in ('failed', 'interrupted') and not user_cancelled:
+            error(409, 'task_not_retryable', '只有失败、已中断或被取消的任务可以重试')
         new_task_id = new_id()
         status = 'held' if get_batch(conn, original['batch_id'])['paused_at'] else 'waiting'
         fields = ('project_id', 'batch_id', 'target_slot_id', 'reference_image_ids', 'style_id', 'pose_id', 'moment_title', 'moment_shot_size', 'prompt', 'model_config_snapshot', 'regenerate_mode', 'source_version_id')

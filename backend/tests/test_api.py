@@ -244,6 +244,8 @@ def test_slot_not_ready_project_busy_and_single_cancel(app_factory):
         tasks = client.get('/api/tasks', params={'batch_id': batch['id']}).json()
         waiting = next(t for t in tasks if t['status'] == 'waiting')
         assert client.post(f"/api/tasks/{waiting['id']}/cancel").json()['status'] == 'cancelled'
+        # The user cancelled it, so it can be made again (and only once).
+        assert client.post(f"/api/tasks/{waiting['id']}/retry").status_code == 201
         assert client.post(f"/api/tasks/{waiting['id']}/retry").status_code == 409
         running = next(t for t in tasks if t['status'] == 'running')
         busy = client.delete(f"/api/projects/{project['id']}")

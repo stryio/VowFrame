@@ -4,6 +4,7 @@ import {
   assetUrl,
   BATCH_STATUS_LABEL,
   BATCH_TYPE_LABEL,
+  isUserCancelled,
   TASK_STATUS_LABEL,
   VERSION_MODE_LABEL,
   type Batch,
@@ -278,6 +279,24 @@ function TaskList({
               {(t.status === "failed" || t.status === "interrupted") && (
                 <button className="btn btn-sm" onClick={() => run(() => api.retryTask(t.id), "已重新提交")}>
                   重试
+                </button>
+              )}
+              {isUserCancelled(t) && (
+                <button
+                  className="btn btn-sm"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "重新生成这个任务",
+                      message:
+                        t.regenerate_mode === "face_swap"
+                          ? "按原来的设置重新提交这次换脸修正，本地处理、不产生费用。"
+                          : "按原来的设置重新发出请求，会再产生一次费用；之前中断的那次如果已经扣费，不会退回。",
+                      confirmText: "重新生成",
+                    });
+                    if (ok) await run(() => api.retryTask(t.id), "已重新提交");
+                  }}
+                >
+                  重新生成
                 </button>
               )}
               {t.status === "waiting" && (

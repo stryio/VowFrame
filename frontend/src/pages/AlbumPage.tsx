@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, assetUrl, defaultGradeName, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, SHOT_LABEL, type GradeId, type ProofOptions, type RetouchSettings, type Role, type Slot, type SlotAction } from "../api";
+import { api, assetUrl, defaultGradeName, fixLabel, hasFaces, isBroken, isFaceSwapped, isGenerating, isUserCancelled, SHOT_LABEL, type GradeId, type ProofOptions, type RetouchSettings, type Role, type Slot, type SlotAction } from "../api";
 import { AttemptNotice } from "../components/AttemptNotice";
 import { CompareView } from "../components/CompareView";
 import { ZoomableImage } from "../components/ZoomableImage";
@@ -190,6 +190,15 @@ export function AlbumPage() {
     } finally {
       setRetrying(null);
     }
+  };
+
+  const retryCancelled = async (slot: Slot) => {
+    if (!(await confirm({
+      title: "重新生成这张",
+      message: "按原来的设置重新发出请求，会再产生一次费用；之前中断的那次如果已经扣费，不会退回。",
+      confirmText: "重新生成",
+    }))) return;
+    await retry(slot);
   };
 
   const exportZip = async (grade?: GradeId) => {
@@ -526,6 +535,7 @@ export function AlbumPage() {
                 onToggle={() => toggle(slot)}
                 onView={() => setViewingId(slot.id)}
                 onRetry={() => retry(slot)}
+                onRetryCancelled={() => retryCancelled(slot)}
                 onCompareSource={() => setSourceCompare(slot)}
               />
             ))}
@@ -742,6 +752,7 @@ function PhotoCard({
   onToggle,
   onView,
   onRetry,
+  onRetryCancelled,
   onCompareSource,
 }: {
   slot: Slot;
@@ -754,6 +765,7 @@ function PhotoCard({
   onToggle: () => void;
   onView: () => void;
   onRetry: () => void;
+  onRetryCancelled: () => void;
   onCompareSource: () => void;
 }) {
   const version = slot.current_version;
@@ -793,7 +805,15 @@ function PhotoCard({
             ) : slot.latest_task?.status === "held" ? (
               <span>已暂停，可在任务中心继续</span>
             ) : slot.latest_task?.status === "cancelled" ? (
-              <span>已取消</span>
+              <>
+                <span>已取消</span>
+                {/* With no picture yet, the menu's regenerate is off; this is the way to make it again. */}
+                {isUserCancelled(slot.latest_task) && !selecting && (
+                  <button className="btn btn-sm" onClick={onRetryCancelled} disabled={retrying}>
+                    重新生成
+                  </button>
+                )}
+              </>
             ) : (
               <span>等待生成</span>
             )}
