@@ -173,29 +173,21 @@ def test_arm_in_arm_is_the_bride_taking_his_arm():
     assert ARM_NOTE not in plain
 
 
-def test_a_shot_with_the_style_art_names_the_outfit_headpiece():
-    """V7.129 (user: 服饰图如果有头饰，我们必须在生成成片的时候提示词强调一下有这个头饰): with the style art the outfit's
-    words are not sent, so every live outfit with a headpiece other than a veil or a hat names it in the shot."""
+def test_no_outfit_has_a_headpiece_a_shot_must_name():
+    """V7.294 (user: 所有有头饰的服饰图，都弄一套没有头饰的v2版本): every headpiece other than a veil or a hat is gone from the
+    outfits, so no shot names one, with or without the style art; veils and hats are untouched."""
     import re
-    from app.prompts import (OUTFIT_BY_ID, OUTFIT_HEADPIECES, STYLE_OUTFITS, compose_moment_prompt, has_hat,
-                             headpiece_sentence)
+    from app.prompts import OUTFIT_BY_ID, OUTFIT_HEADPIECES, STYLE_OUTFITS, compose_moment_prompt, has_hat, headpiece_sentence
+    assert OUTFIT_HEADPIECES == {}
     live = {outfit for outfits in STYLE_OUTFITS.values() for outfit in outfits}
-    named = re.compile(r'(?<![不加另])(?<!不戴)(?:发冠|花冠|花环|发簪|玉簪|发饰|发夹|发梳|发箍|头花|蝴蝶|小花(?!束)|白花|绢花|缎带)')
+    named = re.compile(r'(?<![不加另任何])(?<!不戴)(?:发冠|花冠|花环|发簪|玉簪|发饰|发夹|发梳|发箍|头花|蝴蝶|白花|绢花|缎带)')
     veil_only = {'korean_fresh_satin_peplum'}  # V7.287: its butterflies are on the veil, not a headpiece
-    wearing = {outfit for outfit in live - veil_only
-               if not has_hat(outfit) and named.search(OUTFIT_BY_ID[outfit].headwear.split('捧花')[0])}
-    assert set(OUTFIT_HEADPIECES) == wearing
-    assert headpiece_sentence('bridal_petal_tulle', '第三张') == '' and headpiece_sentence(None, '第三张') == ''
-    assert headpiece_sentence('french_hat_ballgown', '第三张') == ''
-    sentence = headpiece_sentence('bridal_satin_pleat', '第三张')
-    assert sentence.startswith('头饰：新娘戴着第三张图中的头饰——小巧的珍珠发夹，别在发髻一侧；')
-    with_art = compose_moment_prompt('minimal_bridal', '两人并肩站着看镜头。', '3:4', scene=1, styled=True,
-                                     outfit='bridal_satin_pleat', art=True, room='light_gray')
-    assert sentence in with_art
-    # Without the art the outfit's own words already say the headpiece.
-    without_art = compose_moment_prompt('minimal_bridal', '两人并肩站着看镜头。', '3:4', scene=1, styled=True,
-                                        outfit='bridal_satin_pleat', art=False, room='light_gray')
-    assert '头饰：新娘戴着' not in without_art and '珍珠发夹' in without_art
+    assert not {outfit for outfit in live - veil_only
+                if not has_hat(outfit) and named.search(OUTFIT_BY_ID[outfit].headwear.split('捧花')[0])}
+    assert headpiece_sentence('bridal_satin_pleat', '第三张') == '' and headpiece_sentence(None, '第三张') == ''
+    prompt = compose_moment_prompt('minimal_bridal', '两人并肩站着看镜头。', '3:4', scene=1, styled=True,
+                                   outfit='bridal_satin_pleat', art=True, room='light_gray')
+    assert '头饰：新娘戴着' not in prompt and '珍珠发夹' not in prompt
 
 
 def test_no_outfit_wears_a_crystal_crown():

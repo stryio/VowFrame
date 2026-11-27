@@ -605,19 +605,14 @@ def test_french_couture_arts_keep_the_scene_exposure():
     assert all(room_image_version('french_couture', room.id) >= 4 for room in STYLE_ROOMS['french_couture'] if not room.retired)
 
 
-def test_the_combine_prompts_say_the_headpiece_is_hers_and_stays_when_the_outfit_has_one():
-    from app.prompts import OUTFIT_HEADPIECES, placed_art_combine_prompt, style_art_combine_prompt
+def test_the_combine_prompts_name_no_headpiece_since_no_outfit_has_one():
+    """V7.294: the headpiece sentences stay available but no outfit has a headpiece to name."""
+    from app.prompts import placed_art_combine_prompt, style_art_combine_prompt
 
-    with_piece = 'korean_fresh_satin_column'
-    without_piece = next(outfit for outfit in STYLE_OUTFITS['korean_fresh'] if outfit not in OUTFIT_HEADPIECES)
     placement = get_room('korean_fresh', 'wall_curtain').areas[0].staging
-    station = placed_art_combine_prompt(placement, with_piece)
-    assert OUTFIT_HEADPIECES[with_piece] in station and 'do not remove, hide or replace it' in station
-    assert 'headpiece' not in placed_art_combine_prompt(placement, without_piece)
-    assert 'is not part of the outfit' not in station
-    legacy = style_art_combine_prompt('korean_fresh', outfit_id=with_piece)
-    assert OUTFIT_HEADPIECES[with_piece] in legacy and '不省略、不隐藏' in legacy
-    assert style_art_combine_prompt('korean_fresh', outfit_id=without_piece) == style_art_combine_prompt('korean_fresh')
+    for outfit in STYLE_OUTFITS['korean_fresh']:
+        assert 'headpiece' not in placed_art_combine_prompt(placement, outfit)
+        assert style_art_combine_prompt('korean_fresh', outfit_id=outfit) == style_art_combine_prompt('korean_fresh')
 
 
 def test_every_outfit_with_a_headpiece_names_it_in_the_shot_prompt():
