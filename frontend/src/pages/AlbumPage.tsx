@@ -71,11 +71,15 @@ export function AlbumPage() {
     const everything = [...samples, ...(photos ?? [])];
     if (activeCollection) {
       const members = new Set(activeCollection.slot_ids);
-      return everything.filter((photo) => members.has(photo.id));
+      // Group by style in the tab order; inside a style, samples first, then photos by creation time.
+      // Array.sort is stable, so `everything` order is kept within each style.
+      const rank = new Map(sets.map((set, index) => [set.style_id, index]));
+      const styleRank = (photo: Slot) => rank.get(photo.style_id) ?? sets.length;
+      return everything.filter((photo) => members.has(photo.id)).sort((a, b) => styleRank(a) - styleRank(b));
     }
     if (active === SAMPLES) return samples;
     return active === ALL ? everything : everything.filter((p) => p.style_id === active);
-  }, [samples, photos, active, activeCollection]);
+  }, [samples, photos, sets, active, activeCollection]);
 
   // Drop selections that disappeared (deleted) or are filtered out.
   useEffect(() => {
