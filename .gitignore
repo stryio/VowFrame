@@ -13,3 +13,5 @@ frontend/node_modules/
 frontend/dist/
 backend/config.local.json
 LVFace-B_Glint360K.onnx
+swinmlp-b_arcface_ms1m.tar.gz
+swinmlp-b_arcface_ms1m.tar.gz:Zone.Identifier
