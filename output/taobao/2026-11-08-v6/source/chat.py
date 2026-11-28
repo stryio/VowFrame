@@ -46,7 +46,7 @@ def mark(c, cx, cy, ok):
 def flow():
     c = art.Canvas(W, 1640, BG)
     header(c, '4 步拍好婚纱照', '全程线上，不用到店')
-    steps = [('选好下单', '按需要选择合适的套餐'), ('发照片', '近期近照，也可发证件照或结婚证上的合影'),
+    steps = [('选好下单', '按需要选择合适的套餐'), ('发照片', '每人一张近期单人正面照'),
              ('选风格', '告诉客服喜欢的风格即可'), ('收照片', '2～3 个工作日，网盘发送高清原图')]
     for i, (title, text) in enumerate(steps):
         y = 410 + i * 300
@@ -74,30 +74,27 @@ def photo_card(c, key, x, y, height, label, photo_height, position=(.5, .2)):
 
 
 def photo_guide():
-    """Show the original close-up examples and list optional couple-photo types."""
-    c = art.Canvas(W, 2650, BG)
-    header(c, '照片这样拍，成片更像', '每人发近期近照，也可以发近期证件照或结婚证上的合影')
-    for key, suffix in [('selfie_bride', '.jpg'), ('selfie_groom', '.jpg')]:
-        art.ASSETS[key] = art.BASE / 'assets' / (key + suffix)
-    section(c, 390, '① 近期近照', '建议', '每人一张')
+    """Good close-up examples, four short requirements with reasons, and five what-not-to-do examples."""
+    c = art.Canvas(W, 2330, BG)
+    header(c, '照片这样拍，成片更像你', '每人一张近期单人正面照，清晰自然')
+    for key in ['selfie_bride', 'selfie_groom']:
+        art.ASSETS[key] = art.BASE / 'assets' / (key + '.jpg')
+    section(c, 390, '这样拍', '建议', '每人一张')
     photo_card(c, 'selfie_bride', 60, 490, 720, '新娘 · 近照', 580, position=(.5, 0))
     photo_card(c, 'selfie_groom', 760, 490, 720, '新郎 · 近照', 580)
-    section(c, 1270, '② 也可以发', '任选', '近期证件照 / 结婚证合影')
-    options = ['近期证件照', '结婚证上的合影']
-    for i, text in enumerate(options):
-        y = 1370 + i * 120
-        c.rect(60, y, W - 120, 100, art.WHITE, radius=24)
-        mark(c, 140, y + 50, True)
-        c.text(200, y + 21, text, 46, DARK, weight=700, max_width=1180)
-    section(c, 1640, '照片要求', '请注意', '清晰、自然')
-    requirements = ['五官清楚，光线充足', '照片不要美颜',
-                    '不戴墨镜，头发不要遮住脸', '避免太暗、模糊或年代久远的照片']
-    for i, text in enumerate(requirements):
-        y = 1740 + i * 120
-        c.rect(60, y, W - 120, 100, art.WHITE, radius=24)
-        mark(c, 140, y + 50, True)
-        c.text(200, y + 21, text, 46, DARK, weight=700, max_width=1180)
-    c.text(W / 2, 2290, '发送时请勾选「原图」，照片更清晰', 40, art.MUTED, align='center')
+    section(c, 1270, '4 点都做到', '请注意', '成片才像本人')
+    requirements = [('正脸看镜头，头摆正', '不侧头、不歪头、不低头、不抬头，脸型才不会被画错'),
+                    ('表情自然放松', '平静或微微一笑即可，不大笑、不闭眼、不做鬼脸'),
+                    ('光线均匀明亮', '白天面朝窗户，脸上没有阴影，避免逆光和偏黄的灯光'),
+                    ('五官完整，不美颜', '不戴墨镜口罩帽子，头发不遮脸，不用美颜和滤镜')]
+    for i, (text, reason) in enumerate(requirements):
+        y = 1370 + i * 150
+        c.rect(60, y, W - 120, 130, art.WHITE, radius=24)
+        mark(c, 140, y + 65, True)
+        c.text(200, y + 18, text, 44, DARK, weight=800, max_width=1180)
+        c.text(200, y + 78, reason, 32, art.MUTED, max_width=1180)
+    note(c, 2030, '手机与眼睛同高，一臂距离拍，不要贴近广角自拍')
+    c.text(W / 2, 2220, '发送时请勾选「原图」，照片更清晰', 40, art.MUTED, align='center')
     c.save('chat', 2, 'photo_guide', '照片要求')
 
 

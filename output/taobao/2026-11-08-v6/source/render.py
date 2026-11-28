@@ -199,28 +199,29 @@ def detail_images():
     footer(c)
     record(c, 'detail', 6, 'how_to_order', '买家怎么下单', '仅说明买家需要做什么，不涉及后台制作步骤')
 
-    # Recent close-ups stay as examples; other accepted photo types are text-only options.
+    # Good close-ups and four requirements with reasons.
     c = art.Canvas(1500, 2200)
-    header(c, '每人提供近期近照', '也可以发近期证件照或结婚证上的合影。')
-    for key, suffix in [('selfie_bride', '.jpg'), ('selfie_groom', '.jpg')]:
-        art.ASSETS[key] = art.BASE / 'assets' / (key + suffix)
+    header(c, '每人提供近期近照', '单人正面照，清晰自然。聊天发送时请勾选「原图」。')
+    for key in ['selfie_bride', 'selfie_groom']:
+        art.ASSETS[key] = art.BASE / 'assets' / (key + '.jpg')
     for i, (key, name) in enumerate([('selfie_bride', '新娘 · 近照'), ('selfie_groom', '新郎 · 近照')]):
         x = 64 + i * 700
-        c.photo(key, x, 480, 672, 640, position=(.5, 0 if key == 'selfie_bride' else .2))
+        c.photo(key, x, 420, 672, 700, position=(.5, 0 if key == 'selfie_bride' else .2))
         caption_strip(c, x, 1120, 672, name)
-    c.text(64, 1290, '也可以发', 48, family='serif', weight=550)
-    for i, text in enumerate(['近期证件照', '结婚证上的合影']):
-        y = 1380 + i * 100
-        c.circle(78, y + 22, 9, art.GOLD)
-        c.text(108, y, text, 36)
-    c.text(64, 1620, '照片要求', 44, family='serif', weight=550)
-    for i, text in enumerate(['照片清晰，光线充足', '照片不要美颜', '不戴墨镜，头发不要遮住脸']):
-        y = 1695 + i * 72
-        c.circle(78, y + 20, 9, art.GOLD)
-        c.text(108, y, text, 34)
-    c.text(750, 1995, '聊天发送时请勾选「原图」。', 30, art.MUTED, align='center')
+    c.text(64, 1320, '照片要求', 44, family='serif', weight=550)
+    for i, (text, reason) in enumerate([
+        ('正脸看镜头，头摆正', '不侧头、不歪头、不低头、不抬头，脸型才不会被画错'),
+        ('表情自然放松', '平静或微微一笑即可，不大笑、不闭眼、不做鬼脸'),
+        ('光线均匀明亮', '白天面朝窗户，脸上没有阴影，避免逆光和偏黄的灯光'),
+        ('五官完整，不美颜', '不戴墨镜口罩帽子，头发不遮脸，不用美颜和滤镜'),
+    ]):
+        y = 1420 + i * 150
+        c.circle(78, y + 30, 9, art.GOLD)
+        c.text(108, y, text, 40, weight=500)
+        c.text(108, y + 62, reason, 32, art.MUTED)
+    c.text(64, 2040, '小贴士：手机与眼睛同高，一臂距离拍，不要贴近广角自拍。', 30, art.MUTED)
     footer(c)
-    record(c, 'detail', 7, 'photo_upload', '近期近照与照片要求', '每人提供近期近照，也可以发送近期证件照或结婚证上的合影；照片不要美颜')
+    record(c, 'detail', 7, 'photo_upload', '近期近照与照片要求', '每人提供近期单人正面照；头摆正、表情自然、光线均匀、不美颜')
 
     c = art.Canvas(1500, 2200)
     header(c, '收到的是\n属于你们的电子照片', '一套喜欢的婚纱风格，留住两个人的纪念。')
