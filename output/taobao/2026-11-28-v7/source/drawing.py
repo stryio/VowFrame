@@ -114,7 +114,7 @@ class Canvas:
     def save(self, kind, number, slug, title):
         name = f'{number:02}_{slug}'
         self.image.save(BASE / 'masters' / f'{kind}_{name}.png', optimize=True)
-        export_width = {'main': 800, 'main34': 900}.get(kind, 750)
+        export_width = {'main': 1600, 'main34': 1500, 'detail': 1500, 'chat': 1500}.get(kind, 1500)
         export = self.image.resize((export_width, round(self.height * export_width / self.width)), Image.Resampling.LANCZOS)
         target = BASE / 'upload' / kind / f'{name}.jpg'
         export.save(target, quality=94, subsampling=0, optimize=True)

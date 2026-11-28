@@ -7,14 +7,14 @@
     "master": "masters/main_01_service_hero.png",
     "editable": "source/main_01_service_hero.svg",
     "size": [
-      800,
-      800
+      1600,
+      1600
     ],
     "master_size": [
       1600,
       1600
     ],
-    "bytes": 196928,
+    "bytes": 740913,
     "copy": [
       "原图",
       "一张自拍 定制婚纱照",
@@ -79,14 +79,14 @@
     "master": "masters/main_02_style_night.png",
     "editable": "source/main_02_style_night.svg",
     "size": [
-      800,
-      800
+      1600,
+      1600
     ],
     "master_size": [
       1600,
       1600
     ],
-    "bytes": 174820,
+    "bytes": 667659,
     "copy": [
       "夜景仪式",
       "暮色  ·  冷焰火  ·  串灯",
@@ -141,14 +141,14 @@
     "master": "masters/main_03_online_service.png",
     "editable": "source/main_03_online_service.svg",
     "size": [
-      800,
-      800
+      1600,
+      1600
     ],
     "master_size": [
       1600,
       1600
     ],
-    "bytes": 248385,
+    "bytes": 716582,
     "copy": [
       "你的原图",
       "你的原图",
@@ -233,14 +233,14 @@
     "master": "masters/main_04_style_chinese.png",
     "editable": "source/main_04_style_chinese.svg",
     "size": [
-      800,
-      800
+      1600,
+      1600
     ],
     "master_size": [
       1600,
       1600
     ],
-    "bytes": 214787,
+    "bytes": 710868,
     "copy": [
       "喜嫁新中式",
       "深红礼服  ·  红木  ·  灯笼",
@@ -295,14 +295,14 @@
     "master": "masters/main_05_personal_choice.png",
     "editable": "source/main_05_personal_choice.svg",
     "size": [
-      800,
-      800
+      1600,
+      1600
     ],
     "master_size": [
       1600,
       1600
     ],
-    "bytes": 280774,
+    "bytes": 862731,
     "copy": [
       "4K",
       "4K 高清 · 无限修改",
@@ -367,14 +367,14 @@
     "master": "masters/main34_01_service_hero.png",
     "editable": "source/main34_01_service_hero.svg",
     "size": [
-      900,
-      1200
+      1500,
+      2000
     ],
     "master_size": [
       1500,
       2000
     ],
-    "bytes": 295992,
+    "bytes": 818525,
     "copy": [
       "原图",
       "一张自拍 定制婚纱照",
@@ -439,14 +439,14 @@
     "master": "masters/main34_02_style_night.png",
     "editable": "source/main34_02_style_night.svg",
     "size": [
-      900,
-      1200
+      1500,
+      2000
     ],
     "master_size": [
       1500,
       2000
     ],
-    "bytes": 273769,
+    "bytes": 748308,
     "copy": [
       "夜景仪式",
       "暮色  ·  冷焰火  ·  串灯",
@@ -501,14 +501,14 @@
     "master": "masters/main34_03_online_service.png",
     "editable": "source/main34_03_online_service.svg",
     "size": [
-      900,
-      1200
+      1500,
+      2000
     ],
     "master_size": [
       1500,
       2000
     ],
-    "bytes": 340769,
+    "bytes": 769460,
     "copy": [
       "你的原图",
       "你的原图",
@@ -593,14 +593,14 @@
     "master": "masters/main34_04_style_chinese.png",
     "editable": "source/main34_04_style_chinese.svg",
     "size": [
-      900,
-      1200
+      1500,
+      2000
     ],
     "master_size": [
       1500,
       2000
     ],
-    "bytes": 334638,
+    "bytes": 805730,
     "copy": [
       "喜嫁新中式",
       "深红礼服  ·  红木  ·  灯笼",
@@ -655,14 +655,14 @@
     "master": "masters/main34_05_personal_choice.png",
     "editable": "source/main34_05_personal_choice.svg",
     "size": [
-      900,
-      1200
+      1500,
+      2000
     ],
     "master_size": [
       1500,
       2000
     ],
-    "bytes": 387912,
+    "bytes": 948723,
     "copy": [
       "4K",
       "4K 高清 · 无限修改",
@@ -727,14 +727,14 @@
     "master": "masters/detail_01_what_you_buy.png",
     "editable": "source/detail_01_what_you_buy.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 227909,
+    "bytes": 800305,
     "copy": [
       "新娘原图",
       "新郎原图",
@@ -838,14 +838,14 @@
     "master": "masters/detail_02_proof.png",
     "editable": "source/detail_02_proof.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 206478,
+    "bytes": 616652,
     "copy": [
       "成片里，还是你们俩",
       "每人只需一张近期正面照，同样两张自拍可以选不同风格。",
@@ -950,14 +950,14 @@
     "master": "masters/detail_03_promise.png",
     "editable": "source/detail_03_promise.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 159655,
+    "bytes": 459521,
     "copy": [
       "先看小样\n满意再继续",
       "下单没有负担，每一步都说清楚。",
@@ -1138,14 +1138,14 @@
     "master": "masters/detail_04_style_menu.png",
     "editable": "source/detail_04_style_menu.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 298649,
+    "bytes": 861584,
     "copy": [
       "9 种风格，一张选好",
       "告诉客服喜欢的风格名称即可，每张照片都可以选不同风格。",
@@ -1302,14 +1302,14 @@
     "master": "masters/detail_05_chinese.png",
     "editable": "source/detail_05_chinese.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 243861,
+    "bytes": 823632,
     "copy": [
       "喜嫁新中式",
       "深红礼服与新中式布景，适合领证纪念和婚礼现场展示。",
@@ -1354,14 +1354,14 @@
     "master": "masters/detail_06_outdoor.png",
     "editable": "source/detail_06_outdoor.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 206971,
+    "bytes": 656468,
     "copy": [
       "森林、海岸、夜晚\n风景由你选",
       "森系胶片、海岸海岛、夜景仪式。",
@@ -1455,14 +1455,14 @@
     "master": "masters/detail_07_how_to_order.png",
     "editable": "source/detail_07_how_to_order.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 145083,
+    "bytes": 438572,
     "copy": [
       "4 步，拿到\n你们的婚纱照",
       "全程线上，不用到店。",
@@ -1646,14 +1646,14 @@
     "master": "masters/detail_08_photo_upload.png",
     "editable": "source/detail_08_photo_upload.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 144505,
+    "bytes": 460036,
     "copy": [
       "每人提供近期近照",
       "单人正面照，清晰自然。聊天发送时请勾选「原图」。",
@@ -1818,14 +1818,14 @@
     "master": "masters/detail_09_what_you_receive.png",
     "editable": "source/detail_09_what_you_receive.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 163132,
+    "bytes": 502908,
     "copy": [
       "收到的是\n4K 高清电子照片",
       "放大细看，依然清晰。",
@@ -1949,14 +1949,14 @@
     "master": "masters/detail_10_questions.png",
     "editable": "source/detail_10_questions.svg",
     "size": [
-      750,
-      1100
+      1500,
+      2200
     ],
     "master_size": [
       1500,
       2200
     ],
-    "bytes": 116616,
+    "bytes": 344121,
     "copy": [
       "下单前\n你可能还想问",
       "先把关心的事聊清楚，再开始你们的定制。",

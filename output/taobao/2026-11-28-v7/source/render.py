@@ -393,7 +393,7 @@ def previews():
     details = [e for e in art.MANIFEST if e['kind'] == 'detail']
     long_image = Image.new('RGB', (750, 1100 * len(details)), art.CREAM)
     for i, entry in enumerate(details):
-        long_image.paste(Image.open(BASE / entry['file']), (0, 1100 * i))
+        long_image.paste(Image.open(BASE / entry['file']).resize((750, 1100), Image.Resampling.LANCZOS), (0, 1100 * i))
     long_image.save(BASE / 'preview/detail_long.jpg', quality=94, subsampling=0)
     Image.open(BASE / 'upload/main/01_service_hero.jpg').resize((400, 400), Image.Resampling.LANCZOS).save(BASE / 'preview/main_thumbnail_400.jpg', quality=95)
     styles = [e for e in art.MANIFEST if e.get('section') == 'styles']
@@ -425,7 +425,7 @@ def validate():
         text = '\n'.join(e['copy'])
         assert not any(word in text for word in forbidden), (e['file'], [w for w in forbidden if w in text])
         with Image.open(BASE / e['file']) as im:
-            assert im.size == {'main': (800, 800), 'main34': (900, 1200), 'detail': (750, 1100)}[e['kind']]
+            assert im.size == {'main': (1600, 1600), 'main34': (1500, 2000), 'detail': (1500, 2200)}[e['kind']]
         for i, a in enumerate(e['text_bounds']):
             for b in e['text_bounds'][i + 1:]:
                 ax1, ay1, ax2, ay2 = a['bounds']
