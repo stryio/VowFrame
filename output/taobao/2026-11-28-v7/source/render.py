@@ -170,10 +170,6 @@ def header(c, title, subtitle=None):
         c.text(64, 136 + rows * 104 + 32, subtitle, 32, art.MUTED, max_width=1372)
 
 
-def footer(c, note='AI 生成风格示例 · 定制效果因照片与选择而异'):
-    c.text(1436, 2145, note, 24, art.MUTED, align='right')
-
-
 def caption_strip(c, x, y, width, value):
     c.rect(x, y, width, 80, art.CREAM)
     c.text(x + 22, y + 22, value, 34, weight=500, max_width=width - 44)
@@ -205,7 +201,6 @@ def detail_hero():
     c.line(64, 1960, 1436, 1960)
     for i, label in enumerate(['先出小样', '不满意全额退款', '4K 高清', '无限次修改']):
         c.text(64 + 343 * i + 171, 2020, label, 38, RED, weight=600, align='center', max_width=330)
-    footer(c)
     record(c, 'detail', 1, 'what_you_buy', '一张自拍定制婚纱照', '主视觉：原图头像、成片，一行说清四项承诺')
 
 
@@ -224,7 +219,6 @@ def detail_proof():
         c.photo(key, x, 1040, width, 800, position=(.5, 0))
         c.text(x + width / 2, 1868, name, 36, family='serif', weight=550, align='center')
     c.text(750, 2000, '五官特征高相似，告别一眼假。', 38, art.MUTED, align='center')
-    footer(c)
     record(c, 'detail', 2, 'proof', '成片里还是你们俩', '同一对原图，三种风格成片，证明高相似')
 
 
@@ -244,7 +238,6 @@ def detail_promise():
         c.text(252, y + 150, body, 33, PINK if hot else art.MUTED, line_height=1.5, max_width=600)
     c.rect(64, 1830, 1372, 130, GOLD_LIGHT, radius=24)
     c.text(750, 1865, '成片交付后不支持退款，修改次数不限。', 40, RED, weight=700, align='center')
-    footer(c)
     record(c, 'detail', 3, 'promise', '先看小样满意再继续', '小样、退款、无限修改三项承诺，并写明成片后不退款')
 
 
@@ -253,7 +246,6 @@ def style_page():
     header(c, '9 种风格，一张选好', '告诉客服喜欢的风格名称即可，每张照片都可以选不同风格。')
     style_grid(c, 64, 350, 1372, 470, 80, 24, 38)
     c.text(750, 2072, '婚纱款式、发型有偏好，可以告诉客服。', 32, art.MUTED, align='center')
-    footer(c)
     record(c, 'detail', 4, 'style_menu', '9 种风格，一张选好', '一张九宫格展示全部风格，直接按风格名称选择')
     art.MANIFEST[-1]['section'] = 'styles'
     art.MANIFEST[-1]['style_names'] = [name for _, name in STYLES]
@@ -264,7 +256,6 @@ def detail_chinese():
     c.photo('chinese', 0, 0, 1500, 1700, position=(.5, 0))
     c.text(64, 1760, '喜嫁新中式', 84, family='serif', weight=550)
     c.text(67, 1900, '深红礼服与新中式布景，适合领证纪念和婚礼现场展示。', 35, art.MUTED, max_width=1372)
-    footer(c)
     record(c, 'detail', 5, 'chinese', '喜嫁新中式', '风格大图：新中式')
 
 
@@ -276,7 +267,6 @@ def detail_outdoor():
         c.photo(key, x, 510, 436, 1240, position=(.5, 0))
         c.text(x + 218, 1798, name, 37, family='serif', weight=550, align='center')
     c.text(750, 1967, '纪念的是你们，风格可以慢慢选。', 37, art.MUTED, align='center')
-    footer(c)
     record(c, 'detail', 6, 'outdoor', '森林海岸夜晚三联', '风格大图：森系胶片、海岸海岛、夜景仪式')
 
 
@@ -296,7 +286,6 @@ def detail_flow():
         c.text(240, y + 50, title, 46, art.WHITE if hot else art.INK, weight=800, max_width=680)
         c.text(242, y + 150, body, 29, PINK if hot else art.MUTED, max_width=680)
     c.text(750, 1900, '具体套餐内容，以商品说明与客服确认为准。', 32, art.MUTED, align='center')
-    footer(c)
     record(c, 'detail', 7, 'how_to_order', '四步拿到婚纱照', '下单流程，第三步写明小样与退款')
 
 
@@ -319,7 +308,6 @@ def detail_photo_upload():
         c.text(108, y, text, 40, weight=500)
         c.text(108, y + 62, reason, 32, art.MUTED)
     c.text(64, 2040, '小贴士：手机与眼睛同高，一臂距离拍，不要贴近广角自拍。', 30, art.MUTED)
-    footer(c)
     record(c, 'detail', 8, 'photo_upload', '近期近照与照片要求', '每人提供近期单人正面照；头摆正、表情自然、光线均匀、不美颜')
 
 
@@ -334,7 +322,6 @@ def detail_delivery():
         c.text(x + 218, 1760, big, 70, RED, family='serif', weight=900, align='center')
         c.text(x + 218, 1880, small, 32, art.MUTED, align='center')
     c.text(750, 2030, '交付电子照片，不含实物相册和冲印。', 32, art.MUTED, align='center')
-    footer(c)
     record(c, 'detail', 9, 'what_you_receive', '收到4K高清电子照片', '交付规格：4K、网盘、不限次修改，不含实物')
 
 
@@ -356,7 +343,6 @@ def detail_questions():
             c.line(726, y + 170, 1436, y + 170)
     c.rect(64, 1870, 1372, 165, art.FOREST)
     c.text(750, 1918, '把喜欢的图发给客服，先出一张小样看看。', 39, art.WHITE, align='center', weight=500)
-    footer(c)
     record(c, 'detail', 10, 'questions', '下单前常见问题', '回答买家的常见顾虑，退款与修改规则写清')
 
 
