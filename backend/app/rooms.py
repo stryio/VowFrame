@@ -980,15 +980,16 @@ _RED_LIGHT_V4 = Room('red_light', '红墙光影', (
 # V7.210 (2026-11-23, user: 场景和服饰合成…还是站在背景前，根本没利用环境…桌子上有花瓶，正常我们人拍照就是和他们在同一个水平线上):
 # the old picture had a knee-high stool at the far left, so a 七分身 shot never showed the vase. The new picture
 # (xijia-scenes/v8) has a waist-high stand whose pomegranate branches reach chest-to-head height and a screen set off
-# the wall. Test, n=1 each: the unchanged preview shot now shows the branches beside the bride (bride 0.600 vs 0.558).
+# the wall. V7.298 (2026-11-28, user: 太老气了 … 花几和木窗古朴的样式 … 就这张): redrawn after new refs 22/27/35 of
+# 参考照-按场景/喜嫁 (carved aged-wood 隔扇, waist-high stand with a 回纹 apron); Gemini, 2 pictures in all. Test, n=1 each: the unchanged preview shot now shows the branches beside the bride (bride 0.600 vs 0.558).
 _LATTICE_RED_V4 = Room('lattice_red', '红色花窗', (
     RoomArea('wall', '花窗前',
-             '喜嫁布景的主视角：影棚里一整面平滑哑光的正红色墙；画面左侧离墙不远立着一张深色木质高花几，几面到人的腰部，几上一只青花瓷瓶，插着挂满红石榴的枝条和橙红色的花，花枝伸到人胸口到头顶的高度；画面右侧一扇深红棕色的中式木格花窗屏风立在墙前，回字和方格交错的窗格透出后面的红色，下半部是素面木板；地面是比墙略暗的正红色。人站在花几旁，新娘紧挨着石榴花枝，或倚着花窗屏风。',
+             '喜嫁布景的主视角：影棚里一整面平滑哑光的正红色墙；画面左侧离墙不远立着一张做旧的暖棕色木质高花几，几面到人的腰部，几面下有一圈回纹镂空牙子，细直的几腿，下面一层细格板，几上一只青花瓷瓶，插着挂满红石榴的枝条和橙红色的花，花枝伸到人胸口到头顶的高度；画面右侧一扇做旧的深棕色雕花木隔扇立在墙前，上半部是细密的传统雕花窗格，透出后面的红色，窗格下是一块浮雕花卉的木裙板，木头有细腻的旧木包浆；地面是比墙略暗的正红色。人站在花几旁，新娘紧挨着石榴花枝，或倚着花窗屏风。',
              '一盏很大的柔光箱在镜头正前方略高处，正面照亮两人，两侧脸亮度接近；红墙均匀受光，向四周自然变深；色温中性。',
              play='新娘站在花几旁，一手轻扶身边的石榴花枝看镜头，新郎在她身后低头看着她笑；两人并肩站在花几旁，各举一枚红色囍字剪纸凑在脸边，朝镜头笑；新娘倚着花窗屏风侧身看镜头，新郎站在她面前；新郎手扶花窗边框，新娘歪头靠过来，两人头靠头的近景。',
              staging='两人紧挨着站，落脚在深色木花几旁，和左边的花几、右边的木格花窗屏风站成一排（离墙一样远）；新娘紧挨着花几上的石榴花枝，或倚着花窗屏风。',
              placed=True),
-), image_version=6)
+), image_version=7)  # V7.298: aged carved-wood stand and 隔扇 (xijia2-scenes/v12-lattice-red)
 _MODERN_HALL_V4 = Room('modern_hall', '圆窗条案', (
     RoomArea('table', '条案前',
              '喜嫁布景的主视角：影棚里一间正红色的新中式厅堂：墙正中嵌着一扇圆形花窗，窗格是冰裂纹，窗后透着柔和的暖白光；圆窗下离墙不远是一张修长的红漆明式条案，案面到人的胯部，条案右端一只白底红囍字的瓷瓶插着几枝深红色的花，花到人肩膀到头顶的高度；画面左侧的高花架上是一大簇深红色的花，到人胸口到头部的高度；右边缘露出一扇深色木花窗，墙角有几只陶罐和橙红色的果枝；地面是比墙略暗的正红色。人站在条案右端旁，一手扶着条案，身旁是瓷瓶和红花，或站在左侧花架旁。',
