@@ -36,6 +36,10 @@ class Config:
     # 2026-11-13: 火山方舟 (Volcengine Ark), the official Seedream service; selectable only when its key is filled in.
     ark_api_key: str = field(default='', repr=False)
     ark_base_url: str = 'https://ark.cn-beijing.volces.com/api/v3'
+    # 2026-11-28: 火山引擎视觉智能 (x2 super-resolution). It signs requests with an access key pair, not a Bearer key.
+    volc_access_key: str = field(default='', repr=False)
+    volc_secret_key: str = field(default='', repr=False)
+    volc_visual_base_url: str = 'https://visual.volcengineapi.com'
 
     def __post_init__(self):
         object.__setattr__(self, 'data_dir', Path(self.data_dir).resolve())
@@ -100,7 +104,8 @@ def load_config() -> Config:
         mock_delay_seconds=float(os.environ.get("VOWFRAME_MOCK_DELAY", "2")),
         **{key: local[key] for key in ('api_key', 'base_url', 'timeout', 'aspect_ratio', 'resolution', 'pptoken_api_key',
                                        'pptoken_base_url', 'director_api_key', 'director_pptoken_api_key',
-                                       'ark_api_key', 'ark_base_url') if key in local},
+                                       'ark_api_key', 'ark_base_url', 'volc_access_key', 'volc_secret_key',
+                                       'volc_visual_base_url') if key in local},
         director_model=director_model,
         model=configured_model,
         facefusion_dir=facefusion_dir,

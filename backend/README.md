@@ -145,6 +145,19 @@ AI 导演使用单独的密钥，不借用上面的生图密钥：88API 填 `dir
 不加水印；最高 2K，所以不能用来洗图（4K），选它洗图会直接报错、不发请求。它不出文字，AI 导演不能选它。
 局部编辑可以用「放大局部修」，其他三种方式不支持。
 
+### 可选：火山引擎 2 倍超分（2026-11-28）
+
+`app/upscale.py` 封装了火山引擎视觉智能的 2 倍超分接口（`lens_vida_nnsr`）。它不用 Bearer 密钥，而是用访问密钥对（Access Key / Secret Key）给每个请求签名，在同一个文件里加上：
+
+```json
+  "volc_access_key": "...",
+  "volc_secret_key": "...",
+  "volc_visual_base_url": "https://visual.volcengineapi.com"
+```
+
+`volc_visual_base_url` 可以不写。目前只有这个后端客户端（`VolcUpscaler(config).upscale(path)`），还没有接入任何页面或任务。
+输入图限制：宽 50–2128、长 50–4064、不超过 5MB；超出时直接报错、不发请求，不会先缩小再放大。
+
 AI 修脸在本地用 ONNX Runtime 运行 `jonathandinu/face-parsing`（SegFormer-B5）。模型安装在项目的
 `data/models/face_parsing_segformer_b5_512.onnx`。新环境可直接复制这份 ONNX 文件，或在装有
 `torch`、`transformers`、`safetensors` 和 `onnx` 的环境中，从项目根目录导出原始权重：
