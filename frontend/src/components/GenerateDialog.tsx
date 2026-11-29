@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, SHOT_LABEL, SHOT_SIZES, type FaceFixTarget, type ImageProvider, type ImageProviderId, type Model, type ShotSize, type StoredShotSize } from "../api";
+import { api, assetUrl, SHOT_LABEL, SHOT_SIZES, type FaceFixTarget, type ImageProvider, type ImageProviderId, type Look, type Model, type Role, type ShotSize, type StoredShotSize } from "../api";
 
 interface GenerateRequest {
   title: string;
@@ -16,6 +16,8 @@ interface GenerateRequest {
   stage?: "face_fix" | "face" | "wash" | "makeup" | "look" | "preview" | "photo";
   /** A styling candidate already identifies its single person. */
   faceTargetChoice?: boolean;
+  /** AI face fix of one picture: the looks the user may pick as the reference instead of the picture's own. */
+  referenceLooks?: Look[];
 }
 
 const STAGE_SETTING = {
@@ -41,6 +43,8 @@ export interface GenerateChoice {
   prompt?: string;
   shot?: ShotSize;
   faceTarget?: FaceFixTarget;
+  /** Looks picked as the face-fix reference; a role left out keeps the picture's own reference. */
+  references?: Partial<Record<Role, string>>;
 }
 
 /**
@@ -90,6 +94,7 @@ function GenerateDialog({
   const [prompt, setPrompt] = useState(request.initialPrompt ?? "");
   const showPrompt = request.initialPrompt !== undefined;
   const [faceTarget, setFaceTarget] = useState<FaceFixTarget>("both");
+  const [references, setReferences] = useState<Partial<Record<Role, string>>>({});
   const [models, setModels] = useState<Model[] | null>(null);
   const [model, setModel] = useState("");
   const [providers, setProviders] = useState<ImageProvider[]>([]);
@@ -205,6 +210,47 @@ function GenerateDialog({
           </div>
         )}
 
+        {request.stage === "face" && request.referenceLooks && (["bride", "groom"] as Role[])
+          .filter((role) => faceTarget === "both" || faceTarget === role)
+          .map((role) => {
+            const seen = new Set<string>();
+            const looks = request.referenceLooks!.filter((look) => {
+              if (look.role !== role || look.status !== "ready" || !look.asset_id || seen.has(look.asset_id)) return false;
+              seen.add(look.asset_id);
+              return true;
+            });
+            if (looks.length === 0) return null;
+            const label = role === "bride" ? "新娘" : "新郎";
+            return (
+              <div className="field" role="group" aria-label={`${label}参考造型图`} key={role}>
+                <span className="field-label">{label}参考造型图</span>
+                <div className="reference-look-options">
+                  <button
+                    type="button"
+                    className={`count-option shot-option ${references[role] ? "" : "active"}`}
+                    aria-pressed={!references[role]}
+                    onClick={() => setReferences((prev) => ({ ...prev, [role]: undefined }))}
+                  >
+                    原参考图
+                  </button>
+                  {looks.map((look) => (
+                    <button
+                      key={look.id}
+                      type="button"
+                      className={`reference-look ${references[role] === look.asset_id ? "active" : ""}`}
+                      aria-pressed={references[role] === look.asset_id}
+                      title={`${look.hairstyle_name}${look.makeup_color_name ? ` · ${look.makeup_color_name}` : ""}`}
+                      onClick={() => setReferences((prev) => ({ ...prev, [role]: look.asset_id! }))}
+                    >
+                      <img src={assetUrl(look.asset_id!)} alt={`${label}造型 ${look.candidate_number}`} />
+                    </button>
+                  ))}
+                </div>
+                <span className="field-hint">默认沿用这张照片生成时用的造型图；选其他造型图会让脸往它的五官和妆面靠。</span>
+              </div>
+            );
+          })}
+
         <label className="field">
           {request.chooseProvider && (
             <>
@@ -253,6 +299,7 @@ function GenerateDialog({
                 prompt: showPrompt ? prompt : undefined,
                 shot,
                 faceTarget: request.stage === "face" ? faceTarget : undefined,
+                references: request.stage === "face" && request.referenceLooks ? references : undefined,
               })
             }
             disabled={!model || (request.shotChoice !== undefined && !shot) || (showPrompt && !prompt.trim())}

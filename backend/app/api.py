@@ -1087,12 +1087,22 @@ def _edit_choice(request: Request, kind: str, explicit_model: str | None) -> tup
 
 
 def _prepare_face_fix_spec(conn, slot, project, request: Request, *, slot_label: str, explicit_model: str | None,
-                           face_target: FaceFixTarget) -> dict:
-    """Use the picture's recorded looks, and keep the current version as the base for single-person edits."""
+                           face_target: FaceFixTarget, reference_overrides: dict[str, str] | None = None) -> dict:
+    """Use the picture's recorded looks unless the user picked other looks, and keep the current version as the base
+    for single-person edits."""
     input_task = _face_fix_input(conn, slot, project, slot_label=slot_label, what='AI 修脸')
     # 2026-11-13: its own service and model (V7.32–2026-11-12: the wash's, while it also washed in 4K).
     provider, model_id = _edit_choice(request, 'face', explicit_model)
     references = _parse_json_list(input_task['reference_image_ids'], slot_label)[:2]
+    for role, asset_id in (reference_overrides or {}).items():
+        if face_target not in ('both', role):
+            continue
+        row = conn.execute(
+            "SELECT 1 FROM looks WHERE project_id=? AND role=? AND angle='front' AND status='ready' "
+            'AND discarded_at IS NULL AND image_asset_id=?', (project['id'], role, asset_id)).fetchone()
+        if row is None:
+            error(422, 'invalid_reference_look', f'所选的{"新娘" if role == "bride" else "新郎"}造型图不可用，请重新选择')
+        references[('bride', 'groom').index(role)] = asset_id
     return {
         'slot_id': slot['id'],
         'style_id': input_task['style_id'],
@@ -3129,8 +3139,11 @@ def face_fix_slot(slot_id: str, body: FaceFixCreate, request: Request, response:
             return batch_response(conn, existing)
         slot = get_slot(conn, slot_id)
         project = get_project(conn, slot['project_id'])
+        overrides = {role: asset_id for role, asset_id in (('bride', body.bride_reference_asset_id),
+                                                           ('groom', body.groom_reference_asset_id)) if asset_id}
         spec = _prepare_face_fix_spec(conn, slot, project, request, slot_label=_slot_action_label(conn, slot),
-                                      explicit_model=body.model, face_target=body.face_target)
+                                      explicit_model=body.model, face_target=body.face_target,
+                                      reference_overrides=overrides)
         result = _insert_regenerate_batch(conn, project['id'], body.client_request_id, [spec])
     request.app.state.task_manager.notify()
     return result

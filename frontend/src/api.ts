@@ -1090,8 +1090,11 @@ export const api = {
     ),
   faceSwap: (slotId: string) =>
     request<Batch>(`/slots/${slotId}/face-swap`, json("POST", { client_request_id: crypto.randomUUID() })),
-  faceFix: (slotId: string, model: string, faceTarget: FaceFixTarget) =>
-    request<Batch>(`/slots/${slotId}/face-fix`, json("POST", { client_request_id: crypto.randomUUID(), model, face_target: faceTarget })),
+  faceFix: (slotId: string, model: string, faceTarget: FaceFixTarget, references?: Partial<Record<Role, string>>) =>
+    request<Batch>(`/slots/${slotId}/face-fix`, json("POST", {
+      client_request_id: crypto.randomUUID(), model, face_target: faceTarget,
+      bride_reference_asset_id: references?.bride, groom_reference_asset_id: references?.groom,
+    })),
   makeup: (slotId: string, person: "a" | "b", level: MakeupLevel, retouchSettings: RetouchSettings, model: string) =>
     request<Batch>(`/slots/${slotId}/makeup`, json("POST", {
       client_request_id: crypto.randomUUID(), person, level, retouch_settings: retouchSettings, model,

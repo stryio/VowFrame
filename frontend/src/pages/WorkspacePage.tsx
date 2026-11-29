@@ -1589,7 +1589,7 @@ function StyleStep({ project, onBack }: { project: ProjectDetail; onBack: () => 
     {
       label: "AI 修脸",
       divider: true,
-      onSelect: () => actions.faceFix([slot]),
+      onSelect: () => actions.faceFix([slot], project.looks),
       disabled: !idle(slot),
       title: "用两人的造型照把脸修得更像本人，发型、妆容和美白与造型照一致；每张修一次，按模型计费",
     },

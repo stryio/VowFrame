@@ -938,6 +938,9 @@ class PictureEditCreate(InputModel):
 
 class FaceFixCreate(PictureEditCreate):
     face_target: FaceFixTarget = 'both'
+    # Optional per-person override of the reference look; omitted means the look the picture was shot from.
+    bride_reference_asset_id: str | None = None
+    groom_reference_asset_id: str | None = None
 
 
 class FinishedMakeupCreate(InputModel):

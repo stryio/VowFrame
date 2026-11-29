@@ -896,3 +896,30 @@ def test_the_face_fix_starts_with_the_wash_settings_it_used_before_they_were_spl
     db.set_stage_model('face', None)
     db.initialize()  # seeded once: a later choice is kept
     assert db.get_stage_model('face') is None
+
+
+def test_manual_face_fix_can_use_another_look_as_the_reference(app_factory):
+    generator = ScriptedGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project = create_project(client)
+        wait_batch(client, preview_batch(client, project['id'], style_ids=['city_story'])['id'])
+        slot = client.get(f"/api/projects/{project['id']}").json()['previews'][0]
+        other = slot['styled_asset_ids']['groom']  # any stored image; the test only needs a ready bride look on it
+        with app.state.db.connect(write=True) as conn:
+            conn.execute("INSERT INTO looks (id,project_id,person,role,angle,hairstyle_id,hair_length,makeup_level,"
+                         "source_asset_id,styling_version,status,prompt,image_asset_id,created_at) "
+                         "VALUES ('other',?,'a','bride','front','keep','long','natural',?,1,'ready','p',?,'2026-01-01T00:00:00Z')",
+                         (project['id'], other, other))
+        response = client.post(f"/api/slots/{slot['id']}/face-fix", json={
+            'client_request_id': 'picked', 'face_target': 'bride', 'bride_reference_asset_id': other})
+        assert response.status_code == 201, response.text
+        wait_batch(client, response.json()['id'])
+        assert generator.calls[-1][0][2].stem == other
+        # A groom's pick is ignored when only the bride is fixed; an asset that is no look of the person is refused.
+        ignored = client.post(f"/api/slots/{slot['id']}/face-fix", json={
+            'client_request_id': 'ignored', 'face_target': 'bride', 'groom_reference_asset_id': 'nothing'})
+        assert ignored.status_code == 201, ignored.text
+        wait_batch(client, ignored.json()['id'])
+        bad = client.post(f"/api/slots/{slot['id']}/face-fix", json={
+            'client_request_id': 'bad', 'face_target': 'groom', 'groom_reference_asset_id': 'nothing'})
+        assert bad.status_code == 422 and bad.json()['detail']['code'] == 'invalid_reference_look'

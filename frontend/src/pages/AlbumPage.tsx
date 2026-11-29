@@ -375,7 +375,7 @@ export function AlbumPage() {
       {
         label: "AI 修脸",
         divider: true,
-        onSelect: () => actions.faceFix([slot]),
+        onSelect: () => actions.faceFix([slot], project?.looks),
         disabled: !idle || !hasFaces(slot),
         title: !hasFaces(slot) ? "局部特写没有人脸，无需修脸" : "根据造型照局部修脸，每张脸按一次 1K 修图计费",
       },

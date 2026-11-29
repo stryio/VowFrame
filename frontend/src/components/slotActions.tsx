@@ -8,6 +8,7 @@ import {
   VERSION_MODE_LABEL,
   type FaceSwapStatus,
   type GradeId,
+  type Look,
   type MakeupLevel,
   type RetouchSettings,
   type Role,
@@ -116,7 +117,7 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
     }
   };
 
-  const faceFix = async (slots: Slot[]) => {
+  const faceFix = async (slots: Slot[], looks?: Look[]) => {
     if (slots.length === 0) return false;
     const choice = await ask({
       title: slots.length === 1 ? "AI 修脸" : `AI 修脸 ${slots.length} 张`,
@@ -124,11 +125,13 @@ export function useSlotActions(onChanged: () => Promise<void> | void) {
       taskCount: slots.length,
       confirmText: "开始修脸",
       stage: "face",
+      // Picking another look as the reference is for one picture; a batch keeps each picture's own.
+      referenceLooks: slots.length === 1 ? looks : undefined,
     });
     if (!choice?.faceTarget) return false;
     setBusy(true);
     try {
-      if (slots.length === 1) await api.faceFix(slots[0].id, choice.model, choice.faceTarget);
+      if (slots.length === 1) await api.faceFix(slots[0].id, choice.model, choice.faceTarget, choice.references);
       else await api.batchFaceFix(slots.map((s) => s.id), choice.model, choice.faceTarget);
       toast.info(`已开始 AI 修脸 ${slots.length} 张，原图保留在历史版本中`);
       await onChanged();
