@@ -1,6 +1,7 @@
 """Project, asset and task-control HTTP endpoints."""
 
 import hashlib
+import io
 import json
 import logging
 import os
@@ -3420,6 +3421,36 @@ def _regional_edit_inputs(request: Request, prompt: str, model: str, provider: s
     return prompt, kind, content
 
 
+def _read_edit_reference(upload: UploadFile | None) -> bytes | None:
+    """The optional picture a regional edit should look like: one JPEG, PNG or WebP, kept as uploaded."""
+    if upload is None:
+        return None
+    content = upload.file.read(MAX_ANNOTATION_BYTES + 1)
+    if not content or len(content) > MAX_ANNOTATION_BYTES:
+        error(422, 'invalid_reference', '参考图不能为空，且不能超过 50 MB')
+    try:
+        if image_format(content[:12])[0] not in ('.jpg', '.png', '.webp'):
+            raise ValueError('unsupported reference format')
+        with Image.open(io.BytesIO(content)) as image:
+            image.load()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        error(422, 'invalid_reference', '无法读取参考图，请上传有效的 JPEG、PNG 或 WebP 图片')
+    return content
+
+
+def _save_edit_reference(conn, config, project_id: str, content: bytes, now: str) -> tuple[str, str]:
+    """Store the reference picture as an asset of the project; returns (asset id, file path)."""
+    asset_id = new_id()
+    try:
+        relative = save_image(config, project_id, asset_id, content)
+    except OSError:
+        logger.exception('Reference storage failed for project %s', project_id)
+        error(507, 'storage_error', '参考图保存失败，请检查存储空间及目录权限')
+    conn.execute('INSERT INTO image_assets (id,project_id,file_path,asset_type,created_at) VALUES (?,?,?,?,?)',
+                 (asset_id, project_id, relative, 'edit_reference_image', now))
+    return asset_id, relative
+
+
 @router.post('/style-arts/sources/{style_id}/{room_id}/{outfit_id}/{kind}/versions', status_code=201)
 def edit_style_source(style_id: str, room_id: str, outfit_id: str, kind: str, request: Request, response: Response,
                       client_request_id: str = Form(..., min_length=1, max_length=128),
@@ -3523,17 +3554,20 @@ def regional_edit_candidate(table: Literal['looks', 'makeups'], candidate_id: st
                             prompt: str = Form(..., min_length=1, max_length=2000),
                             model: str = Form(...), provider: Literal['88api', 'pptoken', 'ark'] = Form(...),
                             method: Literal['crop', 'native', 'reference', 'text'] = Form('native'),
-                            markup: UploadFile | None = File(None), mask: UploadFile | None = File(None)):
+                            markup: UploadFile | None = File(None), mask: UploadFile | None = File(None),
+                            reference: UploadFile | None = File(None)):
     prompt, kind, content = _regional_edit_inputs(request, prompt, model, provider, method, markup, mask)
+    reference_content = _read_edit_reference(reference)
     fingerprint = hashlib.sha256(json.dumps(
-        [candidate_id, source_asset_id, prompt, model, provider, kind, hashlib.sha256(content).hexdigest()],
+        [candidate_id, source_asset_id, prompt, model, provider, kind, hashlib.sha256(content).hexdigest(),
+         *([hashlib.sha256(reference_content).hexdigest()] if reference_content else [])],
         ensure_ascii=False, separators=(',', ':'),
     ).encode()).hexdigest()
     get_candidate, problem_for, candidate_response = ((_get_look, look_problem, look_response) if table == 'looks'
                                                         else (_get_makeup, makeup_problem, makeup_response))
     problems = LOOK_PROBLEM_MESSAGES if table == 'looks' else MAKEUP_PROBLEM_MESSAGES
     config = request.app.state.config
-    relative, committed = None, False
+    relative, reference_relative, committed = None, None, False
     try:
         with request.app.state.db.connect(write=True) as conn:
             existing = conn.execute(f'SELECT * FROM {table} WHERE client_request_id=? LIMIT 1', (client_request_id,)).fetchone()
@@ -3571,14 +3605,19 @@ def regional_edit_candidate(table: Literal['looks', 'makeups'], candidate_id: st
             snapshot = {'provider': provider, 'aspect_ratio': STYLING_ASPECT_RATIO, 'prompt': prompt,
                         'source_asset_id': source_asset_id, 'annotation_kind': kind,
                         'annotation_asset_id': annotation_id, 'request_fingerprint': fingerprint}
+            if reference_content is not None:
+                snapshot['reference_asset_id'], reference_relative = _save_edit_reference(
+                    conn, config, project['id'], reference_content, now)
             edit_id = queue_candidate_edit(conn, table, candidate, model, client_request_id,
                                            json.dumps(snapshot, ensure_ascii=False), now)
             conn.execute('UPDATE projects SET updated_at=? WHERE id=?', (now, project['id']))
             result = candidate_response(project, get_candidate(conn, edit_id))
         committed = True
     finally:
-        if relative is not None and not committed:
-            asset_path(config, relative).unlink(missing_ok=True)
+        if not committed:
+            for leftover in (relative, reference_relative):
+                if leftover is not None:
+                    asset_path(config, leftover).unlink(missing_ok=True)
     request.app.state.task_manager.notify()
     return result
 
@@ -3592,9 +3631,11 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
                        method: Literal['crop', 'native', 'reference', 'text'] = Form('native'),
                        hand_fix: bool = Form(False),
                        hand_analysis: str | None = Form(None, max_length=20000),
-                       markup: UploadFile | None = File(None), mask: UploadFile | None = File(None)):
+                       markup: UploadFile | None = File(None), mask: UploadFile | None = File(None),
+                       reference: UploadFile | None = File(None)):
     """One annotation of the version visible in the editor; duplicates never create a second paid task."""
     prompt, kind, content = _regional_edit_inputs(request, prompt, model, provider, method, markup, mask)
+    reference_content = _read_edit_reference(reference)
     diagnosis = None
     if hand_analysis is not None:
         try:
@@ -3607,6 +3648,7 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
             error(422, 'invalid_hand_analysis', '整图文字修改没有圈选，不能关联圈选诊断；请换整图标记修改或使用手动修改要求')
     fingerprint = hashlib.sha256(json.dumps(
         [slot_id, source_version_id, prompt, model, provider, kind, hashlib.sha256(content).hexdigest(),
+         *([hashlib.sha256(reference_content).hexdigest()] if reference_content else []),
          *(['hand_fix'] if hand_fix else []),
          *([diagnosis.model_dump()] if diagnosis is not None else [])],
         ensure_ascii=False, separators=(',', ':'),
@@ -3614,7 +3656,7 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
     if (hand_fix or diagnosis is not None) and not prompt.endswith(HAND_FIX_PRESERVE_SOURCE):
         prompt += '\n\n' + HAND_FIX_PRESERVE_SOURCE
     config = request.app.state.config
-    relative, committed = None, False
+    relative, reference_relative, committed = None, None, False
     try:
         with request.app.state.db.connect(write=True) as conn:
             existing = conn.execute('SELECT * FROM generation_batches WHERE client_request_id=?', (client_request_id,)).fetchone()
@@ -3669,6 +3711,9 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
                         'source_size': list(size), 'request_fingerprint': fingerprint}
             if diagnosis is not None:
                 snapshot['hand_analysis'] = diagnosis.model_dump()
+            if reference_content is not None:
+                snapshot['reference_asset_id'], reference_relative = _save_edit_reference(
+                    conn, config, slot['project_id'], reference_content, utc_now())
             spec = {'slot_id': slot_id, 'style_id': shot['style_id'], 'pose_id': shot['pose_id'],
                     'moment_title': shot['moment_title'], 'moment_shot_size': shot['moment_shot_size'],
                     'references': json.dumps(_parse_fronts(current['reference_image_ids'], '原图')),
@@ -3677,8 +3722,10 @@ def regional_edit_slot(slot_id: str, request: Request, response: Response,
             result = _insert_regenerate_batch(conn, slot['project_id'], client_request_id, [spec])
         committed = True
     finally:
-        if relative is not None and not committed:
-            asset_path(config, relative).unlink(missing_ok=True)
+        if not committed:
+            for leftover in (relative, reference_relative):
+                if leftover is not None:
+                    asset_path(config, leftover).unlink(missing_ok=True)
     request.app.state.task_manager.notify()
     return result
 
@@ -3873,9 +3920,10 @@ def delete_slot(slot_id: str, request: Request):
             # Annotation assets are task inputs, not photo versions. Retried tasks share the same asset.
             annotations = conn.execute(
                 'SELECT DISTINCT asset.id,asset.file_path FROM generation_tasks task JOIN image_assets asset '
-                "ON asset.id=json_extract(task.model_config_snapshot,'$.annotation_asset_id') "
+                "ON asset.id IN (json_extract(task.model_config_snapshot,'$.annotation_asset_id'),"
+                "json_extract(task.model_config_snapshot,'$.reference_asset_id')) "
                 f"WHERE task.target_slot_id IN ({placeholders}) AND asset.project_id=? "
-                "AND asset.asset_type IN ('edit_markup','edit_mask','edit_reference')",
+                "AND asset.asset_type IN ('edit_markup','edit_mask','edit_reference','edit_reference_image')",
                 (*slot_ids, slot['project_id']),
             ).fetchall()
             version_files.extend((row['id'], row['file_path']) for row in annotations)

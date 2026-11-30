@@ -73,7 +73,11 @@ def validate_annotation(content: bytes, size: tuple[int, int], kind: AnnotationK
         raise ValueError('无法读取标记图，请重新绘制后重试') from exc
 
 
-def regional_edit_prompt(instruction: str, kind: AnnotationKind | Literal['text']) -> str:
+REFERENCE_NOTE = ('最后一张图是用户提供的参考图，只用来参考其中的款式、颜色、材质和纹理等外观；'
+                  '不要把参考图的构图、背景或人物搬进来。请按用户要求，把参考图里的内容应用到需要修改的位置。')
+
+
+def regional_edit_prompt(instruction: str, kind: AnnotationKind | Literal['text'], reference: bool = False) -> str:
     """A whole-picture edit. V7.120: the mark says where, not how far; the size and proportions follow the whole picture,
     so a hand drawn too small for the body can be made bigger. 'text' has no mark at all."""
     if kind == 'text':
@@ -87,6 +91,7 @@ def regional_edit_prompt(instruction: str, kind: AnnotationKind | Literal['text'
                     '蒙版中完全透明的部分是需要修改的区域，不透明的部分应保持原样。')
     return '\n\n'.join((
         '第一张图是需要编辑的原照片。' + location,
+        *([REFERENCE_NOTE] if reference else []),
         '用户要求：' + instruction,
         '完成用户要求的修改，修改后的大小、比例和姿态参照整张照片里的人物；没有要求修改的地方保持原样，'
         '除明确要求修改的内容外，人物身份、表情、妆发、服饰、构图和光线不变。自然衔接修改处的边缘，不添加文字、水印或拼图。',
@@ -208,10 +213,11 @@ def merge_crop_edit(picture: Image.Image, region: Image.Image, box: tuple[int, i
     picture.paste(Image.composite(edited_crop, original_crop, blend), box[:2])
 
 
-def crop_edit_prompt(instruction: str) -> str:
+def crop_edit_prompt(instruction: str, reference: bool = False) -> str:
     return '\n\n'.join((
         '第一张图是原照片的局部放大图。第二张图是同一画面的副本，红色半透明区域标出了需要修改的位置；'
         '第二张图只用于定位，请在干净的第一张图上完成修改，输出中不要出现任何红色标记。',
+        *([REFERENCE_NOTE] if reference else []),
         '用户要求：' + instruction,
         '只修改红色区域里的内容；区域以外的内容、位置、颜色、光线和清晰度都与第一张图一致。'
         '输出与第一张图完全相同的取景：不缩放、不平移、不重新构图，每样东西都在原来的位置上，'

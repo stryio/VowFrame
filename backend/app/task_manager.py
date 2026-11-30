@@ -865,10 +865,12 @@ class TaskManager:
         with self.db.connect() as conn:
             source = self._asset_file(conn, snapshot['source_asset_id'])
             annotation = self._asset_file(conn, snapshot['annotation_asset_id']) if kind != 'text' else None
-        if source is None or (kind != 'text' and annotation is None):
+            reference_id = snapshot.get('reference_asset_id')
+            reference = self._asset_file(conn, reference_id) if reference_id else None
+        if source is None or (kind != 'text' and annotation is None) or (reference_id and reference is None):
             raise GeneratorError(OutcomeKind.REJECTED, '原图或标记文件缺失，无法局部编辑', error_code='reference_missing')
         return await self._regional_edit_image(source, annotation, snapshot['prompt'], model, snapshot['aspect_ratio'],
-                                               kind, {'provider': snapshot['provider']})
+                                               kind, {'provider': snapshot['provider']}, reference)
 
     async def _edit_candidate_face(self, snapshot: dict, model: str) -> bytes:
         with self.db.connect() as conn:
@@ -1314,6 +1316,10 @@ class TaskManager:
                 # V7.120: a 'text' edit has no mark.
                 marked = mode == 'regional_edit' and snapshot['annotation_kind'] != 'text'
                 annotation_path = self._asset_file(conn, snapshot['annotation_asset_id']) if marked else None
+                reference_id = snapshot.get('reference_asset_id') if mode == 'regional_edit' else None
+                reference_path = self._asset_file(conn, reference_id) if reference_id else None
+            if reference_id and reference_path is None:
+                raise FileNotFoundError('Edit reference picture is missing')
             if target_path is None or len(photos) < count or None in photos:
                 raise FileNotFoundError('Face-fix inputs are incomplete')
             if marked and annotation_path is None:
@@ -1340,7 +1346,7 @@ class TaskManager:
                                                       dict(zip(fix_roles(snapshot), photos)), model, snapshot, extra)
             elif mode == 'regional_edit':
                 content = await self._regional_edit_image(target_path, annotation_path, task['prompt'], model,
-                                                          aspect_ratio, snapshot['annotation_kind'], extra)
+                                                          aspect_ratio, snapshot['annotation_kind'], extra, reference_path)
             else:
                 content = await asyncio.to_thread(self.generator.generate_image, [target_path, *photos], prompt,
                                                   model, aspect_ratio, **extra)
@@ -1410,13 +1416,14 @@ class TaskManager:
             self._fail(task, 'storage_error', f'图片保存失败，请检查存储空间及目录权限：{self.config.data_dir}', hold=True)
 
     async def _regional_edit_image(self, source: Path, annotation: Path | None, instruction: str, model: str,
-                                   aspect_ratio: str, kind: str, extra: dict) -> bytes:
+                                   aspect_ratio: str, kind: str, extra: dict, reference: Path | None = None) -> bytes:
         if kind == 'crop':
-            return await self._crop_edit(instruction, source, annotation, model, extra.get('provider'))
+            return await self._crop_edit(instruction, source, annotation, model, extra.get('provider'), reference)
         if kind == 'text' or (kind == 'reference' and model not in MARKUP_MODELS):
-            content = await self._whole_picture_edit(instruction, source, annotation, model, aspect_ratio, extra)
+            content = await self._whole_picture_edit(instruction, source, annotation, model, aspect_ratio, extra, reference)
         else:
-            content = await asyncio.to_thread(self.generator.generate_image, [source], regional_edit_prompt(instruction, kind),
+            content = await asyncio.to_thread(self.generator.generate_image, [source, *([reference] if reference else [])],
+                                               regional_edit_prompt(instruction, kind, reference is not None),
                                                model, aspect_ratio, edit=RegionalEdit(annotation, kind), **extra)
         try:
             return await asyncio.to_thread(png_result, content)
@@ -1424,7 +1431,7 @@ class TaskManager:
             raise GeneratorError(OutcomeKind.REJECTED, str(exc), error_code='invalid_edit_result') from None
 
     async def _whole_picture_edit(self, instruction: str, source: Path, annotation: Path | None, model: str,
-                                  aspect_ratio: str, extra: dict) -> bytes:
+                                  aspect_ratio: str, extra: dict, reference: Path | None = None) -> bytes:
         """V7.120: the whole picture as plain pictures, for any model: the clean picture, then (with a mark) the same
         picture with the red mark drawn on it. The whole edited picture comes back as the new version."""
         kind = 'text' if annotation is None else 'reference'
@@ -1438,8 +1445,11 @@ class TaskManager:
                                          error_code='invalid_annotation') from exc
                 images.append(Path(folder) / 'marked.png')
                 images[1].write_bytes(data)
+            if reference is not None:
+                images.append(reference)  # the user's reference picture is always the last input
             return await asyncio.to_thread(self.generator.generate_image, images,
-                                           regional_edit_prompt(instruction, kind), model, aspect_ratio, **extra)
+                                           regional_edit_prompt(instruction, kind, reference is not None),
+                                           model, aspect_ratio, **extra)
 
     def _face_fix_candidates(self, source: Path):
         with Image.open(source) as original:
@@ -1562,7 +1572,8 @@ class TaskManager:
                 snapshot.get('aspect_ratio') or self.config.aspect_ratio, **{**extra, 'edit': edit},
             )
 
-    async def _crop_edit(self, instruction: str, source: Path, annotation: Path, model: str, provider: str | None) -> bytes:
+    async def _crop_edit(self, instruction: str, source: Path, annotation: Path, model: str, provider: str | None,
+                         reference: Path | None = None) -> bytes:
         """V7.79: edit the enlarged marked area (a 1024x1024 square, '1:1' at 1K) and lay only the marked area back."""
         try:
             crop = await asyncio.to_thread(crop_edit_inputs, source, annotation)
@@ -1573,7 +1584,8 @@ class TaskManager:
             clean.write_bytes(crop.clean)
             marked.write_bytes(crop.marked)
             extra = {'provider': provider} if provider else {}
-            content = await asyncio.to_thread(self.generator.generate_image, [clean, marked], crop_edit_prompt(instruction),
+            content = await asyncio.to_thread(self.generator.generate_image, [clean, marked, *([reference] if reference else [])],
+                                              crop_edit_prompt(instruction, reference is not None),
                                               model, '1:1', resolution='1K', **extra)
         try:
             return await asyncio.to_thread(paste_crop_result, source, annotation, crop.box, content)

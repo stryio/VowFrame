@@ -881,6 +881,7 @@ POST 使用设置中的 AI 导演服务和支持图片输入的模型，发送�
 | `model` | 必填，必须是该服务提供的局部编辑模型；Nano Banana 2.1 只能配 `method=crop` |
 | `method` | `native`（默认）、`reference` 或 `crop`（V7.79，界面默认）；兼容方式必须明确选择 `reference` |
 | `markup` / `mask` | 必须且只能上传一个带透明通道的 PNG。`reference` 方式使用 `markup` 字段上传圈线层，`crop` 方式使用 `markup` 字段上传涂满的标记区域 |
+| `reference` | 可选，最多 1 张参考图（JPEG、PNG 或 WebP，不超过 50 MB），所有编辑方式都支持。后端把它存为 `edit_reference_image` 资源，id 记入任务快照的 `reference_asset_id`，并追加为发给模型的**最后一张图**，提示词说明只借鉴其外观。文件无法读取时返回 422 `invalid_reference`。参考图内容计入幂等指纹，同一编号换参考图返回 409 `request_conflict` |
 
 原照片从 `source_version_id` 的资源读取，客户端不重复上传原图。
 标记尺寸必须匹配应用 EXIF 方向后的原图；每张最多 16777216 像素，标记文件最多 50 MB。
@@ -894,7 +895,7 @@ POST 使用设置中的 AI 导演服务和支持图片输入的模型，发送�
 
 任务的 `regenerate_mode` 为 `regional_edit`，`prompt` 保存用户要求，`source_version_id` 保存原图版本。
 模型快照记录服务、模型、编辑方式、标记资源、原图尺寸与参数。暂停、继续、中断、重启恢复及手动重试沿用现有任务规则；
-重试沿用原标记和快照，不使用后来变更的设置。标记资源类型为 `edit_crop`、`edit_reference`、`edit_markup` 或 `edit_mask`。
+重试沿用原标记和快照，不使用后来变更的设置。标记资源类型为 `edit_crop`、`edit_reference`、`edit_markup` 或 `edit_mask`；参考图资源类型为 `edit_reference_image`。
 删除作品时一并删除其标记资源；删除项目时随项目清理。
 
 结果保存为可对比、恢复的历史版本。若编辑期间用户恢复了其他版本，晚到的结果只保存到历史，不覆盖用户恢复的版本。
@@ -914,7 +915,7 @@ JSON 请求包含 `client_request_id`、当前候选图片的 `source_asset_id`�
 新结果重新计算相似度，由用户对比并手动选用。重试与连续修脸始终使用最初的裁剪照，重试沿用记录的服务、模型、质量和提示词。
 
 `POST /api/styling/{table}/{candidate_id}/regional-edit`：`table` 为 `makeups` 或 `looks`。
-使用上面的表单，将 `source_version_id` 换成候选的 `asset_id`（字段名 `source_asset_id`），不提交手部诊断。
+使用上面的表单，将 `source_version_id` 换成候选的 `asset_id`（字段名 `source_asset_id`），不提交手部诊断；同样支持可选的 `reference` 参考图。
 成功返回 `201 Makeup` 或 `201 Look`，重复提交同一请求返回 `200`。结果另存为 `regional_edited: true` 的候选，
 沿用候选的排队、状态查询和重试接口，不覆盖原图、不参与自动选用。手动选用后才用于新造型或新拍摄，已有作品不变。
 

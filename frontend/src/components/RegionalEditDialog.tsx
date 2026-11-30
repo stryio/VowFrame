@@ -116,6 +116,8 @@ export function RegionalEditDialog({ slot, candidate, material, purpose, onClose
   const [tool, setTool] = useState<Tool | "pan">("ellipse");
   const [brush, setBrush] = useState(4);
   const [prompt, setPrompt] = useState(purpose === "hands" ? HAND_INSTRUCTION : "");
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [referenceUrl, setReferenceUrl] = useState("");
   const [providers, setProviders] = useState<ImageProvider[]>([]);
   const [provider, setProvider] = useState<ImageProviderId | "">("");
   const [models, setModels] = useState<Model[] | null>(null);
@@ -167,6 +169,20 @@ export function RegionalEditDialog({ slot, candidate, material, purpose, onClose
   };
   const commit = (next: Stroke[]) => {
     history.current.push(strokes); setStrokes(next); invalidateSelection(); changed();
+  };
+
+  useEffect(() => {
+    if (!referenceFile) { setReferenceUrl(""); return; }
+    const url = URL.createObjectURL(referenceFile);
+    setReferenceUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [referenceFile]);
+
+  const pickReference = (file: File | undefined) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setError("参考图请上传 JPEG、PNG 或 WebP 图片"); return; }
+    if (file.size > 50 * 1024 * 1024) { setError("参考图不能超过 50 MB"); return; }
+    setReferenceFile(file); changed();
   };
 
   useEffect(() => {
@@ -368,6 +384,7 @@ export function RegionalEditDialog({ slot, candidate, material, purpose, onClose
       if (usedAnalysis) data.set("hand_analysis", JSON.stringify(usedAnalysis));
       // V7.120: the text edit sends the whole picture and the request, without a mark.
       data.set("method", kind === "reference" || kind === "crop" || kind === "text" ? kind : "native");
+      if (referenceFile && !material) data.set("reference", referenceFile, referenceFile.name);
       if (kind !== "text") {
         const blob = await annotationBlob(size, strokes, kind);
         data.set(kind === "reference" || kind === "crop" ? "markup" : kind, blob, `${kind}.png`);
@@ -527,6 +544,17 @@ export function RegionalEditDialog({ slot, candidate, material, purpose, onClose
                 placeholder={material ? "描述圈选区域要修改的细节" : "例如：修正圈内粘连的手指，保持牵手动作和戒指。"}
                 onChange={(event) => { setPrompt(event.target.value); changed(); }} />
             </label>
+            {!material && <div className="field">
+              <span className="field-label">参考图（可选）</span>
+              {referenceFile ? <div className="regional-edit-reference">
+                <img src={referenceUrl} alt="参考图预览" />
+                <span>{referenceFile.name}</span>
+                <button className="btn btn-sm btn-ghost" disabled={submitting}
+                  onClick={() => { setReferenceFile(null); changed(); }}>移除</button>
+              </div> : <input type="file" accept="image/jpeg,image/png,image/webp" disabled={submitting}
+                aria-label="上传参考图" onChange={(event) => { pickReference(event.target.files?.[0]); event.target.value = ""; }} />}
+              <span className="field-hint">上传后，模型会参考这张图里的款式、颜色或质感来修改标记处。</span>
+            </div>}
             <button className="btn btn-sm" disabled={submitting} onClick={() => {
               setPrompt(HAND_INSTRUCTION); setUsedAnalysis(null); setAnalysisNotice("已切换为通用要求，本次提交不关联诊断。"); changed();
             }}>填入通用修手要求</button>

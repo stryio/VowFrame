@@ -2855,3 +2855,6 @@ button.status-chip {
   gap: 8px;
   margin: 0 0 8px;
 }
+
+.regional-edit-reference { display: flex; align-items: center; gap: 10px; }
+.regional-edit-reference img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; }

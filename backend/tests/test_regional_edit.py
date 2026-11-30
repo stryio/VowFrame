@@ -102,6 +102,61 @@ def test_an_edit_uses_one_immutable_source_and_keeps_a_restorable_version(app_fa
         assert restored.status_code == 200 and restored.json()['current_version']['id'] == slot['current_version']['id']
 
 
+def reference_picture(color=(200, 30, 60)):
+    output = io.BytesIO()
+    Image.new('RGB', (64, 64), color).save(output, 'JPEG')
+    return output.getvalue()
+
+
+@pytest.mark.parametrize(('kind', 'method', 'inputs'), [('markup', 'native', 2), ('markup', 'reference', 2),
+                                                        ('markup', 'crop', 3), (None, 'text', 2)])
+def test_a_reference_picture_is_the_last_input_of_every_method(app_factory, kind, method, inputs):
+    generator = CropGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project, slot = ready(client, app)
+        files = {'reference': ('look.jpg', reference_picture(), 'image/jpeg')}
+        if kind is not None:
+            files['markup'] = ('markup.png', annotation() if method != 'crop' else crop_annotation(), 'image/png')
+        data = {'client_request_id': 'with-reference', 'source_version_id': slot['current_version']['id'],
+                'prompt': '把裙子换成参考图的款式', 'model': 'gpt-image-2.6-flare', 'provider': '88api', 'method': method}
+        response = client.post(f"/api/slots/{slot['id']}/regional-edit", data=data, files=files)
+        assert response.status_code == 201, response.text
+        wait_batch(client, response.json()['id'])
+        images, prompt = generator.calls[-1][0], generator.calls[-1][1]
+        assert len(images) == inputs and '最后一张图是用户提供的参考图' in prompt
+        with Image.open(images[-1]) as last, app.state.db.connect() as conn:
+            assert last.size == (64, 64)
+            snapshot = json.loads(conn.execute('SELECT model_config_snapshot FROM generation_tasks '
+                                               'WHERE regenerate_mode=?', ('regional_edit',)).fetchone()[0])
+            assert conn.execute('SELECT asset_type FROM image_assets WHERE id=?',
+                                (snapshot['reference_asset_id'],)).fetchone()[0] == 'edit_reference_image'
+        duplicate = client.post(f"/api/slots/{slot['id']}/regional-edit", data=data, files=files)
+        assert duplicate.status_code == 200 and duplicate.json()['id'] == response.json()['id']
+        other = {**files, 'reference': ('other.jpg', reference_picture((0, 0, 255)), 'image/jpeg')}
+        conflict = client.post(f"/api/slots/{slot['id']}/regional-edit", data=data, files=other)
+        assert conflict.status_code == 409 and conflict.json()['detail']['code'] == 'request_conflict'
+
+
+def test_an_edit_without_a_reference_does_not_mention_one(app_factory):
+    generator = RegionalGenerator()
+    with app_factory(generator=generator, concurrency=1) as (client, app):
+        project, slot = ready(client, app)
+        wait_batch(client, submit(client, slot).json()['id'])
+        assert '参考图' not in generator.calls[-1][1]
+
+
+def test_an_unreadable_reference_is_refused_before_any_task(app_factory):
+    with app_factory(generator=RegionalGenerator(), concurrency=1) as (client, app):
+        project, slot = ready(client, app)
+        data = {'client_request_id': 'bad-reference', 'source_version_id': slot['current_version']['id'],
+                'prompt': '换成参考图', 'model': 'gpt-image-2.6-flare', 'provider': '88api', 'method': 'text'}
+        for content in (b'not a picture', b'GIF89a' + bytes(20)):
+            response = client.post(f"/api/slots/{slot['id']}/regional-edit", data=data,
+                                   files={'reference': ('x.png', content, 'image/png')})
+            assert response.status_code == 422 and response.json()['detail']['code'] == 'invalid_reference'
+        assert client.get('/api/tasks', params={'status': 'waiting'}).json() == []
+
+
 def test_a_face_swapped_picture_can_be_edited_and_washed(app_factory):
     """2026-11-17 (user: 原图的生成参考记录无效，暂时无法重试): a face swap keeps null for each side photo nobody uploaded;
     edits after it record only the two fronts and must not refuse those nulls."""
@@ -402,7 +457,7 @@ class CropGenerator(RegionalGenerator):
 
     def generate_image(self, images, prompt, model, aspect_ratio, resolution=None, provider=None, edit=None,
                        quality=None):
-        if edit is None and len(images) == 2 and aspect_ratio == '1:1':
+        if edit is None and len(images) in (2, 3) and aspect_ratio == '1:1':
             self.inputs.append(([Image.open(path).copy() for path in images], resolution, prompt))
             super().generate_image(images, prompt, model, aspect_ratio, resolution, provider)
             output = io.BytesIO()
