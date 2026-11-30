@@ -194,7 +194,7 @@ cp /path/to/facefusion/.assets/models/2dfan4.onnx data/models/
 无需重启。任务可在创建样片时通过 `model` 指定模型；省略时使用当前默认值。所有请求只生成
 一张图片；参考图保持新娘在前、新郎在后的顺序。
 OpenAI 系列使用 `/v1/images/edits` 的 `image[]` multipart 文件字段，固定发送 `quality: high`，根据比例和
-分辨率映射像素尺寸，例如 `3:4` + `2K` 为 `1536x2048`。返回的尺寸和要求不同时图片照常保留，日志记录一条警告，成片和版本历史显示「尺寸不符」。
+分辨率映射像素尺寸，例如 `3:4` + `2K` 为 `1728x2304`。返回的尺寸和要求不同时图片照常保留，日志记录一条警告，成片和版本历史显示「尺寸不符」。
 Gemini 系列使用 `/v1/chat/completions`，内容依次为参考图 data URI、提示词，
 图片设置放在 `extra_body.google.image_config`。
 

@@ -508,7 +508,7 @@ class VersionRef(BaseModel):
     regenerate_mode: Literal['same', 'identity_boost', 'change_pose', 'change_shot', 'face_swap', 'face_fix', 'hand_fix', 'wash', 'grade', 'regional_edit', 'makeup'] | None = None
     face_scores: FaceScores | None = None
     lvface_scores: FaceScores | None = None
-    # The service returned another size than requested, e.g. '要求 1536×2048，实际 1086×1448'; null when it did not.
+    # The service returned another size than requested, e.g. '要求 1728×2304，实际 1086×1448'; null when it did not.
     size_warning: str | None = None
 
 
@@ -526,7 +526,7 @@ class VersionDetail(BaseModel):
     is_current: bool
     face_scores: FaceScores | None = None
     lvface_scores: FaceScores | None = None
-    # The service returned another size than requested, e.g. '要求 1536×2048，实际 1086×1448'; null when it did not.
+    # The service returned another size than requested, e.g. '要求 1728×2304，实际 1086×1448'; null when it did not.
     size_warning: str | None = None
 
 

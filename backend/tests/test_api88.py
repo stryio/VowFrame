@@ -81,7 +81,7 @@ def test_openai_multipart_and_b64_response(config, images, model):
         assert request.extensions['timeout'] == dict.fromkeys(('connect', 'read', 'write', 'pool'), 600)
         parts = multipart_parts(request)
         fields = {name: value.decode() for name, filename, _, value in parts if filename is None}
-        assert fields == {'model': model, 'prompt': PROMPT, 'size': '1536x2048', 'quality': 'xhigh', 'n': '1'}
+        assert fields == {'model': model, 'prompt': PROMPT, 'size': '1728x2304', 'quality': 'xhigh', 'n': '1'}
         assert [part for part in parts if part[1] is not None] == [
             ('image[]', 'bride.png', 'image/png', sent(images[0])),
             ('image[]', 'groom.jpg', 'image/jpeg', sent(images[1])),
@@ -121,7 +121,7 @@ def test_a_request_can_ask_for_its_own_resolution(config, images):
     generator.generate_image(images, PROMPT, 'gpt-image-2', '3:4')
     generator.generate_image(images, PROMPT, 'gpt-image-2', '3:4', resolution='4K')
     generator.generate_image(images, PROMPT, 'gemini-nano-banana-2.1', '3:4', resolution='4K')
-    assert sizes == ['1536x2048', '2448x3264', '4K']
+    assert sizes == ['1728x2304', '2448x3264', '4K']
     with pytest.raises(ValueError):
         generator.generate_image(images, PROMPT, 'gpt-image-2', '3:4', resolution='8K')
 

@@ -47,7 +47,7 @@ def test_the_request_is_ark_json_with_data_uri_references_and_exact_pixels(tmp_p
 
     def handler(request):
         seen.append(request)
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(PNG).decode(), 'size': '1536x2048'}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(PNG).decode(), 'size': '1728x2304'}]})
 
     assert ark(tmp_path, handler).generate_image([photo, photo], '第一张图是新娘', MODEL, '3:4', '2K') == PNG
     request = seen[0]
@@ -55,7 +55,7 @@ def test_the_request_is_ark_json_with_data_uri_references_and_exact_pixels(tmp_p
     assert request.headers['Authorization'] == f'Bearer {KEY_ARK}'
     body = json.loads(request.content)
     assert {key: body[key] for key in ('model', 'prompt', 'size', 'response_format', 'watermark')} == {
-        'model': MODEL, 'prompt': '第一张图是新娘', 'size': '1536x2048', 'response_format': 'b64_json', 'watermark': False}
+        'model': MODEL, 'prompt': '第一张图是新娘', 'size': '1728x2304', 'response_format': 'b64_json', 'watermark': False}
     assert len(body['image']) == 2 and all(uri.startswith('data:image/png;base64,') for uri in body['image'])
 
 
@@ -101,7 +101,7 @@ def test_a_refused_picture_is_a_rejection(tmp_path, photo):
 
 
 def test_the_returned_size_is_checked(tmp_path):
-    assert size_problem(png(1536, 2048), MODEL, '3:4', '2K') is None
+    assert size_problem(png(1728, 2304), MODEL, '3:4', '2K') is None
     assert size_problem(png(1024, 1024), MODEL, '3:4', '2K') is not None
 
 
